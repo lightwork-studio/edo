@@ -3,7 +3,16 @@ import { type Food, roundNutritionForDisplay } from "@edo/core";
 import type { PackagedFoodCache } from "@edo/storage";
 import type { SQLiteDatabase } from "expo-sqlite";
 import { type ComponentRef, type ReactElement, useEffect, useRef, useState } from "react";
-import { Pressable, SectionList, StyleSheet, Text, TextInput, View } from "react-native";
+import {
+  Image,
+  Pressable,
+  SectionList,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { openFoodFactsLicenseUrl } from "./barcode";
 import { BarcodeShortcut } from "./barcode-shortcut";
 import { SourceLink } from "./catalog-source-link";
@@ -32,6 +41,7 @@ export function SearchScreen({
   onBarcode,
   onMyFoods,
   onCreateFood,
+  onQuickKcal,
   onCatalogRetry,
   onPick,
   onPickRecent,
@@ -55,6 +65,7 @@ export function SearchScreen({
   onBarcode: () => void;
   onMyFoods: () => void;
   onCreateFood: () => void;
+  onQuickKcal: () => void;
   onCatalogRetry: () => void;
   onPick: (food: Food) => void;
   onPickRecent: (food: Food) => void;
@@ -62,25 +73,45 @@ export function SearchScreen({
 }) {
   const [credit, setCredit] = useState(false);
   const [focused, setFocused] = useState(false);
+  const { width, fontScale } = useWindowDimensions();
+  // Leave enough room for the longest localized word alongside the icon.
+  const stackFoodActions = width < Math.max(304, 296 * fontScale);
+  const actionStyle = [local.createAction, !stackFoodActions && local.sideAction];
   const searchInput = useRef<ComponentRef<typeof TextInput>>(null);
   const matchRecent = recentOnly ? matchLibraryName(query, locale) : undefined;
   const showOpenFoodFactsCredit =
     packagedCache !== null ||
     (recentOnly && recentFoods?.some(({ id }) => id.provider === "open-food-facts"));
-  const createFood = (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={t.createCustomFood}
-      onPress={onCreateFood}
-      style={({ pressed }) => [local.createAction, pressed && styles.pressed]}
-    >
-      <Text allowFontScaling={false} style={local.createIcon}>
-        +
-      </Text>
-      <Text style={[local.actionLabel, local.createLabel]}>{t.createCustomFood}</Text>
-    </Pressable>
+  const foodActions = (
+    <View style={[local.foodActions, stackFoodActions && local.stackedFoodActions]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t.createCustomFood}
+        onPress={onCreateFood}
+        style={({ pressed }) => [actionStyle, pressed && styles.pressed]}
+      >
+        <Text allowFontScaling={false} style={local.createIcon}>
+          +
+        </Text>
+        <Text style={[local.actionLabel, local.createLabel]}>{t.createCustomFood}</Text>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t.quickKcal}
+        onPress={onQuickKcal}
+        style={({ pressed }) => [actionStyle, pressed && styles.pressed]}
+      >
+        <Image
+          source={require("../assets/search/quick-kcal-flame.png")}
+          accessible={false}
+          importantForAccessibility="no"
+          style={local.quickKcalIcon}
+        />
+        <Text style={[local.actionLabel, local.createLabel]}>{t.quickKcal}</Text>
+      </Pressable>
+    </View>
   );
-  const standaloneCreate = <View style={local.createContainer}>{createFood}</View>;
+  const standaloneActions = <View style={local.createContainer}>{foodActions}</View>;
 
   return (
     <>
@@ -185,7 +216,7 @@ export function SearchScreen({
               text={t.searchRecentError}
               action={{ label: t.retry, onPress: onRecentRetry }}
             />
-            {standaloneCreate}
+            {standaloneActions}
           </>
         ) : (
           <FoodResults
@@ -195,7 +226,7 @@ export function SearchScreen({
             t={t}
             locale={locale}
             onPick={onPickRecent}
-            footer={createFood}
+            footer={foodActions}
           />
         )
       ) : (
@@ -220,7 +251,7 @@ export function SearchScreen({
               query={query.trim()}
               personalFoods={personalFoods}
               onPick={onPick}
-              footer={createFood}
+              footer={foodActions}
             />
           ) : personalFoods.length > 0 ? (
             <FoodResults
@@ -231,10 +262,10 @@ export function SearchScreen({
               t={t}
               locale={locale}
               onPick={onPick}
-              footer={createFood}
+              footer={foodActions}
             />
           ) : (
-            standaloneCreate
+            standaloneActions
           )}
         </>
       )}
@@ -495,6 +526,9 @@ const local = StyleSheet.create({
   selectedLabel: { color: colors.accent },
   actionLabel: { ...fontFace("600"), color: colors.text, fontSize: 14 },
   createContainer: { paddingHorizontal: 16, paddingTop: 16 },
+  foodActions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  stackedFoodActions: { flexDirection: "column", flexWrap: "nowrap" },
+  sideAction: { flexGrow: 1, flexBasis: 0, minWidth: 132 },
   createAction: {
     minHeight: 48,
     flexDirection: "row",
@@ -509,6 +543,7 @@ const local = StyleSheet.create({
     borderWidth: 1,
   },
   createIcon: { color: colors.text, fontSize: 20 },
+  quickKcalIcon: { width: 16, height: 16 },
   createLabel: { flexShrink: 1, textAlign: "center" },
   results: { padding: 16 },
   separatedGroup: { marginTop: 14 },

@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createDiaryItem, type Food } from "@edo/core";
 import { type DiaryMeal, openDiary } from "@edo/storage";
 import { expect, it } from "vitest";
+import { quickKcalFood, quickKcalPortion } from "../src/quick-kcal.ts";
 import { recentDiaryFoods } from "../src/recent-foods.ts";
 
 function openFixture(db: DatabaseSync) {
@@ -99,6 +100,12 @@ it("returns at most thirty distinct foods after selecting the latest capture of 
   diary.saveMeal(
     meal("2026-11-28", start + 40, [food("local", "food-7", "Newest capture of food 7")]),
   );
+  diary.saveMeal({
+    id: "quick-entry",
+    localDay: "2026-11-28",
+    occurredAt: start + 41,
+    items: [createDiaryItem("quick-item", quickKcalFood("Quick kcal", 250), quickKcalPortion)],
+  });
 
   const recent = recentDiaryFoods(diary, "2026-11-28");
   expect(recent).toHaveLength(30);
