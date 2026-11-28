@@ -88,7 +88,7 @@ export function TodayScreen({
           onPress={() => setShowPicker(true)}
           style={local.date}
         >
-          <Text style={[styles.title, local.dateText]} numberOfLines={1}>
+          <Text style={[styles.title, local.dateText]} numberOfLines={1} adjustsFontSizeToFit>
             {showDay(day, locale, today)}
           </Text>
           <View style={local.dateChevron} />
