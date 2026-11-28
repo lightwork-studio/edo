@@ -83,6 +83,21 @@ test("keeps ambiguous food choices bounded and distinguishes an unavailable cata
   ]);
 });
 
+test("preserves the text of bounded multilingual names sliced from a larger input", async () => {
+  const prefix = "synthetic context ".repeat(4096);
+  const name = "Cre\u0300me d’avoine";
+  const transcript = `${prefix}  ${name}  ${prefix}`;
+  const nameSlice = transcript.slice(prefix.length, prefix.length + name.length + 4);
+  const db: CatalogDatabase = {
+    async getAllAsync() {
+      return [];
+    },
+  };
+  await expect(
+    resolveBlsMealDraft(db, [{ name: nameSlice, portion: null, confidence: 0.5 }], "de"),
+  ).resolves.toEqual([{ name, portion: null, confidence: 0.5, catalog: { state: "no-match" } }]);
+});
+
 test("validates the entire extraction before issuing any catalog queries", async () => {
   let lookups = 0;
   const db: CatalogDatabase = {

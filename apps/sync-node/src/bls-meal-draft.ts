@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import {
   type BlsSearchLanguage,
   type CatalogDatabase,
@@ -74,7 +75,9 @@ function readItem(value: unknown): DraftItem {
   ) {
     throw new TypeError("Invalid extracted meal confidence");
   }
-  return { name: name.trim(), portion: readPortion(portion), confidence };
+  // An extracted name can be a short slice that still holds a full transcript in memory.
+  const boundedName = Buffer.from(name.trim(), "utf8").toString("utf8");
+  return { name: boundedName, portion: readPortion(portion), confidence };
 }
 
 async function catalogMatch(
