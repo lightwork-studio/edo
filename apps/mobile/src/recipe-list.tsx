@@ -103,11 +103,17 @@ export function RecipeList({
         (left, right) => names.compare(left.name, right.name) || left.id.localeCompare(right.id),
       )
     : null;
+  const library = libraryNutrition !== undefined;
   return (
     <>
       <View style={styles.row}>
-        <Text accessibilityRole="header" style={[styles.title, styles.stretch]}>
-          {t.recipes}
+        <Text
+          accessibilityRole="header"
+          style={[library ? styles.meta : styles.title, styles.stretch]}
+        >
+          {library && ordered?.length
+            ? t.recipeCount(displayNumber(ordered.length, locale, 0), ordered.length)
+            : t.recipes}
         </Text>
         {ordered && (
           <Pressable accessibilityRole="button" onPress={onCreate} style={styles.action}>
@@ -120,7 +126,7 @@ export function RecipeList({
       )}
       {emptyText && ordered?.length === 0 && <Notice text={emptyText} />}
       {ordered?.map((recipe) =>
-        libraryNutrition !== undefined ? (
+        library ? (
           <RecipeLibraryCard
             key={recipe.id}
             t={t}

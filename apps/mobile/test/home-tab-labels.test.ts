@@ -15,12 +15,12 @@ it("uses a short German caption at the width and text-size boundaries", () => {
     const narrow = homeTabLabels(strings.de, width, scale);
     expect(narrow.captions["my-foods"]).toBe("Essen");
     expect(narrow.captions.progress).toBe("Verlauf");
-    expect(narrow.lines).toBe(2);
+    expect(narrow.lines).toBeUndefined();
   }
 });
 
-it("allows wrapping at large English text sizes", () => {
-  const layout = homeTabLabels(strings.en, 390, 2);
+it("keeps all lines available at the largest accessibility text sizes", () => {
+  const layout = homeTabLabels(strings.en, 390, 3.571);
   expect(layout.captions.progress).toBe("Progress");
-  expect(layout.lines).toBe(2);
+  expect(layout.lines).toBeUndefined();
 });
