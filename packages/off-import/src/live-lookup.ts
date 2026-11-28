@@ -75,7 +75,7 @@ export function createOpenFoodFactsLiveLookup(
 ): (barcode: string) => Promise<LiveBarcodeResult> {
   const inFlight = new Map<string, Promise<LiveBarcodeResult>>();
   let requests: number[] = [];
-  let pausedUntil = 0;
+  let pause: { until: number; status: "unavailable" | "rate-limited" } | null = null;
 
   async function load(key: string, checkedAt: number): Promise<LiveBarcodeResult> {
     // The v3.0 alias does not return the structured nutrition that Edo imports.
@@ -90,10 +90,13 @@ export function createOpenFoodFactsLiveLookup(
         signal: AbortSignal.timeout(5000),
       });
       if (!response.ok) {
-        if (response.status === 429) {
-          pausedUntil = Math.max(pausedUntil, retryUntil(response, now()));
+        // Open Food Facts can use 503 when its global product-read limit is reached.
+        if (response.status === 429 || response.status === 503) {
+          const status = response.status === 429 ? "rate-limited" : "unavailable";
+          const until = retryUntil(response, now());
+          if (!pause || until > pause.until) pause = { until, status };
           await response.body?.cancel().catch(() => undefined);
-          return { status: "rate-limited" };
+          return { status };
         }
         await response.body?.cancel().catch(() => undefined);
         return { status: response.status === 404 ? "not-found" : "unavailable" };
@@ -130,9 +133,8 @@ export function createOpenFoodFactsLiveLookup(
     if (pending) return pending;
     const current = now();
     requests = requests.filter((at) => current - at < minute);
-    if (current < pausedUntil || requests.length >= requestsPerMinute) {
-      return { status: "rate-limited" };
-    }
+    if (pause && current < pause.until) return { status: pause.status };
+    if (requests.length >= requestsPerMinute) return { status: "rate-limited" };
     requests.push(current);
     const request = load(key, current).finally(() => inFlight.delete(key));
     inFlight.set(key, request);
