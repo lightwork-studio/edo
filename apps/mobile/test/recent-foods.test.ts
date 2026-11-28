@@ -106,3 +106,43 @@ it("returns at most thirty distinct foods after selecting the latest capture of 
   expect(recent[1]?.name).toBe("Food 34");
   expect(recent.at(-1)?.name).toBe("Food 5");
 });
+
+it("keeps the first-seen identity at the limit when latest capture times tie", async () => {
+  using db = new DatabaseSync(":memory:");
+  const diary = await openFixture(db);
+  const day = "2026-11-28";
+  const start = Date.parse("2026-11-28T14:00:00Z");
+  diary.saveMeal(meal(day, start, [food("local", "tea", "Original tea")]));
+  diary.saveMeal(
+    meal(day, start + 1, [food("local", "juice", "Juice"), food("local", "tea", "Latest tea")]),
+  );
+  diary.saveMeal(
+    meal(
+      day,
+      start + 2,
+      Array.from({ length: 29 }, (_, index) => food("local", `new-${index}`, `New ${index}`)),
+    ),
+  );
+
+  const recent = recentDiaryFoods(diary, day);
+  expect(recent).toHaveLength(30);
+  expect(recent.at(-1)?.name).toBe("Latest tea");
+  expect(recent.some(({ name }) => name === "Juice")).toBe(false);
+});
+
+it("ignores damaged out-of-calendar days and rejects a selected invalid capture time", async () => {
+  using db = new DatabaseSync(":memory:");
+  const diary = await openFixture(db);
+  const day = "2026-11-28";
+  const entry = meal(day, Date.parse("2026-11-28T14:00:00Z"), [food("local", "tea", "Tea")]);
+  diary.saveMeal(entry);
+  db.prepare("UPDATE diary_meals SET local_day = ? WHERE id = ?").run(`${day}x`, entry.id);
+  expect(recentDiaryFoods(diary, day)).toEqual([]);
+
+  db.prepare("UPDATE diary_meals SET local_day = ?, occurred_at = ? WHERE id = ?").run(
+    day,
+    "invalid",
+    entry.id,
+  );
+  expect(() => recentDiaryFoods(diary, day)).toThrow("Invalid diary");
+});

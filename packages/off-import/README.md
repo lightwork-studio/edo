@@ -1,9 +1,17 @@
 # Open Food Facts catalog
 
-## Nightly refresh
+## Production nightly refresh
 
-Run this command once per night from the workspace root. Use the same command to rerun the job
-manually.
+The [GitHub Actions publisher](../../.github/workflows/catalog-refresh.yml) runs at 04:17 UTC.
+It copies the verified German-market baseline from R2 and applies contiguous windows from the
+Open Food Facts delta index. See the [production runbook](../../docs/open-food-facts-refresh.md)
+for seeding, manual replay, rollback and the public freshness check.
+
+## Full snapshot and reconciliation
+
+Run the full snapshot worker when preparing a baseline for bootstrap, recovering from a gap in
+retained deltas, or reconciling hard deletions. Use a separate catalog directory and then follow
+the runbook to establish a delta checkpoint and promote the reviewed release.
 
 ```sh
 pnpm --silent --filter @edo/off-import run refresh /absolute/path/catalogs
@@ -63,12 +71,12 @@ completed in about 2 hours and 38 minutes on the development host, including the
 hashing and SQLite verification. It produced a 95.3 MB German-market SQLite catalog with 427,921
 products. The host's sampled peak process memory was about 194 MiB during parsing.
 
-Budget for a full fetch and build when upstream publishes new bytes. The scheduled worker stages one
+Budget for a full fetch and build when preparing a new baseline. The full snapshot worker stages one
 compressed copy, about 13.8 GB for the measured source. The manual benchmark needed another 13.8 GB
 for its isolated snapshot. Allow additional space for retained raw snapshots, artifacts, and logs.
-The 26 and 27 November exports had source timestamps around 05:40 UTC. Use 06:30 UTC as an initial
-schedule and adjust it as the production worker collects more observations. Track the source
-timestamp separately from the check and activation times to detect a stale upstream export.
+The 26 and 27 November exports had source timestamps around 05:40 UTC. Check the upstream metadata
+for a new export before preparing a reconciled baseline. Track the source timestamp separately from
+the check and activation times to detect a stale upstream export.
 [Open Food Facts export documentation](https://openfoodfacts.github.io/documentation/docs/Product-Opener/api/).
 
 ## Recover a damaged release
