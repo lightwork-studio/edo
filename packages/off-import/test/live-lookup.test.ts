@@ -119,6 +119,23 @@ it("limits requests in a rolling window and honors the upstream retry delay", as
   expect(fetchProduct).toHaveBeenCalledTimes(12);
 });
 
+it("backs off across barcodes during upstream 503 without reporting a local rate limit", async () => {
+  let time = start;
+  const fetchProduct = vi.fn<typeof fetch>(async () => Response.json({ product }));
+  fetchProduct.mockResolvedValueOnce(
+    new Response(null, { status: 503, headers: { "Retry-After": "120" } }),
+  );
+  const lookup = createOpenFoodFactsLiveLookup(fetchProduct, () => time);
+
+  await expect(lookup("19000011")).resolves.toEqual({ status: "unavailable" });
+  time += 119_999;
+  await expect(lookup(product.code)).resolves.toEqual({ status: "unavailable" });
+  expect(fetchProduct).toHaveBeenCalledTimes(1);
+  time += 1;
+  await expect(lookup(product.code)).resolves.toMatchObject({ status: "found" });
+  expect(fetchProduct).toHaveBeenCalledTimes(2);
+});
+
 it("treats a mismatched response, invalid payload or upstream failure as unavailable", async () => {
   const fetchProduct = vi.fn<typeof fetch>(async () => Response.json({ product }));
   const lookup = createOpenFoodFactsLiveLookup(fetchProduct, () => start);
