@@ -7,6 +7,7 @@ import { openDiary, openPackagedFoodCache, type SqliteConnection } from "@edo/st
 import { afterEach, expect, it, vi } from "vitest";
 import {
   barcodeLookupOrder,
+  barcodeNotice,
   expandUpcE,
   foodForPackagedProduct,
   lookupPackagedFood,
@@ -17,6 +18,7 @@ import {
 import { httpsOrigin } from "../src/catalog-origin";
 import { saveFood } from "../src/diary-view";
 import { foodKey, resolveFavoriteFoods } from "../src/favorite-foods";
+import { strings } from "../src/strings";
 
 const product: PackagedFood = {
   id: { provider: "open-food-facts", sourceId: "synthetic-juice" },
@@ -796,4 +798,44 @@ it("keeps a cache miss distinct from an unreadable diary day so the favorite can
   expect(result.byId.has(foodKey(product.id))).toBe(false);
   expect(result.packagedCacheFailed).toBe(false);
   expect(result.failedProviders.has("open-food-facts")).toBe(false);
+});
+
+it("shows a catalog rate limit as its own notice and asks the catalog again next time", async () => {
+  expect(barcodeNotice("rate-limited", strings.en)).toEqual({
+    text: "Too many product lookups. Try again in a moment.",
+    canSearch: false,
+  });
+  expect(barcodeNotice("rate-limited", strings.de).text).toBe(strings.de.barcodeRateLimited);
+  expect(barcodeNotice("not-found", strings.en).text).toBe(strings.en.barcodeNotFound);
+  expect(barcodeNotice("unavailable", strings.en).text).toBe(strings.en.barcodeUnavailable);
+
+  using db = new DatabaseSync(":memory:");
+  const cache = openPackagedFoodCache(testConnection(db));
+  let limited = true;
+  const request = vi.fn(async () =>
+    limited
+      ? new Response(JSON.stringify({ status: "rate-limited" }), {
+          status: 429,
+          headers: { "Content-Type": "application/json", "Retry-After": "60" },
+        })
+      : jsonResponse({ status: "found", products: [product] }, 200),
+  );
+  const input = {
+    code: product.barcode,
+    origin: "https://example.test",
+    cache,
+    keep: () => [],
+    now: () => 100,
+    signal: new AbortController().signal,
+    request,
+  };
+  await expect(lookupPackagedFood(input)).resolves.toEqual({ status: "rate-limited" });
+  expect(cache.lookupBarcode(product.barcode, 100)).toEqual([]);
+  limited = false;
+  await expect(lookupPackagedFood(input)).resolves.toEqual({
+    status: "found",
+    products: [product],
+    cached: false,
+  });
+  expect(request).toHaveBeenCalledTimes(2);
 });
