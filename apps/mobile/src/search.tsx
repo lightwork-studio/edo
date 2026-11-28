@@ -7,6 +7,8 @@ import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from "react-na
 import { openFoodFactsLicenseUrl } from "./barcode";
 import { BarcodeShortcut } from "./barcode-shortcut";
 import { SourceLink } from "./catalog-source-link";
+import { foodKey } from "./favorite-foods";
+import { matchLibraryName } from "./food-library";
 import { searchCachedPackagedFoods } from "./packaged-food-search";
 import type { Language, Strings } from "./strings";
 import { colors, displayNumber, fontFace, IconButton, Notice, styles } from "./ui";
@@ -19,6 +21,10 @@ export function SearchScreen({
   catalog,
   query,
   onQuery,
+  recentOnly,
+  recentFoods,
+  onRecentChange,
+  onRecentRetry,
   packagedCache,
   onBarcode,
   onMyFoods,
@@ -33,6 +39,10 @@ export function SearchScreen({
   catalog: SQLiteDatabase | "error" | null;
   query: string;
   onQuery: (query: string) => void;
+  recentOnly: boolean;
+  recentFoods: readonly Food[] | null;
+  onRecentChange: (recentOnly: boolean) => void;
+  onRecentRetry: () => void;
   packagedCache: PackagedFoodCache | null;
   onBarcode: () => void;
   onMyFoods: () => void;
@@ -43,6 +53,10 @@ export function SearchScreen({
   const [credit, setCredit] = useState(false);
   const [focused, setFocused] = useState(false);
   const searchInput = useRef<ComponentRef<typeof TextInput>>(null);
+  const matchRecent = recentOnly ? matchLibraryName(query, locale) : undefined;
+  const showOpenFoodFactsCredit =
+    packagedCache !== null ||
+    (recentOnly && recentFoods?.some(({ id }) => id.provider === "open-food-facts"));
 
   return (
     <>
@@ -94,6 +108,21 @@ export function SearchScreen({
           <BarcodeShortcut label={t.scanBarcode} onPress={onBarcode} />
         </View>
         <View style={[styles.row, local.actions]}>
+          <View accessibilityRole="tablist" style={[styles.row, local.scopes]}>
+            {([false, true] as const).map((recent) => (
+              <Pressable
+                key={recent ? "recent" : "database"}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: recentOnly === recent }}
+                onPress={() => onRecentChange(recent)}
+                style={[local.source, recentOnly === recent && local.selectedScope]}
+              >
+                <Text style={[local.actionLabel, recentOnly === recent && local.selectedLabel]}>
+                  {recent ? t.searchRecent : t.databaseFoods}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
           <Pressable accessibilityRole="button" style={local.source} onPress={onMyFoods}>
             <Text style={local.actionLabel}>{t.myFoods}</Text>
           </Pressable>
@@ -116,7 +145,7 @@ export function SearchScreen({
               title="DOI 10.25826/Data20251217-134202-0"
             />
             <SourceLink uri="https://creativecommons.org/licenses/by/4.0/" title="CC BY 4.0" />
-            {packagedCache && (
+            {showOpenFoodFactsCredit && (
               <>
                 <Text style={styles.body}>{t.openFoodFactsCredit}</Text>
                 <SourceLink uri={openFoodFactsLicenseUrl} title={t.openFoodFactsLicense} />
@@ -125,20 +154,37 @@ export function SearchScreen({
           </View>
         )}
       </View>
-      {catalog === null && <Notice text={t.loading} pending />}
-      {catalog === "error" && (
-        <Notice text={t.catalogError} action={{ label: t.retry, onPress: onCatalogRetry }} />
-      )}
-      {((catalog && catalog !== "error") || packagedCache) && (
-        <Results
-          db={catalog === "error" ? null : catalog}
-          packagedCache={packagedCache}
-          t={t}
-          locale={locale}
-          language={language}
-          query={query.trim()}
-          onPick={onPick}
-        />
+      {recentOnly ? (
+        recentFoods === null ? (
+          <Notice text={t.searchRecentError} action={{ label: t.retry, onPress: onRecentRetry }} />
+        ) : (
+          <FoodResults
+            foods={matchRecent ? recentFoods.filter(({ name }) => matchRecent(name)) : recentFoods}
+            heading={t.searchRecent}
+            empty={matchRecent ? t.noResults : t.searchRecentEmpty}
+            t={t}
+            locale={locale}
+            onPick={onPick}
+          />
+        )
+      ) : (
+        <>
+          {catalog === null && <Notice text={t.loading} pending />}
+          {catalog === "error" && (
+            <Notice text={t.catalogError} action={{ label: t.retry, onPress: onCatalogRetry }} />
+          )}
+          {((catalog && catalog !== "error") || packagedCache) && (
+            <Results
+              db={catalog === "error" ? null : catalog}
+              packagedCache={packagedCache}
+              t={t}
+              locale={locale}
+              language={language}
+              query={query.trim()}
+              onPick={onPick}
+            />
+          )}
+        </>
       )}
     </>
   );
@@ -219,6 +265,33 @@ function Results({
       />
     );
   }
+  return (
+    <FoodResults
+      foods={result.foods}
+      heading={t.databaseFoods}
+      empty={t.noResults}
+      t={t}
+      locale={locale}
+      onPick={onPick}
+    />
+  );
+}
+
+function FoodResults({
+  foods,
+  heading,
+  empty,
+  t,
+  locale,
+  onPick,
+}: {
+  foods: readonly Food[];
+  heading: string;
+  empty: string;
+  t: Strings;
+  locale: string;
+  onPick: (food: Food) => void;
+}) {
   const sources = {
     bls: t.bls,
     "open-food-facts": t.openFoodFactsCredit,
@@ -227,21 +300,21 @@ function Results({
   };
   return (
     <FlatList
-      data={result.foods}
-      keyExtractor={(food) => `${food.id.provider}:${food.id.sourceId}`}
+      data={foods}
+      keyExtractor={(food) => foodKey(food.id)}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
       contentContainerStyle={local.results}
       ListHeaderComponent={
-        result.foods.length > 0 ? (
+        foods.length > 0 ? (
           <View style={local.groupTitle}>
             <Text accessibilityRole="header" style={local.groupText}>
-              {t.databaseFoods}
+              {heading}
             </Text>
           </View>
         ) : undefined
       }
-      ListEmptyComponent={<Notice text={t.noResults} />}
+      ListEmptyComponent={<Notice text={empty} />}
       renderItem={({ item, index }) => {
         const kcal = roundNutritionForDisplay(item.nutrition.nutrients).kcal;
         const energy = kcal === null ? null : displayNumber(kcal, locale, 0);
@@ -255,7 +328,7 @@ function Results({
             style={({ pressed }) => [
               styles.row,
               local.result,
-              index === result.foods.length - 1 && local.finalResult,
+              index === foods.length - 1 && local.finalResult,
               pressed && styles.pressed,
             ]}
           >
@@ -339,6 +412,9 @@ const local = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
   },
+  scopes: { flexWrap: "wrap", gap: 6 },
+  selectedScope: { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+  selectedLabel: { color: colors.accent },
   actionLabel: { ...fontFace("600"), color: colors.text, fontSize: 14 },
   results: { padding: 16 },
   groupTitle: {
