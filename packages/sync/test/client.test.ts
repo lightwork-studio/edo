@@ -73,6 +73,41 @@ it("preserves caller cancellation and sends it to an adapter that never settles"
   await expect(client.connect(undefined, caller.signal)).rejects.toBe(reason);
 });
 
+it("keeps a newer connection active when the previous one times out", async () => {
+  let requests = 0;
+  let started: () => void = () => {};
+  const firstRequest = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const client = createSyncClient({
+    origin: "https://example.test",
+    authorization: () => "Bearer synthetic",
+    requestTimeoutMs: 250,
+    fetch: async (_url, init) => {
+      requests++;
+      if (requests === 1) {
+        started();
+        return new Promise(() => {});
+      }
+      if (requests === 2) return Response.json(hello);
+      const { accountBinding, lineage, release, cursor } = JSON.parse(String(init?.body));
+      return Response.json({
+        accountBinding,
+        lineage,
+        release,
+        cursor,
+        hasMore: false,
+        changes: [],
+      });
+    },
+  });
+  const old = expect(client.connect()).rejects.toMatchObject({ code: "account-changed" });
+  await firstRequest;
+  const current = await client.connect();
+  await old;
+  expect(await client.pull(current, 0)).toMatchObject({ changes: [], cursor: 0 });
+});
+
 it("reviews a same-account restore without reviving the old upload session", async () => {
   const saved = {
     server: "https://example.test/team",
