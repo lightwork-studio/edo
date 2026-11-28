@@ -74,7 +74,8 @@ export function SearchScreen({
   const [credit, setCredit] = useState(false);
   const [focused, setFocused] = useState(false);
   const { width, fontScale } = useWindowDimensions();
-  const stackFoodActions = fontScale >= 1.6 || (width < 360 && fontScale >= 1.2);
+  // Leave enough room for the longest localized word alongside the icon.
+  const stackFoodActions = width < Math.max(304, 296 * fontScale);
   const actionStyle = [local.createAction, !stackFoodActions && local.sideAction];
   const searchInput = useRef<ComponentRef<typeof TextInput>>(null);
   const matchRecent = recentOnly ? matchLibraryName(query, locale) : undefined;
