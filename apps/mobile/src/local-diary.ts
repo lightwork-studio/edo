@@ -2,6 +2,7 @@ import { type OpenDiaryOptions, openDiary } from "@edo/storage";
 import { File } from "expo-file-system";
 import { moveAsync } from "expo-file-system/legacy";
 import { backupDatabaseAsync, deleteDatabaseAsync, openDatabaseAsync } from "expo-sqlite";
+import { pauseBeforeBackupPublication } from "../verify/native-storage-fault";
 import { connectionFor } from "./local-sqlite";
 
 const diaryName = "edo-diary.db";
@@ -49,6 +50,7 @@ const backupBeforeMigration: OpenDiaryOptions["backupBeforeMigration"] = async (
       } finally {
         await destDatabase.closeAsync();
       }
+      await pauseBeforeBackupPublication(stagedName);
       // For local files the native legacy move renames in place, including on Android 7.
       await moveAsync({ from: staged.uri, to: published.uri });
     } catch (error) {
