@@ -1,10 +1,13 @@
-import type { Food } from "@edo/core";
-import { type ComponentRef, type ReactNode, useRef } from "react";
+import type { Food, FoodId } from "@edo/core";
+import { type ComponentRef, type ReactNode, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { foodKey } from "./favorite-foods";
+import { libraryFoodReference } from "./food-library";
 import type { Strings } from "./strings";
 import {
   colors,
   DetailHeader,
+  displayAmount,
   fontFace,
   IconButton,
   Notice,
@@ -20,6 +23,74 @@ const bases = {
   "per-100-ml": "per100ml",
   "per-portion": "perPortion",
 } as const;
+
+function LibraryFoodCard({
+  food,
+  locale,
+  t,
+  favorite,
+  onOpen,
+  onEdit,
+  onFavorite,
+}: {
+  food: Food;
+  locale: string;
+  t: Strings;
+  favorite: boolean | null;
+  onOpen: () => void;
+  onEdit: () => void;
+  onFavorite: () => void;
+}) {
+  const { kcal, measure } = libraryFoodReference(food.nutrition);
+  return (
+    <View style={[styles.card, local.libraryCard]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityHint={t.addFood}
+        onPress={onOpen}
+        style={({ pressed }) => [styles.row, local.librarySummary, pressed && styles.pressed]}
+      >
+        <View style={local.libraryName}>
+          <Text style={styles.title}>{food.name}</Text>
+          <Text style={styles.meta}>{t.libraryYourFood}</Text>
+        </View>
+        <View style={local.libraryEnergy}>
+          <Text style={[styles.body, styles.numbers]}>
+            {kcal === null ? t.unavailable : nutrientValue(kcal, locale, "kcal")}
+          </Text>
+          <Text style={styles.meta}>
+            {measure
+              ? `${displayAmount(measure.amount, locale)} ${measure.unit}`
+              : t[bases[food.nutrition.basis]]}
+          </Text>
+        </View>
+      </Pressable>
+      <View style={[styles.row, local.libraryActions]}>
+        {favorite !== null && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={favorite ? t.removeFavorite(food.name) : t.addFavorite(food.name)}
+            accessibilityState={{ selected: favorite }}
+            onPress={onFavorite}
+            style={({ pressed }) => [styles.iconButton, local.favorite, pressed && styles.pressed]}
+          >
+            <Text style={[styles.icon, local.favoriteGlyph, favorite && local.favoriteSelected]}>
+              {favorite ? "★" : "☆"}
+            </Text>
+          </Pressable>
+        )}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t.editCustomFoodName(food.name)}
+          onPress={onEdit}
+          style={styles.action}
+        >
+          <Text style={styles.actionText}>{t.editCustomFood}</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
 
 export function CustomFoodList({
   t,
@@ -54,11 +125,14 @@ export function CustomFoodList({
     query: string;
     onSection: (section: FoodLibrarySection) => void;
     onQuery: (query: string) => void;
+    favoriteKeys: ReadonlySet<string> | null;
+    onFavoriteChange: (id: FoodId, enabled: boolean) => void;
   };
   match?: (name: string) => boolean;
 }) {
   const search = useRef<ComponentRef<typeof TextInput>>(null);
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
+  const [favoriteError, setFavoriteError] = useState(false);
   const names = new Intl.Collator(locale);
   const ordered = foods
     ? foods
@@ -75,30 +149,59 @@ export function CustomFoodList({
         <Notice text={t.myFoodsError} action={{ label: t.retry, onPress: onRetry }} />
       )}
       {ordered?.length === 0 && <Notice text={match ? t.libraryNoMatches : t.noCustomFoods} />}
-      {ordered?.map((food) => (
-        <View key={food.id.sourceId} style={[styles.card, styles.row]}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityHint={t.addFood}
-            style={[styles.stretch, { minHeight: 44, justifyContent: "center" }]}
-            onPress={() => onPick(food)}
-          >
-            <Text style={styles.title}>{food.name}</Text>
-            <Text style={styles.meta}>
-              {nutrientValue(food.nutrition.nutrients.kcal, locale, "kcal")} ·{" "}
-              {t[bases[food.nutrition.basis]]}
-            </Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t.editCustomFoodName(food.name)}
-            onPress={() => onEdit(food)}
-            style={styles.action}
-          >
-            <Text style={styles.actionText}>{t.editCustomFood}</Text>
-          </Pressable>
-        </View>
-      ))}
+      {browse && favoriteError && (
+        <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
+          {t.favoriteError}
+        </Text>
+      )}
+      {ordered?.map((food) => {
+        if (browse) {
+          const favorite = browse.favoriteKeys?.has(foodKey(food.id)) ?? null;
+          return (
+            <LibraryFoodCard
+              key={food.id.sourceId}
+              food={food}
+              locale={locale}
+              t={t}
+              favorite={favorite}
+              onOpen={() => onPick(food)}
+              onEdit={() => onEdit(food)}
+              onFavorite={() => {
+                try {
+                  browse.onFavoriteChange(food.id, !favorite);
+                  setFavoriteError(false);
+                } catch {
+                  setFavoriteError(true);
+                }
+              }}
+            />
+          );
+        }
+        return (
+          <View key={food.id.sourceId} style={[styles.card, styles.row]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityHint={t.addFood}
+              style={[styles.stretch, { minHeight: 44, justifyContent: "center" }]}
+              onPress={() => onPick(food)}
+            >
+              <Text style={styles.title}>{food.name}</Text>
+              <Text style={styles.meta}>
+                {nutrientValue(food.nutrition.nutrients.kcal, locale, "kcal")} ·{" "}
+                {t[bases[food.nutrition.basis]]}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t.editCustomFoodName(food.name)}
+              onPress={() => onEdit(food)}
+              style={styles.action}
+            >
+              <Text style={styles.actionText}>{t.editCustomFood}</Text>
+            </Pressable>
+          </View>
+        );
+      })}
     </>
   );
   const groups = { custom, favorites, recipes, savedMeals };
@@ -199,6 +302,14 @@ export function CustomFoodList({
 }
 
 const local = StyleSheet.create({
+  libraryCard: { borderRadius: 18, padding: 12, gap: 6 },
+  librarySummary: { minHeight: 44, flexWrap: "wrap", justifyContent: "space-between" },
+  libraryName: { flexGrow: 1, flexBasis: 130, gap: 2 },
+  libraryEnergy: { alignItems: "flex-end", gap: 2 },
+  libraryActions: { justifyContent: "flex-end", flexWrap: "wrap", gap: 4 },
+  favorite: { backgroundColor: colors.field },
+  favoriteGlyph: { color: colors.muted },
+  favoriteSelected: { color: colors.accent },
   search: {
     marginHorizontal: 16,
     marginTop: 8,
