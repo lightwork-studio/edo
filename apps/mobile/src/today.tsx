@@ -50,6 +50,7 @@ export function TodayScreen({
   meals,
   target,
   feedback,
+  onUndo,
   syncNotice,
   onDay,
   onScan,
@@ -66,6 +67,7 @@ export function TodayScreen({
   meals: DiaryMeal[] | null;
   target: DailyNutritionTarget | null;
   feedback: string | null;
+  onUndo?: () => void;
   syncNotice: ReactNode;
   onDay: (day: string) => void;
   onScan?: () => void;
@@ -204,7 +206,7 @@ export function TodayScreen({
         }
       >
         <View style={styles.content}>
-          {feedback && (
+          {feedback && !onUndo && (
             <Text accessibilityLiveRegion="polite" style={styles.actionText}>
               {feedback}
             </Text>
@@ -232,6 +234,27 @@ export function TodayScreen({
           )}
         </View>
       </DiaryTimeline>
+      {feedback && onUndo && (
+        <View style={local.snackbar}>
+          <View
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={local.snackbarIcon}
+          >
+            <View style={local.snackbarCheck} />
+          </View>
+          <Text accessibilityLiveRegion="polite" style={local.snackbarMessage}>
+            {feedback}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={onUndo}
+            style={({ pressed }) => [local.snackbarAction, pressed && styles.pressed]}
+          >
+            <Text style={local.snackbarActionText}>{t.undo}</Text>
+          </Pressable>
+        </View>
+      )}
     </>
   );
 }
@@ -544,6 +567,55 @@ const local = StyleSheet.create({
   week: { flexDirection: "row", paddingTop: 8, paddingBottom: 4 },
   timeline: { flex: 1 },
   timelineIntro: { paddingBottom: 0 },
+  snackbar: {
+    minHeight: 54,
+    marginHorizontal: 12,
+    marginTop: 8,
+    marginBottom: 12,
+    borderRadius: 18,
+    backgroundColor: colors.text,
+    paddingLeft: 14,
+    paddingRight: 6,
+    paddingVertical: 5,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  snackbarIcon: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.accent,
+  },
+  snackbarCheck: {
+    width: 11,
+    height: 6,
+    borderBottomWidth: 2,
+    borderLeftWidth: 2,
+    borderColor: colors.accentText,
+    transform: [{ translateY: -1 }, { rotate: "-45deg" }],
+  },
+  snackbarMessage: {
+    flex: 1,
+    color: colors.background,
+    fontSize: 14,
+    ...fontFace("600"),
+  },
+  snackbarAction: {
+    minHeight: 44,
+    maxWidth: "50%",
+    borderRadius: 13,
+    paddingHorizontal: 14,
+    justifyContent: "center",
+    backgroundColor: "#E4E1DB",
+  },
+  snackbarActionText: {
+    color: colors.background,
+    fontSize: 14,
+    ...fontFace("700"),
+  },
   compactStrip: {
     minHeight: compactStripHeight,
     flexShrink: 0,

@@ -182,6 +182,42 @@ function diarySyncSession() {
   return diarySyncClient().connect();
 }
 
+test("keeps the captured meal and its sync queue when the diary binds before Undo", async () => {
+  const { db, start } = createDatabase();
+  const diary = await start();
+  const captured = { ...meal, utcOffsetMinutes: -240 };
+  diary.addMeal(captured);
+  const session = await diarySyncSession();
+  diary.sync.journal.bind(session);
+  diary.sync.saveMeal(captured, "publish-before-undo");
+  const queued = diary.sync.journal.queued();
+  expect(queued).toHaveLength(1);
+
+  expect(diary.undoAddedMeal(captured)).toBe(false);
+  const reopened = await start();
+  expect(reopened.getMeal(meal.id)).toEqual(captured);
+  expect(reopened.sync.journal.queued()).toEqual(queued);
+  expect(db.prepare("SELECT count(*) AS count FROM diary_items").get()).toMatchObject({ count: 1 });
+});
+
+test("does not report a successful Undo for skipped deletes and can retry failed writes", async () => {
+  const { db, start } = createDatabase();
+  const diary = await start();
+  diary.addMeal(meal);
+  db.exec(`CREATE TEMP TRIGGER skip_undo BEFORE DELETE ON main.diary_meals
+    BEGIN SELECT RAISE(IGNORE); END`);
+  expect(diary.undoAddedMeal(meal)).toBe(false);
+  expect(diary.getMeal(meal.id)).toEqual(meal);
+  db.exec(`DROP TRIGGER temp.skip_undo;
+    CREATE TEMP TRIGGER reject_undo BEFORE DELETE ON main.diary_meals
+    BEGIN SELECT RAISE(ABORT, 'could not delete'); END`);
+  expect(() => diary.undoAddedMeal(meal)).toThrow(/could not delete/);
+  expect(diary.getMeal(meal.id)).toEqual(meal);
+  db.exec("DROP TRIGGER temp.reject_undo");
+  expect(diary.undoAddedMeal(meal)).toBe(true);
+  expect(diary.getMeal(meal.id)).toBeNull();
+});
+
 test("queues the actual persisted meal and preserves an in-flight edit over a restart", async () => {
   const source = createDatabase();
   const diary = await source.start();
@@ -1032,13 +1068,16 @@ test("repeats a saved meal with fresh IDs, its new captured offset, and the orig
     mealFromTemplate(saved, { ...entry, utcOffsetMinutes: Infinity }, () => "new-item"),
   ).toThrow(/UTC offset/);
   const repeated = mealFromTemplate(saved, entry, () => "new-item");
-  diary.saveMeal(repeated);
+  diary.addMeal(repeated);
   diary.saveMeal(repeated);
   source.db.close();
   const reopened = await createDatabase().start();
   expect(reopened.listMeals(entry.localDay)).toEqual([
     { ...entry, items: [{ ...original, id: "new-item" }] },
   ]);
+  expect(reopened.listMealTemplates()).toEqual([template]);
+  expect(reopened.undoAddedMeal(repeated)).toBe(true);
+  expect(reopened.listMeals(entry.localDay)).toEqual([]);
   expect(reopened.listMealTemplates()).toEqual([template]);
 });
 

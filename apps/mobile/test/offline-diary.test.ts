@@ -147,6 +147,100 @@ function diaryConnection(db: DatabaseSync) {
   });
 }
 
+test("undoes only the new historical meal and updates totals and Recent across a reopen", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "edo-undo-entry-"));
+  const path = join(folder, "diary.db");
+  const day = "2026-11-24";
+  const occurredAt = Date.parse("2026-11-25T02:15:00Z");
+  const food: Food = {
+    id: { provider: "local", sourceId: "existing" },
+    release: null,
+    name: "Existing food",
+    preparation: "unknown",
+    nutrition: {
+      basis: "per-100-g",
+      nutrients: { kcal: 80, proteinG: 2, availableCarbohydratesG: 3, fatG: 2, fiberG: 0 },
+    },
+  };
+  const another = { ...food, name: "New food", id: { ...food.id, sourceId: "new" } };
+  const portion = { amount: 100, unit: "g" } as const;
+  const entry = { kind: "add", day, occurredAt, utcOffsetMinutes: -300 } as const;
+  try {
+    {
+      using db = new DatabaseSync(path);
+      const diary = await diaryConnection(db);
+      saveFood(diary, { ...entry, mealId: "existing", food }, portion, () => "existing-item");
+      const added = saveFood(
+        diary,
+        { ...entry, mealId: "added", food: another },
+        portion,
+        () => "added-item",
+      );
+      if (!added) throw new Error("Expected a captured addition");
+      expect(totalNutrition(diary.listMeals(day))?.kcal).toBe(160);
+      expect(diary.listRecentFoods(day, day).map((row) => row.name)).toEqual([
+        "New food",
+        "Existing food",
+      ]);
+      expect(diary.undoAddedMeal(added)).toBe(true);
+      expect(diary.undoAddedMeal(added)).toBe(false);
+      expect(totalNutrition(diary.listMeals(day))?.kcal).toBe(80);
+    }
+    using db = new DatabaseSync(path);
+    const reopened = await diaryConnection(db);
+    expect(reopened.getMeal("added")).toBeNull();
+    expect(reopened.listMeals(day)).toMatchObject([
+      { id: "existing", localDay: day, occurredAt, utcOffsetMinutes: -300 },
+    ]);
+    expect(reopened.listRecentFoods(day, day)).toEqual([food]);
+    expect(db.prepare("SELECT id FROM diary_items ORDER BY id").all()).toEqual([
+      { id: "existing-item" },
+    ]);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("keeps an earlier or later edit when an add collides or an undo is stale", async () => {
+  using db = new DatabaseSync(":memory:");
+  const diary = await diaryConnection(db);
+  const day = "2026-11-24";
+  const food: Food = {
+    id: { provider: "local", sourceId: "stale-undo" },
+    release: null,
+    name: "Editable food",
+    preparation: "unknown",
+    nutrition: {
+      basis: "per-100-g",
+      nutrients: { kcal: 80, proteinG: 2, availableCarbohydratesG: 3, fatG: 2, fiberG: 0 },
+    },
+  };
+  const entry = {
+    kind: "add",
+    mealId: "same-meal",
+    day,
+    occurredAt: Date.parse("2026-11-25T02:15:00Z"),
+    utcOffsetMinutes: -300,
+    food,
+  } as const;
+  const initial = saveFood(diary, entry, { amount: 100, unit: "g" }, () => "item-id");
+  if (!initial) throw new Error("Expected a captured addition");
+  expect(() => saveFood(diary, entry, { amount: 300, unit: "g" }, () => "other-id")).toThrow();
+  expect(diary.getMeal(entry.mealId)).toEqual(initial);
+  expect(
+    saveFood(
+      diary,
+      { kind: "edit", day, mealId: entry.mealId, itemId: "item-id" },
+      { amount: 125, unit: "g" },
+      () => {
+        throw new Error("An edit keeps the original IDs");
+      },
+    ),
+  ).toBeNull();
+  expect(diary.undoAddedMeal(initial)).toBe(false);
+  expect(diary.getMeal(entry.mealId)?.items[0]?.portion).toEqual({ amount: 125, unit: "g" });
+});
+
 test("keeps a quick calorie entry on its captured diary day with unreported macros", async () => {
   using db = new DatabaseSync(":memory:");
   const diary = await diaryConnection(db);

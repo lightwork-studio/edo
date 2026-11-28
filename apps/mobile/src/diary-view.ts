@@ -227,30 +227,32 @@ export type FoodEntry =
     };
 
 export function saveFood(
-  diary: DiaryStore,
+  diary: Pick<DiaryStore, "addMeal" | "getMeal" | "saveMeal">,
   entry: FoodEntry,
   portion: Portion,
   newId: () => string,
-): void {
+): DiaryMeal | null {
   if (entry.kind === "add") {
     const item = createDiaryItem(newId(), entry.food, portion);
-    diary.saveMeal({
+    const meal: DiaryMeal = {
       id: entry.mealId ?? newId(),
       localDay: entry.day,
       occurredAt: entry.occurredAt,
       utcOffsetMinutes: entry.utcOffsetMinutes,
       items: [item],
-    });
-    return;
+    };
+    diary.addMeal(meal);
+    return meal;
   }
 
   const meal = diary.getMeal(entry.mealId);
   const item = meal?.items.find((item) => item.id === entry.itemId);
   if (!meal || !item || meal.localDay !== entry.day) throw new Error("Diary item is missing");
-  if (portion.amount === item.portion.amount && portion.unit === item.portion.unit) return;
+  if (portion.amount === item.portion.amount && portion.unit === item.portion.unit) return null;
   const updated = updateDiaryPortion(item, portion);
   diary.saveMeal({
     ...meal,
     items: meal.items.map((item) => (item.id === updated.id ? updated : item)),
   });
+  return null;
 }

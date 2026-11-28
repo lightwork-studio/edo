@@ -20,7 +20,7 @@ import {
 import { fetch } from "expo/fetch";
 import { randomUUID } from "expo-crypto";
 import { getLocales } from "expo-localization";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   AppState,
   BackHandler,
@@ -219,10 +219,13 @@ function DiaryApp({
   const [librarySort, setLibrarySort] = useState<FoodLibrarySort>("usage");
   const [savedWeightDay, setSavedWeightDay] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
-  const [feedback, setFeedback] = useState<{
+  type DiaryFeedback = {
     day: string;
-    kind: "saved" | "updated" | "loggedMealTemplateSaved";
-  } | null>(null);
+    kind: "saved" | "updated" | "loggedMealTemplateSaved" | "undone" | "undoUnavailable";
+    addedMeal?: DiaryMeal | null;
+  };
+  const [feedback, setFeedback] = useState<DiaryFeedback | null>(null);
+  const pendingUndo = useRef<DiaryMeal | null>(null);
   const catalog = useDatabase(openLocalCatalog, false);
   const packagedCache = useDatabase(openLocalPackagedCache, false);
   const t = strings[language];
@@ -493,18 +496,37 @@ function DiaryApp({
     return () => subscription.remove();
   });
 
+  function showFeedback(value: DiaryFeedback | null) {
+    pendingUndo.current = value?.addedMeal ?? null;
+    setFeedback(value);
+  }
+
+  function undoFoodEntry(meal: DiaryMeal) {
+    if (pendingUndo.current !== meal) return;
+    pendingUndo.current = null;
+    let removed: boolean;
+    try {
+      removed = diary.undoAddedMeal(meal);
+    } catch {
+      showFeedback({ day: meal.localDay, kind: "undoUnavailable", addedMeal: meal });
+      return;
+    }
+    showFeedback({ day: meal.localDay, kind: removed ? "undone" : "undoUnavailable" });
+    if (removed) setRefresh((revision) => revision + 1);
+  }
+
   function chooseDay(date: string) {
     setSelectedDay(date === today ? null : date);
-    setFeedback(null);
+    showFeedback(null);
   }
 
   function finishFoodEntry(
     day: string,
     kind: "saved" | "updated",
-    next: Route = { kind: "diary" },
+    { next = { kind: "diary" }, addedMeal }: { next?: Route; addedMeal?: DiaryMeal | null } = {},
   ) {
     setSelectedDay(day === localDay(new Date()) ? null : day);
-    setFeedback({ day, kind });
+    showFeedback({ day, kind, addedMeal });
     setRefresh((revision) => revision + 1);
     setRoute(next);
   }
@@ -512,7 +534,7 @@ function DiaryApp({
   function startFoodFlow(kind: "search" | "my-foods", returnToTab?: HomeTab) {
     catalog.start();
     packagedCache.start();
-    setFeedback(null);
+    showFeedback(null);
     const loggingDay = kind === "search" && route.kind === "diary" ? selectedDay : null;
     const context = { ...entryTime(loggingDay, new Date()), query: "" };
     setRoute(
@@ -539,6 +561,7 @@ function DiaryApp({
             if (tab === "my-foods") {
               startFoodFlow(tab);
             } else {
+              showFeedback(null);
               if (tab === "progress") setSavedWeightDay(null);
               setRoute({ kind: tab });
             }
@@ -549,6 +572,8 @@ function DiaryApp({
   }
 
   if (route.kind === "diary") {
+    const dayFeedback = feedback?.day === day ? feedback : null;
+    const addedMeal = dayFeedback?.addedMeal;
     return homeTabs(
       "diary",
       <TodayScreen
@@ -560,14 +585,15 @@ function DiaryApp({
         week={week}
         meals={meals}
         target={selectedWeekDay?.target ?? null}
-        feedback={feedback?.day === day ? t[feedback.kind] : null}
+        feedback={dayFeedback ? t[dayFeedback.kind] : null}
+        onUndo={addedMeal ? () => undoFoodEntry(addedMeal) : undefined}
         syncNotice={syncNotice}
         onDay={chooseDay}
         onScan={
           day <= today
             ? () => {
                 packagedCache.start();
-                setFeedback(null);
+                showFeedback(null);
                 setRoute({
                   ...entryTime(selectedDay, new Date()),
                   kind: "barcode",
@@ -584,7 +610,7 @@ function DiaryApp({
           const meal = meals?.find((entry) => entry.id === mealId);
           const item = meal?.items.find((entry) => entry.id === itemId);
           if (meal && item) {
-            setFeedback(null);
+            showFeedback(null);
             setRoute({ kind: "edit", day: meal.localDay, mealId, itemId, item });
           }
         }}
@@ -722,7 +748,7 @@ function DiaryApp({
         onBack={goBack}
         onSave={(template) => {
           diary.saveMealTemplate({ ...template, id: route.templateId });
-          setFeedback({ day: route.day, kind: "loggedMealTemplateSaved" });
+          showFeedback({ day: route.day, kind: "loggedMealTemplateSaved" });
           setRoute({ kind: "diary" });
         }}
       />
@@ -869,11 +895,8 @@ function DiaryApp({
                   },
                   randomUUID,
                 );
-                diary.saveMeal(meal);
-                setSelectedDay(meal.localDay === localDay(new Date()) ? null : meal.localDay);
-                setFeedback({ day: meal.localDay, kind: "saved" });
-                setRefresh((revision) => revision + 1);
-                setRoute({ kind: "diary" });
+                diary.addMeal(meal);
+                finishFoodEntry(meal.localDay, "saved", { addedMeal: meal });
               }}
             />
           )
@@ -1001,13 +1024,13 @@ function DiaryApp({
         date={date}
         onBack={goBack}
         onSave={(kcal) => {
-          saveFood(
+          const addedMeal = saveFood(
             diary,
             { ...route, kind: "add", food: quickKcalFood(t.quickKcal, kcal) },
             quickKcalPortion,
             connection.newId,
           );
-          finishFoodEntry(route.day, "saved");
+          finishFoodEntry(route.day, "saved", { addedMeal });
         }}
       />
     );
@@ -1108,7 +1131,7 @@ function DiaryApp({
       }
       onBack={goBack}
       onSave={(portion: Portion, scanNext) => {
-        saveFood(diary, route, portion, connection.newId);
+        const addedMeal = saveFood(diary, route, portion, connection.newId);
         if (route.kind === "add" && route.barcode && scanNext) {
           const {
             day,
@@ -1124,22 +1147,25 @@ function DiaryApp({
             state: { source },
           } = route.barcode;
           finishFoodEntry(day, "saved", {
-            kind: "barcode",
-            day,
-            occurredAt,
-            utcOffsetMinutes,
-            query,
-            recentOnly,
-            fromFoodsTab,
-            returnToTab,
-            fromToday,
-            scanNext: true,
-            state: { code: "", result: null },
-            openCameraInitially:
-              source === "camera" || source === "camera-upc-e" ? true : undefined,
+            addedMeal,
+            next: {
+              kind: "barcode",
+              day,
+              occurredAt,
+              utcOffsetMinutes,
+              query,
+              recentOnly,
+              fromFoodsTab,
+              returnToTab,
+              fromToday,
+              scanNext: true,
+              state: { code: "", result: null },
+              openCameraInitially:
+                source === "camera" || source === "camera-upc-e" ? true : undefined,
+            },
           });
         } else {
-          finishFoodEntry(route.day, route.kind === "add" ? "saved" : "updated");
+          finishFoodEntry(route.day, route.kind === "add" ? "saved" : "updated", { addedMeal });
         }
       }}
     />

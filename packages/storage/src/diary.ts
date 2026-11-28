@@ -51,8 +51,11 @@ import type { DiarySqliteConnection, SqlRow } from "./sqlite.ts";
 export type { DiaryMeal } from "@edo/core";
 
 export interface DiaryStore {
+  addMeal(meal: DiaryMeal): void;
   saveMeal(meal: DiaryMeal): void;
   deleteMeal(id: string): void;
+  /** Remove the exact captured addition from an unbound local diary. */
+  undoAddedMeal(meal: DiaryMeal): boolean;
   getMeal(id: string): DiaryMeal | null;
   listMeals(localDay: string): DiaryMeal[];
   /** Up to thirty distinct captured foods, newest first, for an inclusive range of local days. */
@@ -294,6 +297,13 @@ export async function openDiary({
   return {
     ...diaryProgress(db),
     ...myFoods(db),
+    addMeal: (meal) => {
+      const prepared = prepareMeal(meal);
+      inCurrentDiary(db, "BEGIN IMMEDIATE", () => {
+        requireUnshadowedDiary(db);
+        writeMeal(db, prepared, false);
+      });
+    },
     saveMeal: (meal) => {
       const prepared = prepareMeal(meal);
       inCurrentDiary(db, "BEGIN IMMEDIATE", () => writeMeal(db, prepared, true));
@@ -302,6 +312,19 @@ export async function openDiary({
       inCurrentDiary(db, "BEGIN IMMEDIATE", () => {
         db.run("DELETE FROM diary_meals WHERE id = ?", diaryId(id, "meal ID"));
       }),
+    undoAddedMeal: (meal) => {
+      const prepared = prepareMeal(meal);
+      return inCurrentDiary(db, "BEGIN IMMEDIATE", () => {
+        requireUnshadowedDiary(db);
+        if (db.get("SELECT 1 FROM main.edo_sync_binding LIMIT 1")) return false;
+        const current = readMeal(db, prepared.id);
+        if (!current || JSON.stringify(prepareMeal(current)) !== JSON.stringify(prepared)) {
+          return false;
+        }
+        db.run("DELETE FROM main.diary_meals WHERE id = ?", prepared.id);
+        return db.get("SELECT changes() AS removed")?.removed === 1;
+      });
+    },
     sync: {
       journal,
       saveMeal: (meal, submissionId) => {
