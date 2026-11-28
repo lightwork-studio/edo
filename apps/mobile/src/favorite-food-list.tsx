@@ -101,7 +101,14 @@ export function FavoriteFoodList({
         })
       : ids;
   const noTitleMatches =
-    ready && match && !listed.some((id) => result.resolved.byId.has(foodKey(id)));
+    ready &&
+    match &&
+    !listed.some(
+      (id) =>
+        result.resolved.byId.has(foodKey(id)) ||
+        (id.provider === "bls" && catalog === null) ||
+        (id.provider === "open-food-facts" && cache === null),
+    );
   return (
     <>
       <Text accessibilityRole="header" style={styles.title}>
