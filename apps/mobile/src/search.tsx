@@ -3,7 +3,15 @@ import { type Food, roundNutritionForDisplay } from "@edo/core";
 import type { PackagedFoodCache } from "@edo/storage";
 import type { SQLiteDatabase } from "expo-sqlite";
 import { type ComponentRef, type ReactElement, useEffect, useRef, useState } from "react";
-import { Pressable, SectionList, StyleSheet, Text, TextInput, View } from "react-native";
+import {
+  Pressable,
+  SectionList,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { openFoodFactsLicenseUrl } from "./barcode";
 import { BarcodeShortcut } from "./barcode-shortcut";
 import { SourceLink } from "./catalog-source-link";
@@ -64,18 +72,21 @@ export function SearchScreen({
 }) {
   const [credit, setCredit] = useState(false);
   const [focused, setFocused] = useState(false);
+  const { width, fontScale } = useWindowDimensions();
+  const stackFoodActions = fontScale >= 1.6 || (width < 360 && fontScale >= 1.2);
+  const actionStyle = [local.createAction, !stackFoodActions && local.sideAction];
   const searchInput = useRef<ComponentRef<typeof TextInput>>(null);
   const matchRecent = recentOnly ? matchLibraryName(query, locale) : undefined;
   const showOpenFoodFactsCredit =
     packagedCache !== null ||
     (recentOnly && recentFoods?.some(({ id }) => id.provider === "open-food-facts"));
   const foodActions = (
-    <View style={local.foodActions}>
+    <View style={[local.foodActions, stackFoodActions && local.stackedFoodActions]}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={t.createCustomFood}
         onPress={onCreateFood}
-        style={({ pressed }) => [local.createAction, pressed && styles.pressed]}
+        style={({ pressed }) => [actionStyle, pressed && styles.pressed]}
       >
         <Text allowFontScaling={false} style={local.createIcon}>
           +
@@ -85,7 +96,7 @@ export function SearchScreen({
       <Pressable
         accessibilityRole="button"
         onPress={onQuickKcal}
-        style={({ pressed }) => [local.createAction, pressed && styles.pressed]}
+        style={({ pressed }) => [actionStyle, pressed && styles.pressed]}
       >
         <Text style={[local.actionLabel, local.createLabel]}>{t.quickKcal}</Text>
       </Pressable>
@@ -507,10 +518,9 @@ const local = StyleSheet.create({
   actionLabel: { ...fontFace("600"), color: colors.text, fontSize: 14 },
   createContainer: { paddingHorizontal: 16, paddingTop: 16 },
   foodActions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  stackedFoodActions: { flexDirection: "column", flexWrap: "nowrap" },
+  sideAction: { flexGrow: 1, flexBasis: 0, minWidth: 132 },
   createAction: {
-    flexGrow: 1,
-    flexBasis: 0,
-    minWidth: 132,
     minHeight: 48,
     flexDirection: "row",
     alignItems: "center",

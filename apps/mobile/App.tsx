@@ -498,7 +498,11 @@ function DiaryApp({
     setFeedback(null);
   }
 
-  function finishFoodEntry(day: string, kind: "saved" | "updated", next: Route = { kind: "diary" }) {
+  function finishFoodEntry(
+    day: string,
+    kind: "saved" | "updated",
+    next: Route = { kind: "diary" },
+  ) {
     setSelectedDay(day === localDay(new Date()) ? null : day);
     setFeedback({ day, kind });
     setRefresh((revision) => revision + 1);
