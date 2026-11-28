@@ -10,6 +10,15 @@ final class OfflineSmokeUITests: XCTestCase {
         let search = try field("Search by food name")
         search.tap()
         search.typeText("apple")
+        let querySettles = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", "apple"),
+            object: search
+        )
+        let queryOutcome = XCTWaiter.wait(for: [querySettles], timeout: 4)
+        let observedQuery = search.value as? String ?? ""
+        print("Observed complete Search query after fast iOS input: \(String(reflecting: observedQuery))")
+        snapshot("Search query immediately after fast typing")
+        XCTAssertEqual(queryOutcome, .completed, "The search field retained \(observedQuery)")
         let searchKey = app.keyboards.buttons["Search"]
         if searchKey.exists { searchKey.tap() }
         _ = try element("Your foods and recipes")
