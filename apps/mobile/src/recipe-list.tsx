@@ -1,4 +1,4 @@
-import type { Nutrients, Recipe } from "@edo/core";
+import { type Nutrients, type Recipe, roundNutritionForDisplay } from "@edo/core";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { Strings } from "./strings";
 import { colors, displayAmount, displayNumber, macros, Notice, nutrientValue, styles } from "./ui";
@@ -18,13 +18,14 @@ function RecipeLibraryCard({
   onEdit: () => void;
   onPick: () => void;
 }) {
-  const energy = nutrients?.kcal ?? null;
+  const displayed = nutrients && roundNutritionForDisplay(nutrients);
+  const energy = displayed?.kcal ?? null;
   const ingredientCount = recipe.ingredients.length;
   const recipeMacros = macros.map(({ color, label, nutrient }) => ({
     color,
     label,
-    value: nutrientValue(nutrients?.[nutrient] ?? null, locale, "g"),
-    known: nutrients?.[nutrient] != null,
+    value: nutrientValue(displayed?.[nutrient] ?? null, locale, "g"),
+    known: displayed?.[nutrient] != null,
   }));
   return (
     <View style={[styles.card, local.card]}>
@@ -58,7 +59,7 @@ function RecipeLibraryCard({
         >
           {recipeMacros.map(({ color, label, value }) => (
             <View key={label} style={local.macro}>
-              <View style={[local.dot, { backgroundColor: color }]} />
+              <Text style={[local.macroLabel, { color }]}>{t.macroInitials[label]}</Text>
               <Text style={styles.meta}>{value}</Text>
             </View>
           ))}
@@ -170,8 +171,8 @@ const local = StyleSheet.create({
   description: { flexGrow: 1, flexBasis: 152, gap: 3 },
   energy: { gap: 2, alignItems: "flex-end" },
   actions: { flexWrap: "wrap", justifyContent: "space-between", gap: 8 },
-  macros: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-  macro: { flexDirection: "row", alignItems: "center", gap: 5 },
-  dot: { width: 7, height: 7, borderRadius: 4 },
+  macros: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  macro: { flexDirection: "row", alignItems: "center", gap: 4 },
+  macroLabel: { fontSize: 12, fontWeight: "700" },
   log: { backgroundColor: colors.field, borderRadius: 22, paddingHorizontal: 12 },
 });
