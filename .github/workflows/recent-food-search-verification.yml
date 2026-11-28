@@ -43,8 +43,6 @@ jobs:
         run: pnpm exec expo prebuild --platform android --no-install
       - name: Build the Android release APK
         working-directory: apps/mobile/android
-        env:
-          EXPO_PUBLIC_EDO_CATALOG_ORIGIN: https://edo-recent-fixture.invalid
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
           if ! ./gradlew :app:assembleRelease --console=plain -PreactNativeArchitectures=x86_64; then

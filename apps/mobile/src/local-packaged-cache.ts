@@ -4,13 +4,6 @@ import { Paths } from "expo-file-system";
 import { openDatabaseAsync } from "expo-sqlite";
 import { connectionFor } from "./local-sqlite";
 
-const fixtureOrigin = "https://edo-recent-fixture.invalid/";
-const platformFetch = globalThis.fetch;
-globalThis.fetch = (input, options) =>
-  String(input).startsWith(fixtureOrigin)
-    ? new Promise<Response>(() => {})
-    : platformFetch(input, options);
-
 const staleDrink: PackagedFood = {
   id: { provider: "open-food-facts", sourceId: "recent-drink-fixture" },
   name: "Stale cache drink",

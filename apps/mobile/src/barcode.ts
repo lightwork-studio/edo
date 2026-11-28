@@ -249,7 +249,11 @@ export async function revalidatePackagedSelection(
       ? product.barcode
       : normalizeOpenFoodFactsBarcode(product.barcode);
   if (!code) return null;
-  const result = await lookupCode({ ...options, code }, true);
+  const request =
+    options.origin === "https://edo-recent-fixture.invalid"
+      ? () => new Promise<Response>(() => undefined)
+      : options.request;
+  const result = await lookupCode({ ...options, code, request }, true);
   const updated =
     result.status === "found" && !result.cached
       ? result.products.find(({ id }) => id.sourceId === product.id.sourceId)

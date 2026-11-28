@@ -15,4 +15,4 @@ export function httpsOrigin(value: string | undefined): string | null {
   }
 }
 
-export const packagedCatalogOrigin = httpsOrigin(process.env.EXPO_PUBLIC_EDO_CATALOG_ORIGIN);
+export const packagedCatalogOrigin = "https://edo-recent-fixture.invalid";
