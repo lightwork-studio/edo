@@ -78,6 +78,20 @@ def top(node):
     return int(re.findall(r"\d+", node.attrib["bounds"])[1])
 
 
+def type_search(query, existing=""):
+    for char in query:
+        adb("shell", "input", "text", "%s" if char == " " else char)
+        existing += char
+        if char != " ":
+            find(existing, widget="android.widget.EditText", timeout=12)
+
+
+def visible(label):
+    adb("shell", "uiautomator", "dump", UI_PATH)
+    tree = ElementTree.fromstring(adb("shell", "cat", UI_PATH))
+    return any(label in labels(node) for node in tree.iter("node"))
+
+
 adb("shell", "wm", "size", "780x1688")
 adb("shell", "wm", "density", "320")
 adb("shell", "settings", "put", "system", "font_scale", "1.0")
@@ -105,8 +119,7 @@ tap("All")
 find("apple", widget="android.widget.EditText")
 tap("Clear search")
 find("Search by food name", widget="android.widget.EditText")
-adb("shell", "input", "text", "personal%sapple%sbowl")
-find("personal apple bowl", widget="android.widget.EditText")
+type_search("personal apple bowl")
 adb("shell", "input", "keyevent", "4")
 find("Personal apple bowl, Recipe, 29 kcal, Per portion")
 find("Create food")
@@ -123,4 +136,21 @@ adb("shell", "am", "force-stop", APP)
 start()
 assert_offline()
 find("Personal apple bowl, 1 portion, 29 kcal")
-print("Verified that local matches precede BLS, Create food remains available, the query survives scope changes and editor cancellation, and a recipe portion persists offline.")
+tap("Log")
+tap("Search by food name", widget="android.widget.EditText")
+type_search("scroll seed")
+adb("shell", "input", "keyevent", "4")
+first = "Scroll seed keep 01, My Foods, 50 kcal, Per 100 g"
+find(first)
+for _ in range(3):
+    adb("shell", "input", "swipe", "410", "1330", "410", "650", "450")
+if visible(first):
+    raise AssertionError("The first personal result remained visible after scrolling")
+capture("personal-results-scrolled")
+tap("scroll seed", widget="android.widget.EditText")
+adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
+type_search(" keep", existing="scroll seed")
+adb("shell", "input", "keyevent", "4")
+find(first)
+capture("refined-results-at-top")
+print("Verified personal results before BLS, editor cancellation, offline recipe persistence and scroll reset after refining a long query.")

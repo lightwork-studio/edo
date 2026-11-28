@@ -83,6 +83,16 @@ async function openLocalDiaryConnection() {
         servings: 2,
         ingredients: [createDiaryItem("apple-sauce-ingredient", apple, { amount: 116, unit: "g" })],
       });
+      for (const tag of ["keep", "remove"]) {
+        for (let index = 1; index <= 30; index++) {
+          const number = String(index).padStart(2, "0");
+          diary.saveCustomFood({
+            ...apple,
+            id: { provider: "local", sourceId: `scroll-${tag}-${number}` },
+            name: `Scroll seed ${tag} ${number}`,
+          });
+        }
+      }
     }
     return {
       diary,
