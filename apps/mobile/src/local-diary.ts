@@ -1,7 +1,10 @@
+import { createDiaryItem } from "@edo/core";
 import { type OpenDiaryOptions, openDiary } from "@edo/storage";
-import { File } from "expo-file-system";
+import { File, Paths } from "expo-file-system";
 import { moveAsync } from "expo-file-system/legacy";
 import { backupDatabaseAsync, deleteDatabaseAsync, openDatabaseAsync } from "expo-sqlite";
+import { recentPackagedDays, retainedProducts } from "./barcode";
+import { addDays, calendarDate, localDay } from "./diary-view";
 import { connectionFor } from "./local-sqlite";
 
 const diaryName = "edo-diary.db";
@@ -64,6 +67,94 @@ async function openLocalDiaryConnection() {
   const db = await openDatabaseAsync(diaryName, { useNewConnection: true });
   try {
     const diary = await openDiary({ connection: connectionFor(db), backupBeforeMigration });
+    const marker = new File(Paths.document, "edo-native-retained-packaged-ids");
+    if (!marker.exists) {
+      const food = {
+        id: { provider: "open-food-facts", sourceId: "synthetic-juice" },
+        release: "native-fixture",
+        name: "Carrot juice",
+        preparation: "as-sold",
+        nutrition: {
+          basis: "per-100-ml",
+          nutrients: { kcal: 41, proteinG: 0, availableCarbohydratesG: 10, fatG: 0, fiberG: 0 },
+        },
+      } as const;
+      const today = localDay(new Date());
+      const capturedDay = addDays(today, -4);
+      const occurredAt = calendarDate(capturedDay).setUTCHours(12);
+      diary.saveMeal({
+        id: "retained-reference-meal",
+        localDay: capturedDay,
+        occurredAt,
+        items: [createDiaryItem("retained-reference-item", food, { amount: 100, unit: "ml" })],
+      });
+      const sample = db.getFirstSync<{ snapshot: string }>(
+        "SELECT snapshot FROM main.diary_items WHERE id = ?",
+        "retained-reference-item",
+      );
+      if (!sample) throw new Error("Expected a synthetic capture");
+      diary.setFavorite(
+        { provider: "open-food-facts", sourceId: "retained-fixture-favorite" },
+        true,
+      );
+      db.withTransactionSync(() => {
+        db.runSync(
+          `WITH RECURSIVE sequence(n) AS (
+             VALUES (1) UNION ALL SELECT n + 1 FROM sequence WHERE n < 1250
+           )
+           INSERT INTO main.diary_meals (id, local_day, occurred_at)
+           SELECT 'retention-meal-' || n, ?, ? + n FROM sequence`,
+          capturedDay,
+          occurredAt,
+        );
+        db.runSync(
+          `WITH RECURSIVE sequence(n) AS (
+             VALUES (0) UNION ALL SELECT n + 1 FROM sequence WHERE n < 9999
+           )
+           INSERT INTO main.diary_items (id, meal_id, position, snapshot)
+           SELECT 'retention-item-' || n, 'retention-meal-' || (n / 8 + 1), n % 8,
+             json_set(?, '$.food.id.provider',
+                      CASE WHEN n % 3 = 0 THEN 'open-food-facts' ELSE 'bls' END,
+                      '$.food.id.sourceId', 'retention-source-' || (n % 241))
+           FROM sequence`,
+          sample.snapshot,
+        );
+      });
+      function previousRetainedIds() {
+        const ids = new Set(
+          diary
+            .listFavorites()
+            .filter(({ provider }) => provider === "open-food-facts")
+            .map(({ sourceId }) => sourceId),
+        );
+        for (const day of recentPackagedDays(today)) {
+          for (const { items } of diary.listMeals(day)) {
+            for (const { food } of items) {
+              if (food.id.provider === "open-food-facts") ids.add(food.id.sourceId);
+            }
+          }
+        }
+        return [...ids];
+      }
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const before = performance.now();
+        const previous = previousRetainedIds();
+        const previousMs = performance.now() - before;
+        const started = performance.now();
+        const projected = retainedProducts(diary, today);
+        const projectedMs = performance.now() - started;
+        if (
+          JSON.stringify(previous.sort()) !== JSON.stringify(projected.sort()) ||
+          !projected.includes("synthetic-juice")
+        ) {
+          throw new Error("Packaged retention changed on real SQLite");
+        }
+        console.info(
+          `EDO_PACKAGED_RETENTION count=${projected.length} previous=${previousMs.toFixed(2)} projected=${projectedMs.toFixed(2)}`,
+        );
+      }
+      marker.create();
+    }
     return {
       diary,
       newId() {

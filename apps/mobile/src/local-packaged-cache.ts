@@ -1,5 +1,5 @@
 import { openPackagedFoodCache } from "@edo/storage";
-import { Paths } from "expo-file-system";
+import { File, Paths } from "expo-file-system";
 import { openDatabaseAsync } from "expo-sqlite";
 import { connectionFor } from "./local-sqlite";
 
@@ -10,7 +10,26 @@ export async function openLocalPackagedCache() {
     Paths.cache.uri,
   );
   try {
-    return { cache: openPackagedFoodCache(connectionFor(db)), close: () => db.closeAsync() };
+    const cache = openPackagedFoodCache(connectionFor(db), 0);
+    const marker = new File(Paths.cache, "edo-native-retained-cache-seeded");
+    if (!marker.exists) {
+      const barcode = "034000470693";
+      const product = {
+        id: { provider: "open-food-facts", sourceId: "synthetic-juice" },
+        name: "Carrot juice",
+        alternateName: "Möhrensaft",
+        barcode,
+        release: "native-fixture",
+        preparation: "as-sold",
+        nutrition: {
+          basis: "per-100-ml",
+          nutrients: { kcal: 41, proteinG: 0, availableCarbohydratesG: 10, fatG: 0, fiberG: 0 },
+        },
+      } as const;
+      cache.saveBarcodeCandidates(barcode, [product], Date.now(), [product.id.sourceId]);
+      marker.create();
+    }
+    return { cache, close: () => db.closeAsync() };
   } catch (error) {
     await db.closeAsync();
     throw error;
