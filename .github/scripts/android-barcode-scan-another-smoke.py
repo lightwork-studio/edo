@@ -88,7 +88,7 @@ code = "2000000000008"
 name = "Camera fixture food"
 choice = "Scan another after adding"
 tap("Scan barcode")
-time.sleep(3)
+time.sleep(9)
 capture("camera-or-result")
 find(code, widget="android.widget.EditText", timeout=75)
 find("Saved on this device")
