@@ -80,13 +80,20 @@ def metric_top(label):
 
 
 def scroll_to_metric(expected):
-    for attempt in range(4):
+    for attempt in range(5):
         try:
-            return find(expected, timeout=4)
+            metric = find(expected, widget="android.widget.TextView", timeout=4)
         except AssertionError:
-            if attempt == 3:
+            if attempt == 4:
                 raise
-            adb("shell", "input", "swipe", "24", "1350", "24", "720", "350")
+        else:
+            _, top, _, bottom = map(int, re.findall(r"\d+", metric.attrib["bounds"]))
+            print(f"Visible large metric bounds at scroll {attempt}: {metric.attrib['bounds']}")
+            capture(f"food-detail-large-text-position-{attempt}")
+            if bottom - top >= 36 and bottom < 1400:
+                return
+        adb("shell", "input", "swipe", "24", "1320", "24", "975", "350")
+    raise AssertionError("The full-size energy amount did not fit in the visible viewport")
 
 
 def open_banana():
@@ -160,8 +167,6 @@ adb("shell", "input", "text", "1200")
 find("1200", widget="android.widget.EditText")
 adb("shell", "input", "keyevent", "4")
 find("1200 g · 1.200 kcal eintragen")
-metric = scroll_to_metric("+1.200")
-_, top, _, bottom = map(int, re.findall(r"\d+", metric.attrib["bounds"]))
-assert bottom - top >= 36, "Large-text portion value is too short"
+scroll_to_metric("+1.200")
 capture("food-detail-controls-320dp-de-200")
 print("Verified measured portions, CTA energy, cancellation, persistence and full-size large energy text offline.")
