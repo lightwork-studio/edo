@@ -73,6 +73,8 @@ import { type MealTemplateOption, mealTemplateOptions } from "./src/meal-templat
 import { ProfileScreen } from "./src/profile";
 import { ProgressScreen } from "./src/progress";
 import { type ProgressRange, recentWeightEnd, weightWindowStart } from "./src/progress-data";
+import { editQuickKcal, isQuickKcalFood, quickKcalFood, quickKcalPortion } from "./src/quick-kcal";
+import { QuickKcalScreen } from "./src/quick-kcal-screen";
 import { recentDiaryFoods } from "./src/recent-foods";
 import { RecipeEditor } from "./src/recipe-editor";
 import { RecipeList } from "./src/recipe-list";
@@ -109,6 +111,7 @@ type Route =
   | { kind: "archive"; returnTo: SettingsParent }
   | { kind: "fddb-import"; returnTo: SettingsParent }
   | ({ kind: "search" } & SearchContext)
+  | ({ kind: "quick-kcal"; mealId: string } & SearchContext)
   | ({ kind: "barcode"; openCameraInitially?: true } & SearchContext & BarcodeCapture)
   | ({ kind: "my-foods" } & SearchContext)
   | ({
@@ -454,7 +457,8 @@ function DiaryApp({
       route.kind === "barcode" ||
       route.kind === "my-foods" ||
       route.kind === "custom-food" ||
-      route.kind === "recipe"
+      route.kind === "recipe" ||
+      route.kind === "quick-kcal"
     ) {
       const { day, occurredAt, utcOffsetMinutes, query, recentOnly, fromFoodsTab, returnToTab } =
         route;
@@ -492,6 +496,13 @@ function DiaryApp({
   function chooseDay(date: string) {
     setSelectedDay(date === today ? null : date);
     setFeedback(null);
+  }
+
+  function finishFoodEntry(day: string, kind: "saved" | "updated", next: Route = { kind: "diary" }) {
+    setSelectedDay(day === localDay(new Date()) ? null : day);
+    setFeedback({ day, kind });
+    setRefresh((revision) => revision + 1);
+    setRoute(next);
   }
 
   function startFoodFlow(kind: "search" | "my-foods", returnToTab?: HomeTab) {
@@ -978,6 +989,44 @@ function DiaryApp({
       />
     );
   }
+  if (route.kind === "quick-kcal") {
+    return (
+      <QuickKcalScreen
+        t={t}
+        locale={locale}
+        date={date}
+        onBack={goBack}
+        onSave={(kcal) => {
+          saveFood(
+            diary,
+            { ...route, kind: "add", food: quickKcalFood(t.quickKcal, kcal) },
+            quickKcalPortion,
+            connection.newId,
+          );
+          finishFoodEntry(route.day, "saved");
+        }}
+      />
+    );
+  }
+  if (
+    route.kind === "edit" &&
+    isQuickKcalFood(route.item.food) &&
+    route.item.nutrients.kcal !== null
+  ) {
+    return (
+      <QuickKcalScreen
+        t={t}
+        locale={locale}
+        date={date}
+        onBack={goBack}
+        initialKcal={route.item.nutrients.kcal}
+        onSave={(kcal) => {
+          editQuickKcal(diary, route, kcal);
+          finishFoodEntry(route.day, "updated");
+        }}
+      />
+    );
+  }
   if (route.kind === "search") {
     return (
       <SearchScreen
@@ -1012,6 +1061,15 @@ function DiaryApp({
             fromSearch: true,
             current: null,
             sourceId: randomUUID(),
+          });
+        }}
+        onQuickKcal={() => {
+          Keyboard.dismiss();
+          setRoute({
+            ...route,
+            ...foodLibraryEntryTime(route, route.fromFoodsTab === true, new Date()),
+            kind: "quick-kcal",
+            mealId: randomUUID().replaceAll("-", ""),
           });
         }}
         onCatalogRetry={catalog.retry}
@@ -1051,9 +1109,6 @@ function DiaryApp({
       onBack={goBack}
       onSave={(portion: Portion, scanNext) => {
         saveFood(diary, route, portion, connection.newId);
-        setSelectedDay(route.day === localDay(new Date()) ? null : route.day);
-        setFeedback({ day: route.day, kind: route.kind === "add" ? "saved" : "updated" });
-        setRefresh((revision) => revision + 1);
         if (route.kind === "add" && route.barcode && scanNext) {
           const {
             day,
@@ -1068,7 +1123,7 @@ function DiaryApp({
             fromToday,
             state: { source },
           } = route.barcode;
-          setRoute({
+          finishFoodEntry(day, "saved", {
             kind: "barcode",
             day,
             occurredAt,
@@ -1084,7 +1139,7 @@ function DiaryApp({
               source === "camera" || source === "camera-upc-e" ? true : undefined,
           });
         } else {
-          setRoute({ kind: "diary" });
+          finishFoodEntry(route.day, route.kind === "add" ? "saved" : "updated");
         }
       }}
     />
