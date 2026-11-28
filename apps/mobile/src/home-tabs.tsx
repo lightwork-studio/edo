@@ -70,15 +70,11 @@ export function HomeTabs({
         <View
           style={[local.logCircle, { width: logSize, height: logSize, borderRadius: logSize / 2 }]}
         >
-          <Text importantForAccessibility="no" style={local.plus}>
+          <Text allowFontScaling={false} importantForAccessibility="no" style={local.plus}>
             +
           </Text>
         </View>
-        <Text
-          numberOfLines={lines}
-          adjustsFontSizeToFit={lines === 1}
-          style={[local.label, local.logLabel]}
-        >
+        <Text numberOfLines={1} adjustsFontSizeToFit style={[local.label, local.logLabel]}>
           {logCaption}
         </Text>
       </Pressable>

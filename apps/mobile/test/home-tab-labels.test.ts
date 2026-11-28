@@ -21,7 +21,7 @@ it("uses a short German caption at the width and text-size boundaries", () => {
   }
 });
 
-it("keeps all lines available at the largest accessibility text sizes", () => {
+it("allows the navigation tabs to wrap at the largest accessibility text sizes", () => {
   const layout = homeTabLabels(strings.en, 390, 3.571);
   expect(layout.captions.progress).toBe("Progress");
   expect(layout.logCaption).toBe("Log");
