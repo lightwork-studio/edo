@@ -40,7 +40,11 @@ import {
 } from "./src/barcode";
 import { BarcodeEntry, type BarcodeState } from "./src/barcode-entry";
 import { packagedCatalogOrigin } from "./src/catalog-origin";
-import { CustomFoodList, type FoodLibrarySection } from "./src/custom-food-list";
+import {
+  CustomFoodList,
+  type FoodLibrarySection,
+  type FoodLibrarySort,
+} from "./src/custom-food-list";
 import { CustomFoodScreen } from "./src/custom-food-screen";
 import { diaryWeekDates } from "./src/diary-calendar";
 import {
@@ -203,6 +207,7 @@ function DiaryApp({
   const [progressRange, setProgressRange] = useState<ProgressRange>(30);
   const [librarySection, setLibrarySection] = useState<FoodLibrarySection>("custom");
   const [libraryQuery, setLibraryQuery] = useState("");
+  const [librarySort, setLibrarySort] = useState<FoodLibrarySort>("usage");
   const [savedWeightDay, setSavedWeightDay] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [feedback, setFeedback] = useState<{
@@ -721,8 +726,10 @@ function DiaryApp({
       ? {
           section: librarySection,
           query: libraryQuery,
+          sort: librarySort,
           onSection: setLibrarySection,
           onQuery: setLibraryQuery,
+          onSort: setLibrarySort,
           favoriteKeys: favorites ? new Set(favorites.map(foodKey)) : null,
           onFavoriteChange: setFavorite,
           usage: libraryUsage,

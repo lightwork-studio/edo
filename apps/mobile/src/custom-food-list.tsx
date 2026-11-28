@@ -26,6 +26,7 @@ import {
 } from "./ui";
 
 export type FoodLibrarySection = "custom" | "favorites" | "recipes" | "savedMeals";
+export type FoodLibrarySort = "usage" | "name";
 
 const bases = {
   "per-100-g": "per100g",
@@ -145,8 +146,10 @@ export function CustomFoodList({
   browse?: {
     section: FoodLibrarySection;
     query: string;
+    sort: FoodLibrarySort;
     onSection: (section: FoodLibrarySection) => void;
     onQuery: (query: string) => void;
+    onSort: (sort: FoodLibrarySort) => void;
     favoriteKeys: ReadonlySet<string> | null;
     onFavoriteChange: (id: FoodId, enabled: boolean) => void;
     usage: ReadonlyMap<string, number> | null;
@@ -156,10 +159,10 @@ export function CustomFoodList({
   const search = useRef<ComponentRef<typeof TextInput>>(null);
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const [favoriteError, setFavoriteError] = useState(false);
-  const [sort, setSort] = useState<"usage" | "name">("usage");
   const [sortOpen, setSortOpen] = useState(false);
   const { width, fontScale } = useWindowDimensions();
   const stackedSort = width < 350 || fontScale > 1.2;
+  const sort = browse?.sort ?? "name";
   const usage = browse?.usage ?? null;
   const ordered = foods && orderLibraryFoods(foods, locale, sort === "usage" ? usage : null, match);
   const custom = (
@@ -191,6 +194,11 @@ export function CustomFoodList({
                   sort === "usage" ? t.libraryMostUsed : t.libraryByName,
                 )}
                 accessibilityState={{ expanded: sortOpen }}
+                accessibilityActions={[{ name: sortOpen ? "collapse" : "expand" }]}
+                onAccessibilityAction={({ nativeEvent: { actionName } }) => {
+                  if (actionName === "expand") setSortOpen(true);
+                  if (actionName === "collapse") setSortOpen(false);
+                }}
                 style={[styles.action, stackedSort && local.stackedSortButton]}
                 onPress={() => setSortOpen((open) => !open)}
               >
@@ -213,7 +221,7 @@ export function CustomFoodList({
                     accessibilityState={{ checked: sort === value }}
                     style={[local.tab, sort === value && local.selected]}
                     onPress={() => {
-                      setSort(value);
+                      browse.onSort(value);
                       setSortOpen(false);
                     }}
                   >
