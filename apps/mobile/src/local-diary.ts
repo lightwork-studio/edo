@@ -1,7 +1,9 @@
+import { createDiaryItem, manualNutritionTarget } from "@edo/core";
 import { type OpenDiaryOptions, openDiary } from "@edo/storage";
 import { File } from "expo-file-system";
 import { moveAsync } from "expo-file-system/legacy";
 import { backupDatabaseAsync, deleteDatabaseAsync, openDatabaseAsync } from "expo-sqlite";
+import { calendarDate, localDay } from "./diary-view";
 import { connectionFor } from "./local-sqlite";
 
 const diaryName = "edo-diary.db";
@@ -64,6 +66,47 @@ async function openLocalDiaryConnection() {
   const db = await openDatabaseAsync(diaryName, { useNewConnection: true });
   try {
     const diary = await openDiary({ connection: connectionFor(db), backupBeforeMigration });
+    const now = new Date();
+    const day = localDay(now);
+    if (diary.nutritionTargetAt(day) === null) {
+      diary.saveNutritionTarget({
+        id: "fixture-pinned-nutrition-target",
+        effectiveDay: day,
+        configuredAt: now.getTime(),
+        mode: "manual",
+        target: manualNutritionTarget({ kcal: 800, proteinG: 75, fatG: 50 }),
+      });
+      for (let mealIndex = 0; mealIndex < 8; mealIndex += 1) {
+        const id = `fixture-pinned-meal-${mealIndex}`;
+        const item = createDiaryItem(
+          `${id}-item`,
+          {
+            id: { provider: "local", sourceId: `${id}-food` },
+            name: `Pinned meal ${mealIndex + 1}`,
+            release: null,
+            preparation: "prepared",
+            nutrition: {
+              basis: "per-100-g",
+              nutrients: {
+                kcal: 120,
+                proteinG: 11,
+                availableCarbohydratesG: 10,
+                fatG: 5,
+                fiberG: 0,
+              },
+            },
+          },
+          { amount: 100, unit: "g" },
+        );
+        diary.saveMeal({
+          id,
+          localDay: day,
+          occurredAt: calendarDate(day).setUTCHours(7 + mealIndex),
+          utcOffsetMinutes: 0,
+          items: [item],
+        });
+      }
+    }
     return {
       diary,
       newId() {
