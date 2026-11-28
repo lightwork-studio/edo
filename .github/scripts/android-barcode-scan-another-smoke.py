@@ -88,16 +88,26 @@ start()
 assert_offline()
 today = date.fromisoformat(adb("shell", "date", "+%F"))
 today_header = f"{today:%a, %b} {today.day}. Choose a day"
-tap(today_header)
-tap("Previous month")
-last_month = today.replace(day=1) - timedelta(days=1)
-historical = last_month.replace(day=15)
-tap(full_label(historical))
-historical_header = f"{historical:%a, %b} {historical.day}"
+historical = today - timedelta(days=1)
+historical_label = f"{historical:%a, %b} {historical.day}"
 if historical.year != today.year:
-    historical_header += f", {historical.year}"
-historical_header += ". Choose a day"
-find(historical_header)
+    historical_label += f", {historical.year}"
+historical_header = historical_label + ". Choose a day"
+
+
+def select_historical_day():
+    if today.weekday() != 0:
+        tap(historical_label + ",", fragments=True, widget="android.widget.Button")
+    else:
+        tap(today_header, widget="android.widget.Button")
+        if historical.month != today.month:
+            tap("Previous month")
+        tap(full_label(historical))
+    find(historical_header)
+
+
+find("Nothing logged yet")
+select_historical_day()
 
 
 def read_barcode(code):
@@ -117,7 +127,7 @@ tap("Carrot juice", fragments=True)
 choice = "Scan another after adding"
 find(choice)
 tap(choice)
-if find(choice).get("checked") != "true":
+if find(choice, widget="android.widget.Switch").get("checked") != "true":
     raise AssertionError("The repeat action must announce its checked state")
 capture("first-portion-repeat-enabled")
 tap("Add 100 ml · 41 kcal")
@@ -126,7 +136,7 @@ find("Open camera")
 capture("ready-for-second-code")
 read_barcode("034000470694")
 tap("Oat crackers", fragments=True)
-if find(choice).get("checked") != "true":
+if find(choice, widget="android.widget.Switch").get("checked") != "true":
     raise AssertionError("The repeat action must stay checked for the next barcode")
 capture("second-portion-repeat-retained")
 tap(choice)
@@ -139,9 +149,7 @@ capture("both-saved-to-the-selected-day")
 adb("shell", "am", "force-stop", APP)
 start()
 assert_offline()
-tap(today_header)
-tap("Previous month")
-tap(full_label(historical))
+select_historical_day()
 find("Carrot juice, 100 ml, 41 kcal")
 find("Oat crackers, 100 g, 72 kcal")
 
@@ -161,4 +169,11 @@ find("Auf diesem Gerät gespeichert")
 tap("Carrot juice", fragments=True)
 find("Danach weiteren Barcode scannen")
 capture("german-repeat-at-large-text")
+tap("Danach weiteren Barcode scannen", widget="android.widget.Switch")
+tap("100 ml · 41 kcal eintragen")
+find("Barcode eingeben", widget="android.widget.EditText")
+tap("Zurück")
+find("Lebensmittel suchen", widget="android.widget.EditText")
+tap("Zurück")
+find("Carrot juice, 100 ml, 41 kcal")
 print("Verified repeat checked state, historic offline saves and the German action at 320 dp and 150% text.")
