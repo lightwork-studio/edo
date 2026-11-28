@@ -3,7 +3,7 @@ import { type Food, roundNutritionForDisplay } from "@edo/core";
 import type { PackagedFoodCache } from "@edo/storage";
 import type { SQLiteDatabase } from "expo-sqlite";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
-import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, SectionList, StyleSheet, Text, TextInput, View } from "react-native";
 import { openFoodFactsLicenseUrl } from "./barcode";
 import { BarcodeShortcut } from "./barcode-shortcut";
 import { SourceLink } from "./catalog-source-link";
@@ -23,6 +23,9 @@ export function SearchScreen({
   onQuery,
   recentOnly,
   recentFoods,
+  personalFoods,
+  personalFoodError,
+  onPersonalFoodRetry,
   onRecentChange,
   onRecentRetry,
   packagedCache,
@@ -42,6 +45,9 @@ export function SearchScreen({
   onQuery: (query: string) => void;
   recentOnly: boolean;
   recentFoods: readonly Food[] | null;
+  personalFoods: readonly Food[];
+  personalFoodError: boolean;
+  onPersonalFoodRetry: () => void;
   onRecentChange: (recentOnly: boolean) => void;
   onRecentRetry: () => void;
   packagedCache: PackagedFoodCache | null;
@@ -120,7 +126,7 @@ export function SearchScreen({
                 style={[local.source, recentOnly === recent && local.selectedScope]}
               >
                 <Text style={[local.actionLabel, recentOnly === recent && local.selectedLabel]}>
-                  {recent ? t.searchRecent : t.databaseFoods}
+                  {recent ? t.searchRecent : t.searchAll}
                 </Text>
               </Pressable>
             ))}
@@ -171,11 +177,17 @@ export function SearchScreen({
         )
       ) : (
         <>
+          {personalFoodError && (
+            <Notice
+              text={t.searchPersonalError}
+              action={{ label: t.retry, onPress: onPersonalFoodRetry }}
+            />
+          )}
           {catalog === null && <Notice text={t.loading} pending />}
           {catalog === "error" && (
             <Notice text={t.catalogError} action={{ label: t.retry, onPress: onCatalogRetry }} />
           )}
-          {((catalog && catalog !== "error") || packagedCache) && (
+          {(catalog && catalog !== "error") || packagedCache ? (
             <Results
               db={catalog === "error" ? null : catalog}
               packagedCache={packagedCache}
@@ -183,9 +195,19 @@ export function SearchScreen({
               locale={locale}
               language={language}
               query={query.trim()}
+              personalFoods={personalFoods}
               onPick={onPick}
             />
-          )}
+          ) : personalFoods.length > 0 ? (
+            <FoodResults
+              foods={[]}
+              personalFoods={personalFoods}
+              heading={t.databaseFoods}
+              t={t}
+              locale={locale}
+              onPick={onPick}
+            />
+          ) : null}
         </>
       )}
     </>
@@ -205,6 +227,7 @@ function Results({
   locale,
   language,
   query,
+  personalFoods,
   onPick,
 }: {
   db: SQLiteDatabase | null;
@@ -213,6 +236,7 @@ function Results({
   locale: string;
   language: Language;
   query: string;
+  personalFoods: readonly Food[];
   onPick: (food: Food) => void;
 }) {
   const [result, setResult] = useState<{
@@ -251,36 +275,39 @@ function Results({
   }, [db, packagedCache, query, language, attempt]);
 
   if (!query) return null;
-  if (
-    result?.query !== query ||
-    result.language !== language ||
-    result.attempt !== attempt ||
-    result.usedBls !== db ||
-    result.usedCache !== packagedCache
-  )
-    return <Notice text={t.loading} pending />;
-  if (result.blsFailure && !result.foods.length) {
-    return (
-      <Notice
-        text={t.searchError}
-        action={{ label: t.retry, onPress: () => setAttempt((attempt) => attempt + 1) }}
-      />
-    );
-  }
+  const current =
+    result?.query === query &&
+    result.language === language &&
+    result.attempt === attempt &&
+    result.usedBls === db &&
+    result.usedCache === packagedCache
+      ? result
+      : null;
   return (
-    <FoodResults
-      foods={result.foods}
-      heading={t.databaseFoods}
-      empty={t.noResults}
-      t={t}
-      locale={locale}
-      onPick={onPick}
-    />
+    <>
+      {!current && <Notice text={t.loading} pending />}
+      {current?.blsFailure && current.foods.length === 0 && (
+        <Notice
+          text={t.searchError}
+          action={{ label: t.retry, onPress: () => setAttempt((attempt) => attempt + 1) }}
+        />
+      )}
+      <FoodResults
+        foods={current?.foods ?? []}
+        personalFoods={personalFoods}
+        heading={t.databaseFoods}
+        empty={current && !current.blsFailure ? t.noResults : undefined}
+        t={t}
+        locale={locale}
+        onPick={onPick}
+      />
+    </>
   );
 }
 
 function FoodResults({
   foods,
+  personalFoods = [],
   heading,
   empty,
   t,
@@ -288,8 +315,9 @@ function FoodResults({
   onPick,
 }: {
   foods: readonly Food[];
+  personalFoods?: readonly Food[];
   heading: string;
-  empty: string;
+  empty?: string;
   t: Strings;
   locale: string;
   onPick: (food: Food) => void;
@@ -300,27 +328,40 @@ function FoodResults({
     local: t.myFoods,
     usda: "USDA",
   };
+  const sections = [
+    { key: "personal", title: t.searchPersonalFoods, data: personalFoods },
+    { key: "catalog", title: heading, data: foods },
+  ].filter(({ data }) => data.length > 0);
   return (
-    <FlatList
-      data={foods}
+    <SectionList
+      sections={sections}
       keyExtractor={(food) => foodKey(food.id)}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
+      stickySectionHeadersEnabled={false}
       contentContainerStyle={local.results}
-      ListHeaderComponent={
-        foods.length > 0 ? (
-          <View style={local.groupTitle}>
-            <Text accessibilityRole="header" style={local.groupText}>
-              {heading}
-            </Text>
-          </View>
-        ) : undefined
-      }
-      ListEmptyComponent={<Notice text={empty} />}
-      renderItem={({ item, index }) => {
+      renderSectionHeader={({ section }) => (
+        <View
+          style={[
+            local.groupTitle,
+            section.key === "catalog" && personalFoods.length > 0 && local.separatedGroup,
+          ]}
+        >
+          <Text accessibilityRole="header" style={local.groupText}>
+            {section.title}
+          </Text>
+        </View>
+      )}
+      ListEmptyComponent={empty ? <Notice text={empty} /> : undefined}
+      renderItem={({ item, index, section }) => {
         const kcal = roundNutritionForDisplay(item.nutrition.nutrients).kcal;
         const energy = kcal === null ? null : displayNumber(kcal, locale, 0);
-        const source = sources[item.id.provider];
+        const source =
+          section.key === "personal" &&
+          item.id.provider === "local" &&
+          item.id.sourceId.startsWith("recipe:")
+            ? t.searchRecipe
+            : sources[item.id.provider];
         const basis = t[nutritionBasis[item.nutrition.basis]];
         return (
           <Pressable
@@ -330,7 +371,7 @@ function FoodResults({
             style={({ pressed }) => [
               styles.row,
               local.result,
-              index === foods.length - 1 && local.finalResult,
+              index === section.data.length - 1 && local.finalResult,
               pressed && styles.pressed,
             ]}
           >
@@ -419,6 +460,7 @@ const local = StyleSheet.create({
   selectedLabel: { color: colors.accent },
   actionLabel: { ...fontFace("600"), color: colors.text, fontSize: 14 },
   results: { padding: 16 },
+  separatedGroup: { marginTop: 14 },
   groupTitle: {
     paddingHorizontal: 16,
     paddingTop: 14,
