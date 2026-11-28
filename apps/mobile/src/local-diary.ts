@@ -1,7 +1,9 @@
+import { createDiaryItem, type Food } from "@edo/core";
 import { type OpenDiaryOptions, openDiary } from "@edo/storage";
-import { File } from "expo-file-system";
+import { File, Paths } from "expo-file-system";
 import { moveAsync } from "expo-file-system/legacy";
 import { backupDatabaseAsync, deleteDatabaseAsync, openDatabaseAsync } from "expo-sqlite";
+import { addDays, calendarDate, localDay } from "./diary-view";
 import { connectionFor } from "./local-sqlite";
 
 const diaryName = "edo-diary.db";
@@ -64,6 +66,31 @@ async function openLocalDiaryConnection() {
   const db = await openDatabaseAsync(diaryName, { useNewConnection: true });
   try {
     const diary = await openDiary({ connection: connectionFor(db), backupBeforeMigration });
+    const marker = new File(Paths.document, "edo-recent-search-fixture");
+    if (!marker.exists) {
+      const today = localDay(new Date());
+      for (const [offset, name] of [[-3, "Earlier drink"], [-2, "Äpfel-Molke"]] as const) {
+        const localDay = addDays(today, offset);
+        const food: Food = {
+          id: { provider: "local", sourceId: "recent-drink-fixture" },
+          name,
+          release: null,
+          preparation: "prepared",
+          nutrition: {
+            basis: "per-100-ml",
+            nutrients: { kcal: 41, proteinG: 2, availableCarbohydratesG: 6, fatG: 1, fiberG: null },
+          },
+        };
+        diary.saveMeal({
+          id: `recent-fixture-meal-${offset}`,
+          localDay,
+          occurredAt: calendarDate(localDay).setUTCHours(12),
+          utcOffsetMinutes: 0,
+          items: [createDiaryItem(`recent-fixture-item-${offset}`, food, { amount: 150, unit: "ml" })],
+        });
+      }
+      marker.create();
+    }
     return {
       diary,
       newId() {
