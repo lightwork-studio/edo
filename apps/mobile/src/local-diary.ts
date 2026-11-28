@@ -71,6 +71,7 @@ async function openLocalDiaryConnection() {
         id: { provider: "local", sourceId },
         release: null,
         name,
+        preparation: "prepared",
         nutrition: {
           basis: "per-100-g",
           nutrients: { kcal, proteinG: 2, availableCarbohydratesG: 6, fatG: 1, fiberG: null },
