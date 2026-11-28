@@ -14,6 +14,7 @@ globalThis.fetch = (input, options) =>
 const staleDrink: PackagedFood = {
   id: { provider: "open-food-facts", sourceId: "recent-drink-fixture" },
   name: "Stale cache drink",
+  alternateName: null,
   barcode: "034000470693",
   release: "verification-fixture",
   preparation: "as-sold",
