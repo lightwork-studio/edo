@@ -61,7 +61,13 @@ test("keeps the stored basis and energy for an incompatible historical measureme
 
 test("sorts by count with localized name ties and keeps name search applied", () => {
   function food(sourceId: string, name: string): Food {
-    return { id: { provider: "local", sourceId }, release: null, name, nutrition: drink };
+    return {
+      id: { provider: "local", sourceId },
+      release: null,
+      name,
+      preparation: "as-sold",
+      nutrition: drink,
+    };
   }
   const apple = food("apple", "Äpfelmus");
   const breakfast = food("breakfast", "Müsli mit Apfel");
