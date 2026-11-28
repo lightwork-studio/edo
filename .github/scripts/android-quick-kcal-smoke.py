@@ -120,7 +120,11 @@ def type_text(value):
 
 
 tap("Log")
-find("All")
+try:
+    find("All")
+except AssertionError:
+    capture("search-after-log")
+    raise
 tap("Search by food name", widget="android.widget.EditText")
 type_text("zzedo")
 adb("shell", "input", "keyevent", "4")
