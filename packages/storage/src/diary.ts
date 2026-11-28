@@ -2,6 +2,7 @@ import type { NegotiatedSync } from "@edo/contract";
 import {
   type DiaryItem,
   type DiaryMeal,
+  type Food,
   reconcileDiaryMeal,
   reconcileDiaryWeighIn,
   type WeighIn,
@@ -52,6 +53,8 @@ export interface DiaryStore {
   deleteMeal(id: string): void;
   getMeal(id: string): DiaryMeal | null;
   listMeals(localDay: string): DiaryMeal[];
+  /** Up to thirty distinct captured foods, newest first, for an inclusive range of local days. */
+  listRecentFoods(firstDay: string, lastDay: string): Food[];
   latestMealDay(): string | null;
 }
 
@@ -89,6 +92,30 @@ const selectMeals = `
     items.id AS item_id, items.snapshot
   FROM diary_meals AS meals
   LEFT JOIN diary_items AS items ON meals.id = items.meal_id
+`;
+
+const selectRecentFoods = `
+  WITH ranked AS (
+    SELECT item.id AS item_id, meal.occurred_at, meal.local_day, meal.id AS meal_id, item.position,
+      ROW_NUMBER() OVER (
+        PARTITION BY json_extract(item.snapshot, '$.food.id.provider'),
+          json_extract(item.snapshot, '$.food.id.sourceId')
+        ORDER BY meal.occurred_at DESC, meal.local_day DESC, meal.id, item.position
+      ) AS rank
+    FROM main.diary_meals AS meal
+    JOIN main.diary_items AS item ON item.meal_id = meal.id
+    WHERE meal.local_day BETWEEN ? AND ?
+  ),
+  selected AS (
+    SELECT item_id, occurred_at, local_day, meal_id, position
+    FROM ranked WHERE rank = 1
+    ORDER BY occurred_at DESC, local_day DESC, meal_id, position
+    LIMIT 30
+  )
+  SELECT item.snapshot
+  FROM selected
+  JOIN main.diary_items AS item ON item.id = selected.item_id
+  ORDER BY selected.occurred_at DESC, selected.local_day DESC, selected.meal_id, selected.position
 `;
 
 function readMeals(rows: SqlRow[]): DiaryMeal[] {
@@ -370,6 +397,12 @@ export async function openDiary({
             readDay(localDay),
           ),
         ),
+      ),
+    listRecentFoods: (firstDay, lastDay) =>
+      inCurrentDiary(db, "BEGIN", () =>
+        db
+          .all(selectRecentFoods, readDay(firstDay), readDay(lastDay))
+          .map(({ snapshot }) => decodeSnapshot(snapshot).food),
       ),
     latestMealDay: () =>
       inCurrentDiary(db, "BEGIN", () => {
