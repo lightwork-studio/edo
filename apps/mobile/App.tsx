@@ -210,7 +210,12 @@ function DiaryApp({
   const t = strings[language];
   const { diary } = connection;
   const cachedProducts = packagedCache.value === "error" ? null : packagedCache.value?.cache;
-  const reviewFrom = route.kind === "diary" || route.kind === "progress" ? route.kind : null;
+  const reviewFrom =
+    route.kind === "progress" || route.kind === "weigh-in"
+      ? "progress"
+      : route.kind === "diary"
+        ? "diary"
+        : null;
   const syncNoticeState = useMemo(
     () => (reviewFrom ? syncBlockerNotice(diary.sync.journal) : "clear"),
     [diary, reviewFrom],
@@ -497,26 +502,46 @@ function DiaryApp({
     );
   }
 
-  if (route.kind === "progress") {
+  if (route.kind === "progress" || route.kind === "weigh-in") {
     return homeTabs(
       "progress",
-      <ProgressScreen
-        diary={diary}
-        today={today}
-        locale={locale}
-        t={t}
-        range={progressRange}
-        savedDay={savedWeightDay}
-        syncNotice={syncNotice}
-        onRange={setProgressRange}
-        onBack={goBack}
-        onTargets={() => setRoute({ kind: "targets", returnTo: "progress" })}
-        onArchive={() => setRoute({ kind: "archive", returnTo: "progress" })}
-        onWeight={() => {
-          setSavedWeightDay(null);
-          setRoute({ kind: "weigh-in" });
-        }}
-      />,
+      <>
+        <ProgressScreen
+          diary={diary}
+          today={today}
+          locale={locale}
+          t={t}
+          range={progressRange}
+          savedDay={savedWeightDay}
+          syncNotice={syncNotice}
+          onRange={setProgressRange}
+          onBack={goBack}
+          onTargets={() => setRoute({ kind: "targets", returnTo: "progress" })}
+          onArchive={() => setRoute({ kind: "archive", returnTo: "progress" })}
+          onWeight={() => {
+            setSavedWeightDay(null);
+            setRoute({ kind: "weigh-in" });
+          }}
+        />
+        {route.kind === "weigh-in" && (
+          <WeighInScreen
+            today={today}
+            recent={readWeights(diary, today, 96, recentWeightEnd(today)) ?? []}
+            readWindow={(through) => readWeights(diary, through, 7)}
+            locale={locale}
+            t={t}
+            onBack={goBack}
+            onSave={(entry) => {
+              if (entry.localDay > localDay(new Date())) {
+                throw new RangeError("The weigh-in date is now in the future");
+              }
+              diary.saveWeighIn(entry);
+              setSavedWeightDay(entry.localDay);
+              setRoute({ kind: "progress" });
+            }}
+          />
+        )}
+      </>,
     );
   }
   if (route.kind === "profile") {
@@ -548,26 +573,6 @@ function DiaryApp({
         diary={diary}
         onBack={goBack}
         onImported={() => setRefresh((revision) => revision + 1)}
-      />
-    );
-  }
-  if (route.kind === "weigh-in") {
-    return (
-      <WeighInScreen
-        today={today}
-        recent={readWeights(diary, today, 96, recentWeightEnd(today)) ?? []}
-        readWindow={(through) => readWeights(diary, through, 7)}
-        locale={locale}
-        t={t}
-        onBack={goBack}
-        onSave={(entry) => {
-          if (entry.localDay > localDay(new Date())) {
-            throw new RangeError("The weigh-in date is now in the future");
-          }
-          diary.saveWeighIn(entry);
-          setSavedWeightDay(entry.localDay);
-          setRoute({ kind: "progress" });
-        }}
       />
     );
   }
