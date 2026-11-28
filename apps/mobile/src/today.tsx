@@ -15,6 +15,7 @@ import {
   colors,
   displayAmount,
   displayNumber,
+  fontFace,
   macros,
   Notice,
   nutrientValue,
@@ -155,7 +156,11 @@ export function TodayScreen({
                       {weekday.format(date)}
                     </Text>
                     <TargetRing size={34} color={color} fraction={progress?.fraction}>
-                      <Text style={[styles.body, styles.numbers, selected && styles.actionText]}>
+                      <Text
+                        style={[styles.body, styles.numbers, selected && styles.actionText]}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                      >
                         {date.getUTCDate()}
                       </Text>
                     </TargetRing>
@@ -547,8 +552,14 @@ const local = StyleSheet.create({
     gap: 4,
   },
   selectedDay: { borderRadius: 15, backgroundColor: colors.surface },
-  activeCaption: { color: colors.accent, fontWeight: "700" },
-  dayTotal: { color: colors.muted, fontSize: 11, fontVariant: ["tabular-nums"], maxWidth: "100%" },
+  activeCaption: { ...fontFace("700"), color: colors.accent },
+  dayTotal: {
+    ...fontFace(),
+    color: colors.muted,
+    fontSize: 11,
+    fontVariant: ["tabular-nums"],
+    maxWidth: "100%",
+  },
   hero: { borderRadius: 24, padding: 16, gap: 14 },
   heroContent: { flexDirection: "row", alignItems: "center", gap: 14 },
   heroStack: { flexDirection: "column" },
@@ -561,23 +572,23 @@ const local = StyleSheet.create({
     borderTopColor: colors.border,
   },
   calories: {
+    ...fontFace("700"),
     color: colors.text,
     fontSize: 29,
-    fontWeight: "700",
     fontVariant: ["tabular-nums"],
   },
   macros: { flex: 1, gap: 10 },
   stackedMacros: { flex: 0, alignSelf: "stretch" },
   macro: { gap: 10 },
   macroAmount: { color: colors.text, fontSize: 18 },
-  macroDirection: { color: colors.muted, fontSize: 13, fontWeight: "500" },
-  glyph: { fontSize: 12, fontWeight: "700" },
-  number: { color: colors.text, fontWeight: "700", fontVariant: ["tabular-nums"] },
+  macroDirection: { ...fontFace("500"), color: colors.muted, fontSize: 13 },
+  glyph: { ...fontFace("700"), fontSize: 12 },
+  number: { ...fontFace("700"), color: colors.text, fontVariant: ["tabular-nums"] },
   mealCard: { gap: 0, paddingBottom: 4 },
   item: { minHeight: 46, paddingVertical: 8, gap: 9 },
   itemDivider: { borderTopColor: colors.field, borderTopWidth: StyleSheet.hairlineWidth },
   itemAmount: { maxWidth: "34%", flexShrink: 1, textAlign: "right" },
   itemEnergy: { minWidth: 42, maxWidth: "30%", flexShrink: 1, textAlign: "right" },
-  foodName: { fontWeight: "600" },
+  foodName: { ...fontFace("600") },
   saveMeal: { alignSelf: "flex-end", paddingHorizontal: 0 },
 });
