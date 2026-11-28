@@ -22,7 +22,7 @@ export function HomeTabs({
   onTab: (tab: HomeTab) => void;
   onLog?: () => void;
 }) {
-  const { width } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const logSize = Math.min(64, Math.max(44, Math.floor(width / 5) - 2));
   const labels = {
     diary: t.today,
@@ -30,6 +30,10 @@ export function HomeTabs({
     progress: t.progress,
     profile: t.profile,
   };
+  const captions =
+    width < 360 || fontScale > 1.2
+      ? { ...labels, "my-foods": t.foodsTabCompact, progress: t.progressTabCompact }
+      : labels;
 
   function tab(kind: HomeTab) {
     const selected = kind === active;
@@ -47,11 +51,11 @@ export function HomeTabs({
           style={[local.icon, { tintColor: selected ? colors.accent : colors.muted }]}
         />
         <Text
-          numberOfLines={2}
+          numberOfLines={1}
           adjustsFontSizeToFit
           style={[local.label, selected && local.selected]}
         >
-          {labels[kind]}
+          {captions[kind]}
         </Text>
       </Pressable>
     );
