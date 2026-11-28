@@ -153,6 +153,7 @@ function customFoodUses(db: DiarySqliteConnection, firstDay: string, lastDay: st
     JOIN main.diary_items AS item ON item.meal_id = meal.id
     JOIN main.diary_custom_foods AS food ON food.id = json_extract(item.snapshot, '$.food.id.sourceId')
     WHERE meal.local_day BETWEEN ? AND ?
+      AND meal.local_day = date(meal.local_day)
       AND json_extract(item.snapshot, '$.food.id.provider') = 'local'
     GROUP BY food.id`,
     readDay(firstDay),
