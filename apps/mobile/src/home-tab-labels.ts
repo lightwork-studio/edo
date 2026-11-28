@@ -12,6 +12,5 @@ export function homeTabLabels(t: Strings, width: number, fontScale: number) {
       profile: t.profile,
     },
     logCaption: compact ? t.logTabCompact : t.logMealAction,
-    lines: compact ? undefined : 1,
   };
 }

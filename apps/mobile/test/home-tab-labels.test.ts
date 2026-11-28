@@ -7,7 +7,6 @@ it("uses a short German caption at the width and text-size boundaries", () => {
   expect(regular.captions["my-foods"]).toBe("Lebensmittel");
   expect(regular.captions.progress).toBe("Fortschritt");
   expect(regular.logCaption).toBe("Erfassen");
-  expect(regular.lines).toBe(1);
 
   for (const [width, scale] of [
     [360, 1],
@@ -17,13 +16,16 @@ it("uses a short German caption at the width and text-size boundaries", () => {
     expect(narrow.captions["my-foods"]).toBe("Essen");
     expect(narrow.captions.progress).toBe("Verlauf");
     expect(narrow.logCaption).toBe("Neu");
-    expect(narrow.lines).toBeUndefined();
   }
 });
 
-it("allows the navigation tabs to wrap at the largest accessibility text sizes", () => {
+it("keeps recognizable English captions at the largest accessibility text size", () => {
   const layout = homeTabLabels(strings.en, 390, 3.571);
-  expect(layout.captions.progress).toBe("Progress");
+  expect(layout.captions).toEqual({
+    diary: "Today",
+    "my-foods": "Foods",
+    progress: "Progress",
+    profile: "Profile",
+  });
   expect(layout.logCaption).toBe("Log");
-  expect(layout.lines).toBeUndefined();
 });

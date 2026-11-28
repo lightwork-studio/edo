@@ -25,7 +25,7 @@ export function HomeTabs({
 }) {
   const { width, fontScale } = useWindowDimensions();
   const logSize = Math.min(64, Math.max(44, Math.floor(width / 5) - 2));
-  const { captions, lines, logCaption } = homeTabLabels(t, width, fontScale);
+  const { captions, logCaption } = homeTabLabels(t, width, fontScale);
 
   function tab(kind: HomeTab) {
     const selected = kind === active;
@@ -43,8 +43,8 @@ export function HomeTabs({
           style={[local.icon, { tintColor: selected ? colors.accent : colors.muted }]}
         />
         <Text
-          numberOfLines={lines}
-          adjustsFontSizeToFit={lines === 1}
+          numberOfLines={1}
+          adjustsFontSizeToFit
           style={[local.label, selected && local.selected]}
         >
           {captions[kind]}
