@@ -967,6 +967,44 @@ test("keeps recipe ingredients and logged portions after editing and deleting a 
   expect(reopened.getMeal(meal.id)?.items[0]).toEqual(logged);
 });
 
+test("projects saved names and opens only the requested custom foods and recipes", async () => {
+  const source = createDatabase();
+  const diary = await source.start();
+  const apple: Food = {
+    ...sourceFood,
+    id: { provider: "local", sourceId: "apple" },
+    name: "Äpfel",
+    release: null,
+  };
+  const pear: Food = { ...apple, id: { provider: "local", sourceId: "pear" }, name: "Birne" };
+  const applesauce = {
+    id: "applesauce",
+    name: "Apfelmus",
+    ingredients: [createDiaryItem("ingredient-apple", apple, { amount: 100, unit: "ml" })],
+    servings: 2,
+  };
+  const pearSauce = { ...applesauce, id: "pear-sauce", name: "Birnenmus" };
+  diary.saveCustomFood(pear);
+  diary.saveCustomFood(apple);
+  diary.saveRecipe(pearSauce);
+  diary.saveRecipe(applesauce);
+  source.db.close();
+
+  const reopened = await createDatabase().start();
+  expect(reopened.listCustomFoodNames()).toEqual([
+    { id: "apple", name: "Äpfel" },
+    { id: "pear", name: "Birne" },
+  ]);
+  expect(reopened.listRecipeNames()).toEqual([
+    { id: "applesauce", name: "Apfelmus" },
+    { id: "pear-sauce", name: "Birnenmus" },
+  ]);
+  expect(reopened.listCustomFoods(["pear", "unknown", "pear"])).toEqual([pear]);
+  expect(reopened.listRecipes(["applesauce"])).toEqual([applesauce]);
+  expect(reopened.listRecipes([])).toEqual([]);
+  expect(reopened.listCustomFoods()).toEqual([apple, pear]);
+});
+
 test("repeats a saved meal with fresh IDs, its new captured offset, and the original portions", async () => {
   const source = createDatabase();
   const diary = await source.start();

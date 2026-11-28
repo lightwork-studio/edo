@@ -12,6 +12,7 @@ export {
   type MyFoodsStore,
   mealFromTemplate,
   readRecipe as readRecipeSnapshot,
+  type SavedFoodName,
   type SavedMealTemplate,
 } from "./my-foods.ts";
 export * from "./packaged-food-cache.ts";
