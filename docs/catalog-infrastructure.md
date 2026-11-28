@@ -28,16 +28,14 @@ and the commit is still the tip of `main`. It uses the existing production Worke
 ## Adopt the existing deployment
 
 Use an absolute state path on a protected disk. Back up the state separately and keep
-`EDO_STATE` pointing to that same path from each checkout. The examples use a Bash shell.
-Set `TF_VAR_cloudflare_account_id` to the Edo account ID if bootstrapping a fresh environment.
+`EDO_STATE` pointing to that same path from each checkout. Record the Edo Cloudflare account
+ID in your operator configuration and use that same value for each plan. The examples use Bash.
 
 ```sh
 export EDO_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/edo/catalog.tfstate"
 mkdir -p "$(dirname "$EDO_STATE")"
 export GITHUB_TOKEN="$(gh auth token)"
-export TF_VAR_cloudflare_account_id="$(gh api \
-  repos/lightwork-studio/edo/environments/catalog-production/variables/EDO_R2_ACCOUNT_ID \
-  --jq '.value')"
+export TF_VAR_cloudflare_account_id="<Edo Cloudflare account ID>"
 tofu -chdir=infra/catalog init -backend-config="path=$EDO_STATE"
 ```
 
@@ -65,7 +63,9 @@ The first plan also creates the Worker environment, its `main` policy, and its a
 variable. Review the saved plan before applying it with
 `tofu -chdir=infra/catalog apply "$EDO_STATE.tfplan"`. OpenTofu refuses plans that delete
 the managed bucket or environments. Restore the original state backup before applying
-from a replacement workstation.
+from a replacement workstation. If state recovery requires reimporting the Worker
+environment, use the same three GitHub import commands with `catalog-worker-production`,
+its own branch-policy ID, and `EDO_CLOUDFLARE_ACCOUNT_ID`.
 
 ## Install or rotate the Worker credential
 

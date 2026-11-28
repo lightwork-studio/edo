@@ -24,7 +24,13 @@ async function cloudflare(token, path, payload) {
     signal: AbortSignal.timeout(20_000),
   });
   const body = await response.json();
-  return { status: response.status, result: body.success ? body.result : undefined };
+  return {
+    status: response.status,
+    result: body.success ? body.result : undefined,
+    errors: body.errors
+      ?.map((error) => String(error.message ?? "").replace(/[A-Za-z0-9_-]{32,}/g, "[redacted]"))
+      .join("; "),
+  };
 }
 
 async function get(token, path) {
@@ -75,15 +81,26 @@ async function rotate(bootstrapFile) {
   if (!tokenPattern.test(bootstrap))
     throw new Error("The bootstrap token file has an invalid format.");
   const groups = await get(bootstrap, `${base}/tokens/permission_groups`);
-  const editor = groups.filter((group) => group.name === "Individual Workers Editor");
+  const editor = groups.filter(
+    (group) =>
+      group.name === "Individual Workers Editor" &&
+      group.is_selectable &&
+      group.scopes.includes("com.cloudflare.edge.worker.script"),
+  );
   if (editor.length !== 1 || !tagPattern.test(editor[0].id)) {
     throw new Error(
       "Cloudflare did not return a unique Individual Workers Editor permission group.",
     );
   }
 
-  const expires = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString();
-  const { status, result: token } = await cloudflare(bootstrap, `${base}/tokens`, {
+  const expires = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .replace(/\.\d{3}Z$/, "Z");
+  const {
+    status,
+    result: token,
+    errors,
+  } = await cloudflare(bootstrap, `${base}/tokens`, {
     name: `edo-catalog-github-${new Date().toISOString().slice(0, 10)}`,
     expires_on: expires,
     policies: [
@@ -100,7 +117,7 @@ async function rotate(bootstrapFile) {
   });
   if (!tokenPattern.test(token?.value ?? "") || !tagPattern.test(token?.id ?? "")) {
     throw new Error(
-      `Cloudflare issuance failed with HTTP ${status}. Check Account API Tokens before retrying.`,
+      `Cloudflare issuance failed with HTTP ${status}${errors ? ` (${errors})` : ""}. Check Account API Tokens before retrying.`,
     );
   }
 
