@@ -1,12 +1,36 @@
-import type {
-  DiaryItem,
-  DiaryMeal,
-  Food,
-  FoodId,
-  FoodNutrition,
-  Nutrients,
-  Portion,
+import {
+  type DiaryItem,
+  type DiaryMeal,
+  type Food,
+  type FoodId,
+  type FoodNutrition,
+  type Nutrients,
+  type Portion,
+  quickKcalRelease,
+  quickKcalSourceId,
 } from "@edo/core";
+
+// Both diary projections alias their snapshot row as item. Match the calorie-only
+// shape as well as provenance because old meal archives allow arbitrary food IDs.
+export const quickKcalSnapshotSql = `(
+    json_extract(item.snapshot, '$.food.id.provider') IS 'local'
+    AND json_extract(item.snapshot, '$.food.id.sourceId') IS '${quickKcalSourceId}'
+    AND json_extract(item.snapshot, '$.food.release') IS '${quickKcalRelease}'
+    AND json_extract(item.snapshot, '$.food.nutrition.basis') IS 'per-portion'
+    AND json_extract(item.snapshot, '$.portion.unit') IS 'portion'
+    AND json_extract(item.snapshot, '$.portion.amount') IS 1
+    AND json_extract(item.snapshot, '$.food.nutrition.nutrients.kcal') IS NOT NULL
+    AND json_extract(item.snapshot, '$.food.nutrition.nutrients.kcal')
+      IS json_extract(item.snapshot, '$.nutrients.kcal')
+    AND json_type(item.snapshot, '$.food.nutrition.nutrients.proteinG') IS 'null'
+    AND json_type(item.snapshot, '$.food.nutrition.nutrients.availableCarbohydratesG') IS 'null'
+    AND json_type(item.snapshot, '$.food.nutrition.nutrients.fatG') IS 'null'
+    AND json_type(item.snapshot, '$.food.nutrition.nutrients.fiberG') IS 'null'
+    AND json_type(item.snapshot, '$.nutrients.proteinG') IS 'null'
+    AND json_type(item.snapshot, '$.nutrients.availableCarbohydratesG') IS 'null'
+    AND json_type(item.snapshot, '$.nutrients.fatG') IS 'null'
+    AND json_type(item.snapshot, '$.nutrients.fiberG') IS 'null'
+  )`;
 
 function object(value: unknown, name: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {

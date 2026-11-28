@@ -73,7 +73,7 @@ import { type MealTemplateOption, mealTemplateOptions } from "./src/meal-templat
 import { ProfileScreen } from "./src/profile";
 import { ProgressScreen } from "./src/progress";
 import { type ProgressRange, recentWeightEnd, weightWindowStart } from "./src/progress-data";
-import { editQuickKcal, isQuickKcalFood, quickKcalFood, quickKcalPortion } from "./src/quick-kcal";
+import { editQuickKcal, isQuickKcalItem, quickKcalFood, quickKcalPortion } from "./src/quick-kcal";
 import { QuickKcalScreen } from "./src/quick-kcal-screen";
 import { recentDiaryFoods } from "./src/recent-foods";
 import { RecipeEditor } from "./src/recipe-editor";
@@ -1012,11 +1012,7 @@ function DiaryApp({
       />
     );
   }
-  if (
-    route.kind === "edit" &&
-    isQuickKcalFood(route.item.food) &&
-    route.item.nutrients.kcal !== null
-  ) {
+  if (route.kind === "edit" && isQuickKcalItem(route.item) && route.item.nutrients.kcal !== null) {
     return (
       <QuickKcalScreen
         t={t}

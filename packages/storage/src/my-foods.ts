@@ -9,6 +9,7 @@ import {
 import { inCurrentDiary } from "./migrations.ts";
 import {
   diaryId,
+  quickKcalSnapshotSql,
   readDay,
   readFood,
   readFoodId,
@@ -176,6 +177,7 @@ function customFoodUses(db: DiarySqliteConnection, firstDay: string, lastDay: st
     WHERE meal.local_day BETWEEN ? AND ?
       AND meal.local_day = date(meal.local_day)
       AND json_extract(item.snapshot, '$.food.id.provider') = 'local'
+      AND NOT ${quickKcalSnapshotSql}
     GROUP BY food.id`,
     readDay(firstDay),
     readDay(lastDay),
