@@ -9,7 +9,13 @@ import { type ReactNode, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { BarcodeShortcut } from "./barcode-shortcut";
 import { DiaryDatePicker } from "./diary-date-picker";
-import { calendarDate, nutritionTargetProgress, showTime, totalNutrition } from "./diary-view";
+import {
+  calendarDate,
+  nutritionBalance,
+  nutritionTargetProgress,
+  showTime,
+  totalNutrition,
+} from "./diary-view";
 import type { Strings } from "./strings";
 import {
   colors,
@@ -244,7 +250,7 @@ function DiaryTimeline({
 
   function updateSummary() {
     const { introHeight, scrollTop } = layout.current;
-    const next = introHeight > 0 && scrollTop > 0 && scrollTop + compactStripHeight >= introHeight;
+    const next = introHeight > 0 && scrollTop >= introHeight;
     if (next !== layout.current.compact) {
       layout.current.compact = next;
       setCompact(next);
@@ -253,6 +259,7 @@ function DiaryTimeline({
 
   return (
     <View style={local.timeline}>
+      {compact && summary}
       <ScrollView
         nestedScrollEnabled
         scrollEventThrottle={32}
@@ -271,7 +278,6 @@ function DiaryTimeline({
         </View>
         {children}
       </ScrollView>
-      {compact && summary}
     </View>
   );
 }
@@ -283,11 +289,6 @@ type DayNutritionProps = {
   t: Strings;
 };
 
-function dayAmount(used: number | null, goal: number | null) {
-  const remaining = used === null || goal === null ? null : goal - used;
-  return { amount: remaining === null ? used : Math.abs(remaining), remaining };
-}
-
 function energyDirection(remaining: number | null, t: Strings) {
   return remaining === null ? t.kcalLogged : remaining < 0 ? t.kcalOver : t.kcalLeft;
 }
@@ -295,29 +296,45 @@ function energyDirection(remaining: number | null, t: Strings) {
 function CompactDayNutrition({ nutrition, target, locale, t }: DayNutritionProps) {
   const logged = roundNutritionForDisplay(nutrition);
   const goals = target && roundNutritionForDisplay({ ...target, fiberG: null });
-  const energy = dayAmount(logged.kcal, goals?.kcal ?? null);
+  const goalEnergy = goals?.kcal ?? null;
+  const energy = nutritionBalance(logged.kcal, goalEnergy);
   const energyAmount = energy.amount === null ? "—" : displayNumber(energy.amount, locale, 0);
   const energyLabel = energyDirection(energy.remaining, t);
+
+  function targetSpeech(used: number | null, goal: number | null, unit: "kcal" | "g") {
+    if (used === null || goal === null) return null;
+    return `${nutrientValue(used, locale, unit)} ${t.targetEaten}, ${nutrientValue(goal, locale, unit)} ${t.targetLabel}`;
+  }
+
   const macroAmounts = macros.map(({ label, nutrient, color }) => {
-    const { amount, remaining } = dayAmount(logged[nutrient], goals?.[nutrient] ?? null);
+    const used = logged[nutrient];
+    const goal = goals?.[nutrient] ?? null;
+    const { amount, remaining } = nutritionBalance(used, goal);
     const value = amount === null ? null : nutrientValue(amount, locale, "g");
     const direction = remaining === null ? "" : remaining < 0 ? t.targetOver : t.targetLeft;
+    const difference = [value ?? t.unavailable, direction].filter(Boolean).join(" ");
+    const progress = [targetSpeech(used, goal, "g"), difference].filter(Boolean).join(", ");
     return {
       label,
       color,
       value: value !== null && remaining !== null && remaining < 0 ? `+${value}` : value,
-      spoken: [t[label], value ?? t.unavailable, direction].filter(Boolean).join(" "),
+      spoken: `${t[label]} ${progress}`,
       fraction: nutritionTargetProgress(nutrition[nutrient], target?.[nutrient] ?? null)?.fraction,
     };
   });
-  const spokenEnergy =
+  const energyBalance =
     energy.amount === null ? `${t.energy}: ${t.unavailable}` : `${energyAmount} ${energyLabel}`;
 
   return (
     <View
       accessible
-      accessibilityLabel={[spokenEnergy, ...macroAmounts.map(({ spoken }) => spoken)].join(", ")}
-      pointerEvents="none"
+      accessibilityLabel={[
+        targetSpeech(logged.kcal, goalEnergy, "kcal"),
+        energyBalance,
+        ...macroAmounts.map(({ spoken }) => spoken),
+      ]
+        .filter(Boolean)
+        .join(", ")}
       style={local.compactStrip}
     >
       <View style={local.compactEnergy}>
@@ -358,7 +375,10 @@ function DayNutrition({ nutrition, target, locale, t }: DayNutritionProps) {
   const energy = nutritionTargetProgress(nutrition.kcal, target?.kcal ?? null);
   const logged = roundNutritionForDisplay(nutrition);
   const goals = target ? roundNutritionForDisplay({ ...target, fiberG: null }) : null;
-  const { amount: energyAmount, remaining: balance } = dayAmount(logged.kcal, goals?.kcal ?? null);
+  const { amount: energyAmount, remaining: balance } = nutritionBalance(
+    logged.kcal,
+    goals?.kcal ?? null,
+  );
   const energyLabel = energyDirection(balance, t);
   return (
     <View style={[styles.card, local.hero]}>
@@ -388,7 +408,7 @@ function DayNutrition({ nutrition, target, locale, t }: DayNutritionProps) {
             );
             const used = logged[nutrient];
             const goal = goals?.[nutrient] ?? null;
-            const { amount, remaining } = dayAmount(used, goal);
+            const { amount, remaining } = nutritionBalance(used, goal);
             const direction = remaining === null ? "" : remaining < 0 ? t.targetOver : t.targetLeft;
             return (
               <View key={label} style={[styles.row, local.macro]}>
@@ -521,12 +541,8 @@ const local = StyleSheet.create({
   timeline: { flex: 1 },
   timelineIntro: { paddingBottom: 0 },
   compactStrip: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    zIndex: 1,
     minHeight: compactStripHeight,
+    flexShrink: 0,
     backgroundColor: colors.background,
     borderBottomColor: colors.border,
     borderBottomWidth: StyleSheet.hairlineWidth,
