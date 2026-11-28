@@ -5,6 +5,7 @@ import type { Strings } from "./strings";
 import {
   colors,
   DetailHeader,
+  fontFace,
   IconButton,
   Notice,
   nutrientValue,
@@ -221,5 +222,5 @@ const local = StyleSheet.create({
     paddingHorizontal: 12,
   },
   selected: { backgroundColor: colors.text, borderColor: colors.text },
-  selectedText: { color: colors.background, fontWeight: "700" },
+  selectedText: { ...fontFace("700"), color: colors.background },
 });

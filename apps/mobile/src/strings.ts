@@ -2,6 +2,8 @@ export const strings = {
   en: {
     today: "Today",
     foods: "Foods",
+    foodsTabCompact: "Foods",
+    progressTabCompact: "Progress",
     profile: "Profile",
     chooseDiaryDay: "Choose a day",
     cancelDatePicker: "Cancel",
@@ -228,6 +230,8 @@ export const strings = {
   de: {
     today: "Heute",
     foods: "Lebensmittel",
+    foodsTabCompact: "Essen",
+    progressTabCompact: "Verlauf",
     profile: "Profil",
     chooseDiaryDay: "Tag auswählen",
     cancelDatePicker: "Abbrechen",
