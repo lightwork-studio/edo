@@ -40,6 +40,7 @@ import {
   decodeSnapshot,
   diaryId,
   readDay,
+  readFoodId,
   readInstant,
   readSnapshot,
   readUtcOffset,
@@ -55,6 +56,7 @@ export interface DiaryStore {
   listMeals(localDay: string): DiaryMeal[];
   /** Up to thirty distinct captured foods, newest first, for an inclusive range of local days. */
   listRecentFoods(firstDay: string, lastDay: string): Food[];
+  listCapturedPackagedFoodIds(firstDay: string, lastDay: string): string[];
   latestMealDay(): string | null;
 }
 
@@ -415,6 +417,26 @@ export async function openDiary({
           .map(({ snapshot, occurred_at }) => {
             readInstant(occurred_at);
             return decodeSnapshot(snapshot).food;
+          }),
+      ),
+    listCapturedPackagedFoodIds: (firstDay, lastDay) =>
+      inCurrentDiary(db, "BEGIN", () =>
+        db
+          .all(
+            `SELECT DISTINCT item.snapshot -> '$.food.id.sourceId' AS source_id
+            FROM main.diary_meals AS meal
+            JOIN main.diary_items AS item ON item.meal_id = meal.id
+            WHERE meal.local_day BETWEEN ? AND ?
+              AND json_extract(item.snapshot, '$.food.id.provider') = 'open-food-facts'
+            ORDER BY source_id`,
+            readDay(firstDay),
+            readDay(lastDay),
+          )
+          .map(({ source_id }) => {
+            if (typeof source_id !== "string") throw new TypeError("Invalid packaged food ID");
+            // Decode the JSON string in JS so native SQLite text conversion cannot alter its ID.
+            const sourceId: unknown = JSON.parse(source_id);
+            return readFoodId({ provider: "open-food-facts", sourceId }).sourceId;
           }),
       ),
     latestMealDay: () =>

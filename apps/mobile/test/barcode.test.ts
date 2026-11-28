@@ -143,40 +143,46 @@ it("rejects a response for a different barcode, broken origins and authorization
   await expect(lookupPackagedFood(input)).resolves.toEqual({ status: "unavailable" });
 });
 
-it("retains Open Food Facts favorites and products from the last 30 recorded diary days", () => {
-  const item = createDiaryItem("item", foodForPackagedProduct(product), {
-    amount: 100,
-    unit: "ml",
+it("retains distinct Open Food Facts favorites and captures through both travel boundaries", async () => {
+  using db = new DatabaseSync(":memory:");
+  const diary = await openDiary({
+    connection: testConnection(db),
+    async backupBeforeMigration() {
+      throw new Error("A blank diary needs no backup");
+    },
   });
-  const travelItem = {
-    ...item,
-    id: "east-of-date-line",
-    food: { ...item.food, id: { ...product.id, sourceId: "recent-after-travel" } },
-  };
-  const diary = {
-    listFavorites: () => [
-      { ...product.id, sourceId: "favorite" },
-      { provider: "bls" as const, sourceId: "bls-favorite" },
-    ],
-    listMeals: vi.fn((day: string) =>
-      day === "2026-10-29" || day === "2026-11-29"
-        ? [
-            {
-              id: "meal",
-              localDay: day,
-              occurredAt: 0,
-              items: [day === "2026-11-29" ? travelItem : item],
-            },
-          ]
-        : [],
-    ),
-  };
-  expect(retainedProducts(diary, "2026-11-27")).toEqual([
-    "favorite",
-    travelItem.food.id.sourceId,
-    product.id.sourceId,
-  ]);
-  expect(diary.listMeals).toHaveBeenCalledTimes(32);
+  const food = foodForPackagedProduct(product);
+  const legacyId = "legacy\0item";
+  diary.setFavorite({ ...product.id, sourceId: "favorite" }, true);
+  diary.setFavorite({ provider: "bls", sourceId: "bls-favorite" }, true);
+  const captures = [
+    ["2026-10-28", "outside-old", "open-food-facts"],
+    ["2026-10-29", product.id.sourceId, "open-food-facts"],
+    ["2026-11-27", product.id.sourceId, "open-food-facts"],
+    ["2026-11-27", "bls-capture", "bls"],
+    ["2026-11-29", "next-local-date", "open-food-facts"],
+    ["2026-11-29", legacyId, "open-food-facts"],
+    ["2026-11-30", "outside-travel", "open-food-facts"],
+  ] as const;
+  for (const [index, [day, id, provider]] of captures.entries()) {
+    const item = createDiaryItem(
+      `item-${index}`,
+      { ...food, id: { provider, sourceId: id } },
+      { amount: 100, unit: "ml" },
+    );
+    diary.saveMeal({
+      id: `meal-${index}`,
+      localDay: day,
+      occurredAt: Date.parse(`${day}T12:00:00Z`),
+      items: [item],
+    });
+  }
+
+  const retained = retainedProducts(diary, "2026-11-27");
+  expect(retained).toHaveLength(4);
+  expect(new Set(retained)).toEqual(
+    new Set(["favorite", product.id.sourceId, "next-local-date", legacyId]),
+  );
 });
 
 it("keeps a favorite cached over budget and keeps a recent log after unpinning", async () => {

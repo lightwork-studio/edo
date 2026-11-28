@@ -43,6 +43,7 @@ const maxBarcodeLength = 64;
 const maxResponseBytes = 256 * 1024;
 const previewPath = "/catalog-preview/open-food-facts/barcodes/";
 const recentDays = 30;
+const futureTravelDays = 2;
 
 function isFresh(checkedAt: number, now: number): boolean {
   return checkedAt <= now && now - checkedAt < freshnessMs;
@@ -79,26 +80,22 @@ export function barcodeLookupOrder(code: string, cameraUpcE: boolean) {
 
 export function* recentPackagedDays(today: string): Iterable<string> {
   // A captured local day can be up to two calendar days ahead after travel.
-  for (let offset = -2; offset < recentDays; offset += 1) {
+  for (let offset = -futureTravelDays; offset < recentDays; offset += 1) {
     yield addDays(today, -offset);
   }
 }
 
 export function retainedProducts(
-  diary: Pick<DiaryStore, "listMeals"> & Pick<MyFoodsStore, "listFavorites">,
+  diary: Pick<DiaryStore, "listCapturedPackagedFoodIds"> & Pick<MyFoodsStore, "listFavorites">,
   today: string,
 ): string[] {
   const ids = new Set<string>();
   for (const favorite of diary.listFavorites()) {
     if (favorite.provider === "open-food-facts") ids.add(favorite.sourceId);
   }
-  for (const day of recentPackagedDays(today)) {
-    for (const meal of diary.listMeals(day)) {
-      for (const { food } of meal.items) {
-        if (food.id.provider === "open-food-facts") ids.add(food.id.sourceId);
-      }
-    }
-  }
+  const firstDay = addDays(today, 1 - recentDays);
+  const lastDay = addDays(today, futureTravelDays);
+  for (const id of diary.listCapturedPackagedFoodIds(firstDay, lastDay)) ids.add(id);
   return [...ids];
 }
 
