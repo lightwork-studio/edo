@@ -1,8 +1,9 @@
 import { Image, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { type HomeTab, homeTabLabels } from "./home-tab-labels";
 import type { Strings } from "./strings";
 import { colors, fontFace, styles } from "./ui";
 
-export type HomeTab = "diary" | "my-foods" | "progress" | "profile";
+export type { HomeTab } from "./home-tab-labels";
 
 const icons = {
   diary: require("../assets/navigation/today.png"),
@@ -24,23 +25,14 @@ export function HomeTabs({
 }) {
   const { width, fontScale } = useWindowDimensions();
   const logSize = Math.min(64, Math.max(44, Math.floor(width / 5) - 2));
-  const labels = {
-    diary: t.today,
-    "my-foods": t.foods,
-    progress: t.progress,
-    profile: t.profile,
-  };
-  const captions =
-    width < 360 || fontScale > 1.2
-      ? { ...labels, "my-foods": t.foodsTabCompact, progress: t.progressTabCompact }
-      : labels;
+  const { captions, lines } = homeTabLabels(t, width, fontScale);
 
   function tab(kind: HomeTab) {
     const selected = kind === active;
     return (
       <Pressable
         accessibilityRole="tab"
-        accessibilityLabel={labels[kind]}
+        accessibilityLabel={captions[kind]}
         accessibilityState={{ selected }}
         onPress={() => onTab(kind)}
         style={({ pressed }) => [local.tab, pressed && styles.pressed]}
@@ -51,8 +43,8 @@ export function HomeTabs({
           style={[local.icon, { tintColor: selected ? colors.accent : colors.muted }]}
         />
         <Text
-          numberOfLines={1}
-          adjustsFontSizeToFit
+          numberOfLines={lines}
+          adjustsFontSizeToFit={lines === 1}
           style={[local.label, selected && local.selected]}
         >
           {captions[kind]}
@@ -82,7 +74,11 @@ export function HomeTabs({
             +
           </Text>
         </View>
-        <Text numberOfLines={1} adjustsFontSizeToFit style={[local.label, local.logLabel]}>
+        <Text
+          numberOfLines={lines}
+          adjustsFontSizeToFit={lines === 1}
+          style={[local.label, local.logLabel]}
+        >
           {t.logMealAction}
         </Text>
       </Pressable>
@@ -106,7 +102,13 @@ const local = StyleSheet.create({
   },
   tab: { flex: 1, minHeight: 56, alignItems: "center", justifyContent: "center", gap: 3 },
   icon: { width: 24, height: 24 },
-  label: { ...fontFace("600"), color: colors.muted, fontSize: 11, textAlign: "center" },
+  label: {
+    ...fontFace("600"),
+    color: colors.muted,
+    fontSize: 11,
+    textAlign: "center",
+    maxWidth: "100%",
+  },
   selected: { ...fontFace("700"), color: colors.accent },
   log: { flex: 1, alignItems: "center", gap: 3, paddingBottom: 3 },
   logCircle: {

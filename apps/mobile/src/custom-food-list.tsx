@@ -103,10 +103,10 @@ export function CustomFoodList({
   );
   const groups = { custom, favorites, recipes, savedMeals };
   const tabs: { id: FoodLibrarySection; label: string }[] = [
-    { id: "custom", label: t.myFoods },
-    { id: "favorites", label: t.favorites },
+    { id: "custom", label: t.libraryMine },
     { id: "recipes", label: t.recipes },
-    { id: "savedMeals", label: t.savedMeals },
+    { id: "savedMeals", label: t.libraryMeals },
+    { id: "favorites", label: t.favorites },
   ];
 
   function changeQuery(query: string) {
@@ -157,7 +157,7 @@ export function CustomFoodList({
                 onPress={() => browse.onSection(id)}
                 style={[local.tab, id === browse.section && local.selected]}
               >
-                <Text style={[styles.body, id === browse.section && local.selectedText]}>
+                <Text style={[local.tabLabel, id === browse.section && local.selectedText]}>
                   {label}
                 </Text>
               </Pressable>
@@ -221,6 +221,7 @@ const local = StyleSheet.create({
     borderRadius: 22,
     paddingHorizontal: 12,
   },
+  tabLabel: { ...fontFace("600"), color: colors.text, fontSize: 13, textAlign: "center" },
   selected: { backgroundColor: colors.text, borderColor: colors.text },
   selectedText: { ...fontFace("700"), color: colors.background },
 });
