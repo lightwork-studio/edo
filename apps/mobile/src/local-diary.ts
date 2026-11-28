@@ -80,7 +80,7 @@ async function openLocalDiaryConnection() {
       diary.saveCustomFood({
         ...apple,
         id: { provider: "local", sourceId: "native-search-legacy" },
-        name: "\u0000Legacy lentils",
+        name: "Saved lentils",
       });
       const recipe = {
         id: "native-search-apple-bowl",
@@ -92,7 +92,7 @@ async function openLocalDiaryConnection() {
       diary.saveRecipe({
         ...recipe,
         id: "native-search-legacy-recipe",
-        name: "Legacy lentil bowl\uD812",
+        name: "Saved lentil bowl",
       });
       await db.closeAsync();
       return openLocalDiaryConnection();
