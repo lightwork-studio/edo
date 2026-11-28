@@ -128,6 +128,18 @@ function defaultCache() {
   return storage?.default ?? null;
 }
 
+/**
+ * Asks the rate limiter whether this client may continue. A limiter outage lets the request
+ * through: the catalog stays up, and the account's spending limit still bounds the cost.
+ */
+async function allowed(env: CatalogEnvironment, key: string) {
+  try {
+    return (await env.CATALOG_LIMITER.limit({ key })).success;
+  } catch {
+    return true;
+  }
+}
+
 interface Reads {
   bucket: CatalogEnvironment["CATALOGS"];
   cache: EdgeCache | null;
@@ -142,6 +154,7 @@ interface Reads {
  */
 async function readContent(reads: Reads, key: string, limit: number, digest: string | undefined) {
   const address = `${reads.origin}/__edo-cache/v1/${key}`;
+  let stale = false;
   if (reads.cache) {
     const hit = await reads.cache.match(address).catch(() => undefined);
     if (hit) {
@@ -150,14 +163,30 @@ async function readContent(reads: Reads, key: string, limit: number, digest: str
         .then((bytes) => parseJson(bytes, limit))
         .catch(() => null);
       if (cached && (digest === undefined || cached.sha === digest)) return cached;
-      reads.background(reads.cache.delete(address));
+      stale = true;
     }
   }
-  const object = await reads.bucket.get(key);
-  if (!object) return null;
-  const read = await readJsonObject(object, limit);
-  if (digest !== undefined && read.sha !== digest)
+  // A verified R2 copy replaces a stale cached one. Otherwise the stale copy is dropped, so a
+  // background delete never races the put of a good copy.
+  const dropStale = () => {
+    if (stale && reads.cache) reads.background(reads.cache.delete(address));
+  };
+  const object = await reads.bucket.get(key).catch((error: unknown) => {
+    dropStale();
+    throw error;
+  });
+  if (!object) {
+    dropStale();
+    return null;
+  }
+  const read = await readJsonObject(object, limit).catch((error: unknown) => {
+    dropStale();
+    throw error;
+  });
+  if (digest !== undefined && read.sha !== digest) {
+    dropStale();
     throw new Error("Catalog object does not match its published digest");
+  }
   if (reads.cache) {
     const copy = new Response(read.bytes.slice(0), {
       headers: {
@@ -362,8 +391,7 @@ export function createCatalogWorker({
     }
     // Artifacts stream from R2 unverified and uncached, so each client gets a bounded share.
     const client = clientKey(request.headers.get("CF-Connecting-IP"));
-    const { success } = await env.CATALOG_LIMITER.limit({ key: `download:${client}` });
-    if (!success)
+    if (!(await allowed(env, `download:${client}`)))
       return new Response(null, {
         status: 429,
         headers: { "Cache-Control": "no-store", ...retryAfter },
@@ -410,8 +438,8 @@ export function createCatalogWorker({
           request.method === "GET"
         ) {
           const client = clientKey(request.headers.get("CF-Connecting-IP"));
-          const { success } = await env.CATALOG_LIMITER.limit({ key: `lookup:${client}` });
-          if (!success) return json({ status: "rate-limited" }, 429, retryAfter);
+          if (!(await allowed(env, `lookup:${client}`)))
+            return json({ status: "rate-limited" }, 429, retryAfter);
           return await lookup(reads, route.slice("barcodes/".length));
         }
         return await asset(request, env, reads, provider, route);

@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import {
   type CatalogEnvironment,
   clientKey,
   createCatalogWorker,
   type EdgeCache,
+  limitPeriodSeconds,
   sha256,
   shardFor,
   stateTtlMilliseconds,
@@ -64,6 +66,7 @@ function objects() {
 
 function edgeCache() {
   const entries = new Map<string, ArrayBuffer>();
+  const deleted: string[] = [];
   const pending: Promise<unknown>[] = [];
   const cache: EdgeCache = {
     async match(key) {
@@ -74,12 +77,13 @@ function edgeCache() {
       entries.set(key, await response.arrayBuffer());
     },
     async delete(key) {
+      deleted.push(key);
       return entries.delete(key);
     },
   };
   const context = { waitUntil: (promise: Promise<unknown>) => void pending.push(promise) };
   const settle = () => Promise.all(pending.splice(0));
-  return { cache, entries, context, settle };
+  return { cache, entries, deleted, context, settle };
 }
 
 const cacheAddress = (key: string) => `https://edo.timweb.app/__edo-cache/v1/${key}`;
@@ -277,7 +281,7 @@ test("serves repeat lookups from the isolate and edge cache without reading R2 a
 
 test("ignores a tampered cached copy and never caches a mismatched stored object", async () => {
   const { env, files, read, shardKey } = await prepare();
-  const { cache, entries, context, settle } = edgeCache();
+  const { cache, entries, deleted, context, settle } = edgeCache();
   const request = () => new Request(`${origin}/${prefix}/barcodes/1234`);
   await createCatalogWorker({ cache: () => cache }).fetch(request(), env, context);
   await settle();
@@ -295,6 +299,16 @@ test("ignores a tampered cached copy and never caches a mismatched stored object
   expect(await sha256(entries.get(cacheAddress(shardKey)) ?? new ArrayBuffer(0))).toBe(
     await sha256(genuine),
   );
+  // The verified copy overwrites the stale one; a background delete could race and drop it.
+  expect(deleted).toEqual([]);
+
+  // When R2 cannot supply a verified copy either, the stale cached copy is dropped.
+  entries.set(cacheAddress(shardKey), tampered);
+  files.set(shardKey, tampered);
+  const stale = await createCatalogWorker({ cache: () => cache }).fetch(request(), env, context);
+  await settle();
+  expect(stale.status).toBe(503);
+  expect(entries.has(cacheAddress(shardKey))).toBe(false);
 
   entries.clear();
   files.set(shardKey, tampered);
@@ -391,4 +405,36 @@ test("groups IPv6 clients by /64 and keeps IPv4 addresses whole", () => {
   expect(clientKey("::1")).toBe("0:0:0:0::/64");
   expect(clientKey("::ffff:192.0.2.1")).toBe("::ffff:192.0.2.1");
   expect(clientKey(null)).toBe("unknown");
+});
+
+test("keeps serving lookups when the rate limiter itself fails", async () => {
+  const { env } = await prepare();
+  env.CATALOG_LIMITER = {
+    async limit() {
+      throw new Error("Rate limiting unavailable");
+    },
+  };
+  const response = await serve(new Request(`${origin}/${prefix}/barcodes/1234`), env);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ status: "found" });
+});
+
+test("configures the same limiter in every environment and keeps state.json short-lived", () => {
+  expect(stateTtlMilliseconds).toBeLessThanOrEqual(60_000);
+  const source = readFileSync(new URL("./wrangler.jsonc", import.meta.url), "utf8");
+  const config = JSON.parse(source.replace(/^\s*\/\/.*$/gm, "")) as {
+    ratelimits?: { name: string; namespace_id: string; simple: unknown }[];
+    env: Record<string, { ratelimits?: { name: string; namespace_id: string; simple: unknown }[] }>;
+  };
+  const expected = { limit: 60, period: limitPeriodSeconds };
+  const environments = [config, ...Object.values(config.env)];
+  for (const environment of environments) {
+    const binding = environment.ratelimits?.find((entry) => entry.name === "CATALOG_LIMITER");
+    expect(binding?.simple).toEqual(expected);
+  }
+  const namespaces = environments.map(
+    (environment) =>
+      environment.ratelimits?.find((entry) => entry.name === "CATALOG_LIMITER")?.namespace_id,
+  );
+  expect(new Set(namespaces).size).toBe(namespaces.length);
 });

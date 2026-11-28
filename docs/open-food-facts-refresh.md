@@ -134,5 +134,7 @@ checks the size and digest of every cached copy before use and caches only objec
 the same checks when read from R2. The `CATALOG_LIMITER` binding allows 60 barcode lookups and
 60 SQLite artifact downloads per minute for each client address (IPv6 addresses by /64), and
 answers above that with HTTP 429, `Retry-After: 60` and `{"status":"rate-limited"}` for lookups.
-Manifests and conditional artifact requests answered with 304 are not limited. The edge cache
+Manifests and conditional artifact requests answered with 304 are not limited. If the limiter
+itself fails, requests are served unlimited, and the account's spending limit bounds the cost.
+The edge cache
 is unavailable on `workers.dev`, so the staging Worker reads R2 on every request.
