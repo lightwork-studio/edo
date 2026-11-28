@@ -149,6 +149,9 @@ export function CustomFoodList({
         <Notice text={t.myFoodsError} action={{ label: t.retry, onPress: onRetry }} />
       )}
       {ordered?.length === 0 && <Notice text={match ? t.libraryNoMatches : t.noCustomFoods} />}
+      {ordered && ordered.length > 0 && browse?.favoriteKeys === null && (
+        <Notice text={t.favoriteListError} action={{ label: t.retry, onPress: onRetry }} />
+      )}
       {browse && favoriteError && (
         <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
           {t.favoriteError}
