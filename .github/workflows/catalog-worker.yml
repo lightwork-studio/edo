@@ -1,0 +1,89 @@
+name: Deploy Edo catalog Worker
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'lightwork-studio/edo' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      sha: ${{ steps.target.outputs.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .node-version
+      - name: Verify the exact checked main revision
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node apps/catalog-edge/deploy-revision.ts
+
+  deploy:
+    needs: verify
+    if: needs.verify.outputs.sha != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: catalog-worker-production
+    concurrency:
+      group: edo-catalog-worker-production
+      queue: max
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: vars.EDO_CATALOG_WORKER_DEPLOY_ENABLED == 'true'
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: vars.EDO_CATALOG_WORKER_DEPLOY_ENABLED == 'true'
+        with:
+          node-version-file: .node-version
+      - name: Check that this commit is still current
+        id: checked
+        if: vars.EDO_CATALOG_WORKER_DEPLOY_ENABLED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ needs.verify.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET"
+          tip="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          if [ "$tip" = "$TARGET" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "A newer main revision is available. Skipping this deployment."
+          fi
+      - name: Deploy catalog Worker
+        if: steps.checked.outputs.ready == 'true'
+        working-directory: apps/catalog-edge
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.EDO_CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.EDO_CATALOG_WORKER_DEPLOY_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ needs.verify.outputs.sha }}
+        run: |
+          set -euo pipefail
+          : "${CLOUDFLARE_ACCOUNT_ID:?Set the production account ID before enabling deployment}"
+          : "${CLOUDFLARE_API_TOKEN:?Install the scoped Worker deploy token before enabling deployment}"
+          tag="gha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          npx --yes wrangler@4.158.0 versions upload --config wrangler.jsonc --env="" --tag "$tag" --message "main $TARGET"
+          tip="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          if [ "$tip" != "$TARGET" ]; then
+            echo "A newer main revision is available. Leaving this version inactive."
+            exit 0
+          fi
+          npx --yes wrangler@4.158.0 versions deploy --config wrangler.jsonc --env="" \
+            --version-tag "$tag" --percentage 100 --message "main $TARGET" --yes

@@ -56,6 +56,9 @@ Open Food Facts history.
 
 ## GitHub Actions and Cloudflare
 
+See [catalog infrastructure](catalog-infrastructure.md) for OpenTofu adoption, Worker CI
+setup, and credential rotation.
+
 Create the private R2 bucket `edo-catalogs`. In GitHub, configure the `catalog-production`
 environment with a deployment branch policy that permits only `main`. Production publication
 also requires `main` to be protected with pull requests and the repository's existing check.
