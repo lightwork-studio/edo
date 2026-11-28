@@ -26,6 +26,7 @@ import {
   totalNutrition,
 } from "../src/diary-view";
 import { foodKey, resolveFavoriteFoods } from "../src/favorite-foods";
+import { editQuickKcal, quickKcalFood, quickKcalPortion } from "../src/quick-kcal";
 import { appLocale, strings } from "../src/strings";
 
 test("uses the same goal balance in the expanded and pinned day summaries", () => {
@@ -139,6 +140,50 @@ function diaryConnection(db: DatabaseSync) {
     },
   });
 }
+
+test("keeps a quick calorie entry on its captured diary day with unreported macros", async () => {
+  using db = new DatabaseSync(":memory:");
+  const diary = await diaryConnection(db);
+  const day = "2026-11-24";
+  const occurredAt = Date.parse("2026-11-25T02:15:00Z");
+  saveFood(
+    diary,
+    {
+      kind: "add",
+      day,
+      occurredAt,
+      utcOffsetMinutes: -300,
+      mealId: "quick-meal",
+      food: quickKcalFood(strings.en.quickKcal, 125.5),
+    },
+    quickKcalPortion,
+    () => "quick-item",
+  );
+  const reopened = await diaryConnection(db);
+  expect(reopened.listMeals("2026-11-25")).toEqual([]);
+  expect(reopened.listMeals(day)).toEqual([
+    {
+      id: "quick-meal",
+      localDay: day,
+      occurredAt,
+      utcOffsetMinutes: -300,
+      items: [
+        createDiaryItem("quick-item", quickKcalFood(strings.en.quickKcal, 125.5), quickKcalPortion),
+      ],
+    },
+  ]);
+
+  editQuickKcal(reopened, { day, mealId: "quick-meal", itemId: "quick-item" }, 151);
+  expect(totalNutrition(reopened.listMeals(day))).toEqual({
+    kcal: 151,
+    proteinG: null,
+    availableCarbohydratesG: null,
+    fatG: null,
+    fiberG: null,
+  });
+  expect(reopened.listCustomFoods()).toEqual([]);
+  expect(reopened.listRecentFoods(day, day)).toEqual([]);
+});
 
 test("searches both BLS name columns offline and localizes the displayed food name", async () => {
   using db = syntheticCatalog();

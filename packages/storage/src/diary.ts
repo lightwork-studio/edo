@@ -3,6 +3,7 @@ import {
   type DiaryItem,
   type DiaryMeal,
   type Food,
+  quickKcalSourceId,
   reconcileDiaryMeal,
   reconcileDiaryWeighIn,
   type WeighIn,
@@ -109,6 +110,7 @@ const selectRecentFoods = `
     JOIN main.diary_items AS item ON item.meal_id = meal.id
     WHERE meal.local_day BETWEEN ? AND ?
       AND meal.local_day = date(meal.local_day)
+      AND (provider IS NOT 'local' OR source_id IS NOT ?)
   ),
   ranked AS (
     SELECT item_id, occurred_at,
@@ -413,7 +415,7 @@ export async function openDiary({
     listRecentFoods: (firstDay, lastDay) =>
       inCurrentDiary(db, "BEGIN", () =>
         db
-          .all(selectRecentFoods, readDay(firstDay), readDay(lastDay))
+          .all(selectRecentFoods, readDay(firstDay), readDay(lastDay), quickKcalSourceId)
           .map(({ snapshot, occurred_at }) => {
             readInstant(occurred_at);
             return decodeSnapshot(snapshot).food;
