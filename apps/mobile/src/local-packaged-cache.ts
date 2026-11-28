@@ -1,7 +1,8 @@
 import { openPackagedFoodCache } from "@edo/storage";
-import { Paths } from "expo-file-system";
+import { File, Paths } from "expo-file-system";
 import { openDatabaseAsync } from "expo-sqlite";
 import { connectionFor } from "./local-sqlite";
+import { measurePackagedCache } from "./packaged-cache-benchmark";
 
 export async function openLocalPackagedCache() {
   const db = await openDatabaseAsync(
@@ -10,7 +11,13 @@ export async function openLocalPackagedCache() {
     Paths.cache.uri,
   );
   try {
-    return { cache: openPackagedFoodCache(connectionFor(db)), close: () => db.closeAsync() };
+    const cache = openPackagedFoodCache(connectionFor(db));
+    const seed = new File(Paths.document, "native-packaged-cache-benchmark-seeded");
+    if (!seed.exists) {
+      measurePackagedCache(cache, db);
+      seed.create();
+    }
+    return { cache, close: () => db.closeAsync() };
   } catch (error) {
     await db.closeAsync();
     throw error;

@@ -1,8 +1,12 @@
+import { createDiaryItem } from "@edo/core";
 import { type OpenDiaryOptions, openDiary } from "@edo/storage";
 import { File } from "expo-file-system";
 import { moveAsync } from "expo-file-system/legacy";
 import { backupDatabaseAsync, deleteDatabaseAsync, openDatabaseAsync } from "expo-sqlite";
+import { foodForPackagedProduct } from "./barcode";
+import { entryTime } from "./diary-view";
 import { connectionFor } from "./local-sqlite";
+import { favoriteProduct, recentProduct } from "./packaged-cache-benchmark";
 
 const diaryName = "edo-diary.db";
 let pendingOpen = Promise.resolve();
@@ -64,6 +68,22 @@ async function openLocalDiaryConnection() {
   const db = await openDatabaseAsync(diaryName, { useNewConnection: true });
   try {
     const diary = await openDiary({ connection: connectionFor(db), backupBeforeMigration });
+    if (!diary.listFavorites().length) {
+      diary.setFavorite(favoriteProduct.id, true);
+      const time = entryTime(null, new Date());
+      diary.saveMeal({
+        id: "benchmark-recent-meal",
+        localDay: time.day,
+        occurredAt: time.occurredAt,
+        utcOffsetMinutes: time.utcOffsetMinutes,
+        items: [
+          createDiaryItem("benchmark-recent-item", foodForPackagedProduct(recentProduct), {
+            amount: 100,
+            unit: "g",
+          }),
+        ],
+      });
+    }
     return {
       diary,
       newId() {
