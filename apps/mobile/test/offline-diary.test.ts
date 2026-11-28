@@ -9,6 +9,7 @@ import { createDiaryItem, type Food, roundEnergyKcal } from "@edo/core";
 import { openDiary } from "@edo/storage";
 import { expect, test } from "vitest";
 import {
+  describeNutritionGoal,
   diaryDayLimit,
   entryTime,
   foodDetailActionLabel,
@@ -33,6 +34,14 @@ test("uses the same goal balance in the expanded and pinned day summaries", () =
   expect(nutritionBalance(0, 0)).toEqual({ amount: 0, remaining: 0 });
   expect(nutritionBalance(0, null)).toEqual({ amount: 0, remaining: null });
   expect(nutritionBalance(null, 150)).toEqual({ amount: null, remaining: null });
+});
+
+test("announces known goals even when today's intake is unknown", () => {
+  expect(describeNutritionGoal(null, 150, "g", "en-US", strings.en)).toBe("150 g target");
+  expect(describeNutritionGoal(80, 12.5, "g", "de-DE", strings.de)).toBe(
+    "80 g gegessen, 12,5 g Ziel",
+  );
+  expect(describeNutritionGoal(0, null, "kcal", "en-US", strings.en)).toBeNull();
 });
 
 test("describes the exact portion and distinguishes known zero energy from missing nutrition", () => {

@@ -11,6 +11,7 @@ import { BarcodeShortcut } from "./barcode-shortcut";
 import { DiaryDatePicker } from "./diary-date-picker";
 import {
   calendarDate,
+  describeNutritionGoal,
   nutritionBalance,
   nutritionTargetProgress,
   showTime,
@@ -301,11 +302,6 @@ function CompactDayNutrition({ nutrition, target, locale, t }: DayNutritionProps
   const energyAmount = energy.amount === null ? "—" : displayNumber(energy.amount, locale, 0);
   const energyLabel = energyDirection(energy.remaining, t);
 
-  function targetSpeech(used: number | null, goal: number | null, unit: "kcal" | "g") {
-    if (used === null || goal === null) return null;
-    return `${nutrientValue(used, locale, unit)} ${t.targetEaten}, ${nutrientValue(goal, locale, unit)} ${t.targetLabel}`;
-  }
-
   const macroAmounts = macros.map(({ label, nutrient, color }) => {
     const used = logged[nutrient];
     const goal = goals?.[nutrient] ?? null;
@@ -313,7 +309,9 @@ function CompactDayNutrition({ nutrition, target, locale, t }: DayNutritionProps
     const value = amount === null ? null : nutrientValue(amount, locale, "g");
     const direction = remaining === null ? "" : remaining < 0 ? t.targetOver : t.targetLeft;
     const difference = [value ?? t.unavailable, direction].filter(Boolean).join(" ");
-    const progress = [targetSpeech(used, goal, "g"), difference].filter(Boolean).join(", ");
+    const progress = [describeNutritionGoal(used, goal, "g", locale, t), difference]
+      .filter(Boolean)
+      .join(", ");
     return {
       label,
       color,
@@ -323,13 +321,13 @@ function CompactDayNutrition({ nutrition, target, locale, t }: DayNutritionProps
     };
   });
   const energyBalance =
-    energy.amount === null ? `${t.energy}: ${t.unavailable}` : `${energyAmount} ${energyLabel}`;
+    energy.amount === null ? `${t.energy} ${t.unavailable}` : `${energyAmount} ${energyLabel}`;
 
   return (
     <View
       accessible
       accessibilityLabel={[
-        targetSpeech(logged.kcal, goalEnergy, "kcal"),
+        describeNutritionGoal(logged.kcal, goalEnergy, "kcal", locale, t),
         energyBalance,
         ...macroAmounts.map(({ spoken }) => spoken),
       ]
