@@ -224,6 +224,7 @@ export function SearchScreen({
             />
           ) : personalFoods.length > 0 ? (
             <FoodResults
+              key={query.trim()}
               foods={[]}
               personalFoods={personalFoods}
               heading={t.databaseFoods}
@@ -322,6 +323,7 @@ function Results({
         />
       )}
       <FoodResults
+        key={query}
         foods={current?.foods ?? []}
         personalFoods={personalFoods}
         heading={t.databaseFoods}

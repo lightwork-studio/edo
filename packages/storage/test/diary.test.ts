@@ -976,14 +976,18 @@ test("projects saved names and opens only the requested custom foods and recipes
     name: "Äpfel",
     release: null,
   };
-  const pear: Food = { ...apple, id: { provider: "local", sourceId: "pear" }, name: "Birne" };
+  const pear: Food = {
+    ...apple,
+    id: { provider: "local", sourceId: "pear" },
+    name: "\0Birne\uD812",
+  };
   const applesauce = {
     id: "applesauce",
     name: "Apfelmus",
     ingredients: [createDiaryItem("ingredient-apple", apple, { amount: 100, unit: "ml" })],
     servings: 2,
   };
-  const pearSauce = { ...applesauce, id: "pear-sauce", name: "Birnenmus" };
+  const pearSauce = { ...applesauce, id: "pear-sauce", name: "\0Birnenmus\uD812" };
   diary.saveCustomFood(pear);
   diary.saveCustomFood(apple);
   diary.saveRecipe(pearSauce);
@@ -993,11 +997,11 @@ test("projects saved names and opens only the requested custom foods and recipes
   const reopened = await createDatabase().start();
   expect(reopened.listCustomFoodNames()).toEqual([
     { id: "apple", name: "Äpfel" },
-    { id: "pear", name: "Birne" },
+    { id: "pear", name: pear.name },
   ]);
   expect(reopened.listRecipeNames()).toEqual([
     { id: "applesauce", name: "Apfelmus" },
-    { id: "pear-sauce", name: "Birnenmus" },
+    { id: "pear-sauce", name: pearSauce.name },
   ]);
   expect(reopened.listCustomFoods(["pear", "unknown", "pear"])).toEqual([pear]);
   expect(reopened.listRecipes(["applesauce"])).toEqual([applesauce]);
