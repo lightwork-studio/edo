@@ -135,6 +135,14 @@ test("serves the catalog barcode contract and distinguishes an unavailable shard
   expect(await unavailable.json()).toEqual({ status: "unavailable" });
 });
 
+test("exports only the Worker handler from the configured deployment entry", async () => {
+  const configuration = readFileSync(new URL("./wrangler.jsonc", import.meta.url), "utf8");
+  expect(configuration).toMatch(/"main":\s*"worker-entry\.ts"/);
+  const deployment = await import("./worker-entry.ts");
+  expect(Object.keys(deployment)).toEqual(["default"]);
+  expect(deployment.default.fetch).toBeTypeOf("function");
+});
+
 test("does not expose internal index objects or respond to write methods", async () => {
   const { env, read, release } = await prepare();
   const hidden = await serve(new Request(`${origin}/${prefix}/lookup/${release}.json`), env);

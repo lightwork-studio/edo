@@ -1,6 +1,6 @@
 {
   "name": "edo-catalog",
-  "main": "worker.ts",
+  "main": "worker-entry.ts",
   "compatibility_date": "2026-08-06",
   "workers_dev": false,
   "preview_urls": false,
