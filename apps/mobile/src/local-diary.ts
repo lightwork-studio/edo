@@ -1,7 +1,9 @@
+import { createDiaryItem, type Food, manualNutritionTarget } from "@edo/core";
 import { type OpenDiaryOptions, openDiary } from "@edo/storage";
 import { File } from "expo-file-system";
 import { moveAsync } from "expo-file-system/legacy";
 import { backupDatabaseAsync, deleteDatabaseAsync, openDatabaseAsync } from "expo-sqlite";
+import { localDay } from "./diary-view";
 import { connectionFor } from "./local-sqlite";
 
 const diaryName = "edo-diary.db";
@@ -64,6 +66,57 @@ async function openLocalDiaryConnection() {
   const db = await openDatabaseAsync(diaryName, { useNewConnection: true });
   try {
     const diary = await openDiary({ connection: connectionFor(db), backupBeforeMigration });
+    const now = new Date();
+    const today = localDay(now);
+    if (!diary.nutritionTargetAt(today)) {
+      function food(
+        id: string,
+        name: string,
+        kcal: number,
+        protein: number | null,
+        carbs: number | null,
+        fat: number | null,
+      ): Food {
+        return {
+          id: { provider: "local", sourceId: id },
+          name,
+          release: null,
+          preparation: "prepared",
+          nutrition: {
+            basis: "per-100-g",
+            nutrients: {
+              kcal,
+              proteinG: protein,
+              availableCarbohydratesG: carbs,
+              fatG: fat,
+              fiberG: null,
+            },
+          },
+        };
+      }
+      diary.saveNutritionTarget({
+        id: "edoproof-target",
+        effectiveDay: today,
+        configuredAt: now.getTime(),
+        mode: "manual",
+        target: manualNutritionTarget({ kcal: 2150, proteinG: 150, fatG: 70 }),
+      });
+      diary.saveMeal({
+        id: "edoproof-existing-meal",
+        localDay: today,
+        occurredAt: now.getTime() - 60_000,
+        utcOffsetMinutes: -now.getTimezoneOffset() || 0,
+        items: [
+          createDiaryItem(
+            "edoproof-existing-item",
+            food("edoproof-existing", "Edoproof existing meal", 1580, 96, 192, 39),
+            { amount: 100, unit: "g" },
+          ),
+        ],
+      });
+      diary.saveCustomFood(food("edoproof-pizza", "Edoproof Pizza", 864, 32, 80, 43));
+      diary.saveCustomFood(food("edoproof-unknown", "Edoproof Unknown", 50, null, null, null));
+    }
     return {
       diary,
       newId() {
