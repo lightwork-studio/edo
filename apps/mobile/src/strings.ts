@@ -57,6 +57,8 @@ export const strings = {
     favorites: "Favorites",
     customFoods: "Custom foods",
     searchLibrary: "Search your foods",
+    libraryMine: "My foods",
+    libraryMeals: "Meals",
     libraryNoMatches: "No matches in this list.",
     libraryNoFavorites: "No favorites yet.",
     libraryNoRecipes: "No recipes yet.",
@@ -87,6 +89,8 @@ export const strings = {
       `${count} ${servings === 1 ? "serving" : "servings"}`,
     recipeIngredients: (count: string, ingredients: number) =>
       `${count} ${ingredients === 1 ? "ingredient" : "ingredients"}`,
+    recipeCount: (count: string, recipes: number) =>
+      `${count} ${recipes === 1 ? "recipe" : "recipes"}`,
     recipeKcalPerServing: "kcal per serving",
     recipeEditHint: "Opens the recipe editor",
     recipeReviewServing: "Review 1 serving",
@@ -295,6 +299,8 @@ export const strings = {
     favorites: "Favoriten",
     customFoods: "Eigene Lebensmittel",
     searchLibrary: "Sammlung durchsuchen",
+    libraryMine: "Eigene",
+    libraryMeals: "Mahlzeiten",
     libraryNoMatches: "Keine Treffer in dieser Liste.",
     libraryNoFavorites: "Noch keine Favoriten.",
     libraryNoRecipes: "Noch keine Rezepte.",
@@ -325,6 +331,8 @@ export const strings = {
       `${count} ${servings === 1 ? "Portion" : "Portionen"}`,
     recipeIngredients: (count: string, ingredients: number) =>
       `${count} ${ingredients === 1 ? "Zutat" : "Zutaten"}`,
+    recipeCount: (count: string, recipes: number) =>
+      `${count} ${recipes === 1 ? "Rezept" : "Rezepte"}`,
     recipeKcalPerServing: "kcal pro Portion",
     recipeEditHint: "Öffnet den Rezepteditor",
     recipeReviewServing: "1 Portion prüfen",
