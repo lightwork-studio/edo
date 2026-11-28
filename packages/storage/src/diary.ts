@@ -94,28 +94,38 @@ const selectMeals = `
   LEFT JOIN diary_items AS items ON meals.id = items.meal_id
 `;
 
+// The newest capture supplies values. Equal capture times keep each food's first encounter order.
 const selectRecentFoods = `
-  WITH ranked AS (
-    SELECT item.id AS item_id, meal.occurred_at, meal.local_day, meal.id AS meal_id, item.position,
+  WITH captures AS (
+    SELECT item.id AS item_id, meal.occurred_at,
+      json_extract(item.snapshot, '$.food.id.provider') AS provider,
+      json_extract(item.snapshot, '$.food.id.sourceId') AS source_id,
       ROW_NUMBER() OVER (
-        PARTITION BY json_extract(item.snapshot, '$.food.id.provider'),
-          json_extract(item.snapshot, '$.food.id.sourceId')
-        ORDER BY meal.occurred_at DESC, meal.local_day DESC, meal.id, item.position
-      ) AS rank
+        ORDER BY meal.local_day DESC, meal.occurred_at, meal.id, item.position
+      ) AS traversal
     FROM main.diary_meals AS meal
     JOIN main.diary_items AS item ON item.meal_id = meal.id
     WHERE meal.local_day BETWEEN ? AND ?
+      AND meal.local_day = date(meal.local_day)
+  ),
+  ranked AS (
+    SELECT item_id, occurred_at,
+      ROW_NUMBER() OVER (
+        PARTITION BY provider, source_id ORDER BY occurred_at DESC, traversal
+      ) AS rank,
+      MIN(traversal) OVER (PARTITION BY provider, source_id) AS first_seen
+    FROM captures
   ),
   selected AS (
-    SELECT item_id, occurred_at, local_day, meal_id, position
+    SELECT item_id, occurred_at, first_seen
     FROM ranked WHERE rank = 1
-    ORDER BY occurred_at DESC, local_day DESC, meal_id, position
+    ORDER BY occurred_at DESC, first_seen
     LIMIT 30
   )
-  SELECT item.snapshot
+  SELECT item.snapshot, selected.occurred_at
   FROM selected
   JOIN main.diary_items AS item ON item.id = selected.item_id
-  ORDER BY selected.occurred_at DESC, selected.local_day DESC, selected.meal_id, selected.position
+  ORDER BY selected.occurred_at DESC, selected.first_seen
 `;
 
 function readMeals(rows: SqlRow[]): DiaryMeal[] {
@@ -402,7 +412,10 @@ export async function openDiary({
       inCurrentDiary(db, "BEGIN", () =>
         db
           .all(selectRecentFoods, readDay(firstDay), readDay(lastDay))
-          .map(({ snapshot }) => decodeSnapshot(snapshot).food),
+          .map(({ snapshot, occurred_at }) => {
+            readInstant(occurred_at);
+            return decodeSnapshot(snapshot).food;
+          }),
       ),
     latestMealDay: () =>
       inCurrentDiary(db, "BEGIN", () => {
