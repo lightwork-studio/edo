@@ -40,10 +40,15 @@ import {
 } from "./src/barcode";
 import { BarcodeEntry, type BarcodeState } from "./src/barcode-entry";
 import { packagedCatalogOrigin } from "./src/catalog-origin";
-import { CustomFoodList, type FoodLibrarySection } from "./src/custom-food-list";
+import {
+  CustomFoodList,
+  type FoodLibrarySection,
+  type FoodLibrarySort,
+} from "./src/custom-food-list";
 import { CustomFoodScreen } from "./src/custom-food-screen";
 import { diaryWeekDates } from "./src/diary-calendar";
 import {
+  addDays,
   diaryDayLimit,
   type EntryTime,
   entryTime,
@@ -202,6 +207,7 @@ function DiaryApp({
   const [progressRange, setProgressRange] = useState<ProgressRange>(30);
   const [librarySection, setLibrarySection] = useState<FoodLibrarySection>("custom");
   const [libraryQuery, setLibraryQuery] = useState("");
+  const [librarySort, setLibrarySort] = useState<FoodLibrarySort>("usage");
   const [savedWeightDay, setSavedWeightDay] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [feedback, setFeedback] = useState<{
@@ -250,6 +256,17 @@ function DiaryApp({
       return null;
     }
   }, [diary, route.kind, refresh]);
+  const libraryUsageOpen =
+    route.kind === "my-foods" && route.fromFoodsTab === true && librarySection === "custom";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Diary writes and retry invalidate the counts.
+  const libraryUsage = useMemo(() => {
+    if (!libraryUsageOpen) return null;
+    try {
+      return diary.countCustomFoodUses(addDays(today, -29), today);
+    } catch {
+      return null;
+    }
+  }, [diary, libraryUsageOpen, today, refresh]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Library writes and retry actions invalidate these SQLite reads.
   const library = useMemo(() => {
     let foods: Food[] | null = null;
@@ -709,10 +726,13 @@ function DiaryApp({
       ? {
           section: librarySection,
           query: libraryQuery,
+          sort: librarySort,
           onSection: setLibrarySection,
           onQuery: setLibraryQuery,
+          onSort: setLibrarySort,
           favoriteKeys: favorites ? new Set(favorites.map(foodKey)) : null,
           onFavoriteChange: setFavorite,
+          usage: libraryUsage,
         }
       : undefined;
     const match = browse && matchLibraryName(libraryQuery, locale);

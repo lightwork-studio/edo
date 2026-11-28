@@ -27,6 +27,7 @@ export interface SavedMealTemplate {
 export interface MyFoodsStore {
   saveCustomFood(food: Food): void;
   listCustomFoods(): Food[];
+  countCustomFoodUses(firstDay: string, lastDay: string): ReadonlyMap<string, number>;
   deleteCustomFood(sourceId: string): void;
   saveRecipe(recipe: Recipe): void;
   listRecipes(): Recipe[];
@@ -145,6 +146,30 @@ function customFoods(db: DiarySqliteConnection) {
   return readCollection(db, "diary_custom_foods", readCustomFood, (food) => food.id.sourceId);
 }
 
+function customFoodUses(db: DiarySqliteConnection, firstDay: string, lastDay: string) {
+  const rows = db.all(
+    `SELECT food.id, COUNT(*) AS uses
+    FROM main.diary_meals AS meal
+    JOIN main.diary_items AS item ON item.meal_id = meal.id
+    JOIN main.diary_custom_foods AS food ON food.id = json_extract(item.snapshot, '$.food.id.sourceId')
+    WHERE meal.local_day BETWEEN ? AND ?
+      AND meal.local_day = date(meal.local_day)
+      AND json_extract(item.snapshot, '$.food.id.provider') = 'local'
+    GROUP BY food.id`,
+    readDay(firstDay),
+    readDay(lastDay),
+  );
+  const uses = new Map<string, number>();
+  for (const row of rows) {
+    const count = row.uses;
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 1) {
+      throw new Error("Invalid diary food count");
+    }
+    uses.set(customSourceId(row.id), count);
+  }
+  return uses;
+}
+
 function recipes(db: DiarySqliteConnection) {
   return readCollection(db, "diary_recipes", readRecipe, (recipe) => recipe.id);
 }
@@ -193,6 +218,8 @@ export function myFoods(db: DiarySqliteConnection): MyFoodsStore {
       saveRecord(db, "diary_custom_foods", food.id.sourceId, food);
     },
     listCustomFoods: () => inCurrentDiary(db, "BEGIN", () => customFoods(db)),
+    countCustomFoodUses: (firstDay, lastDay) =>
+      inCurrentDiary(db, "BEGIN", () => customFoodUses(db, firstDay, lastDay)),
     deleteCustomFood(value) {
       const id = customSourceId(value);
       inCurrentDiary(db, "BEGIN IMMEDIATE", () => {

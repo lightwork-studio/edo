@@ -1,13 +1,22 @@
 import type { Food, FoodId } from "@edo/core";
 import { type ComponentRef, type ReactNode, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { foodKey } from "./favorite-foods";
-import { libraryFoodReference } from "./food-library";
+import { libraryFoodReference, orderLibraryFoods } from "./food-library";
 import type { Strings } from "./strings";
 import {
   colors,
   DetailHeader,
   displayAmount,
+  displayNumber,
   fontFace,
   IconButton,
   Notice,
@@ -17,6 +26,7 @@ import {
 } from "./ui";
 
 export type FoodLibrarySection = "custom" | "favorites" | "recipes" | "savedMeals";
+export type FoodLibrarySort = "usage" | "name";
 
 const bases = {
   "per-100-g": "per100g",
@@ -29,6 +39,7 @@ function LibraryFoodCard({
   locale,
   t,
   favorite,
+  uses,
   onOpen,
   onEdit,
   onFavorite,
@@ -37,11 +48,13 @@ function LibraryFoodCard({
   locale: string;
   t: Strings;
   favorite: boolean | null;
+  uses: number | null;
   onOpen: () => void;
   onEdit: () => void;
   onFavorite: () => void;
 }) {
   const { kcal, measure } = libraryFoodReference(food.nutrition);
+  const count = uses === null ? null : displayNumber(uses, locale);
   return (
     <View style={[styles.card, local.libraryCard]}>
       <Pressable
@@ -52,7 +65,17 @@ function LibraryFoodCard({
       >
         <View style={local.libraryName}>
           <Text style={styles.title}>{food.name}</Text>
-          <Text style={styles.meta}>{t.libraryYourFood}</Text>
+          <Text
+            style={styles.meta}
+            accessibilityLabel={
+              count === null
+                ? undefined
+                : `${t.libraryYourFood}. ${t.libraryUsedTimesSpoken(count)}`
+            }
+          >
+            {t.libraryYourFood}
+            {count !== null ? ` · ${t.libraryUsedTimes(count)}` : null}
+          </Text>
         </View>
         <View style={local.libraryEnergy}>
           <Text style={[styles.body, styles.numbers]}>
@@ -123,26 +146,25 @@ export function CustomFoodList({
   browse?: {
     section: FoodLibrarySection;
     query: string;
+    sort: FoodLibrarySort;
     onSection: (section: FoodLibrarySection) => void;
     onQuery: (query: string) => void;
+    onSort: (sort: FoodLibrarySort) => void;
     favoriteKeys: ReadonlySet<string> | null;
     onFavoriteChange: (id: FoodId, enabled: boolean) => void;
+    usage: ReadonlyMap<string, number> | null;
   };
   match?: (name: string) => boolean;
 }) {
   const search = useRef<ComponentRef<typeof TextInput>>(null);
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const [favoriteError, setFavoriteError] = useState(false);
-  const names = new Intl.Collator(locale);
-  const ordered = foods
-    ? foods
-        .filter((food) => !match || match(food.name))
-        .sort(
-          (left, right) =>
-            names.compare(left.name, right.name) ||
-            left.id.sourceId.localeCompare(right.id.sourceId),
-        )
-    : null;
+  const [sortOpen, setSortOpen] = useState(false);
+  const { width, fontScale } = useWindowDimensions();
+  const stackedSort = width < 350 || fontScale > 1.2;
+  const sort = browse?.sort ?? "name";
+  const usage = browse?.usage ?? null;
+  const ordered = foods && orderLibraryFoods(foods, locale, sort === "usage" ? usage : null, match);
   const custom = (
     <>
       {ordered === null && (
@@ -152,6 +174,66 @@ export function CustomFoodList({
       {ordered && ordered.length > 0 && browse?.favoriteKeys === null && (
         <Notice text={t.favoriteListError} action={{ label: t.retry, onPress: onRetry }} />
       )}
+      {browse &&
+        ordered &&
+        ordered.length > 0 &&
+        (usage === null ? (
+          <Notice text={t.libraryUsageError} action={{ label: t.retry, onPress: onRetry }} />
+        ) : (
+          <>
+            <View style={[styles.row, local.sortLine, stackedSort && local.stackedSortLine]}>
+              <View style={!stackedSort && styles.stretch}>
+                <Text style={styles.meta}>
+                  {t.libraryFoodCount(ordered.length, displayNumber(ordered.length, locale))}
+                </Text>
+                <Text style={styles.meta}>{t.libraryUsageWindow}</Text>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t.librarySort(
+                  sort === "usage" ? t.libraryMostUsed : t.libraryByName,
+                )}
+                accessibilityState={{ expanded: sortOpen }}
+                accessibilityActions={[{ name: sortOpen ? "collapse" : "expand" }]}
+                onAccessibilityAction={({ nativeEvent: { actionName } }) => {
+                  if (actionName === "expand") setSortOpen(true);
+                  if (actionName === "collapse") setSortOpen(false);
+                }}
+                style={[styles.action, stackedSort && local.stackedSortButton]}
+                onPress={() => setSortOpen((open) => !open)}
+              >
+                <Text style={styles.actionText}>
+                  {sort === "usage" ? t.libraryMostUsed : t.libraryByName} ⌄
+                </Text>
+              </Pressable>
+            </View>
+            {sortOpen && (
+              <View accessibilityRole="radiogroup" style={local.sortOptions}>
+                {(
+                  [
+                    ["usage", t.libraryMostUsed],
+                    ["name", t.libraryByName],
+                  ] as const
+                ).map(([value, label]) => (
+                  <Pressable
+                    key={value}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: sort === value }}
+                    style={[local.tab, sort === value && local.selected]}
+                    onPress={() => {
+                      browse.onSort(value);
+                      setSortOpen(false);
+                    }}
+                  >
+                    <Text style={[local.tabLabel, sort === value && local.selectedText]}>
+                      {label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+          </>
+        ))}
       {browse && favoriteError && (
         <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
           {t.favoriteError}
@@ -167,6 +249,7 @@ export function CustomFoodList({
               locale={locale}
               t={t}
               favorite={favorite}
+              uses={usage ? (usage.get(food.id.sourceId) ?? 0) : null}
               onOpen={() => onPick(food)}
               onEdit={() => onEdit(food)}
               onFavorite={() => {
@@ -217,6 +300,7 @@ export function CustomFoodList({
 
   function changeQuery(query: string) {
     browse?.onQuery(query);
+    setSortOpen(false);
     list.current?.scrollTo({ y: 0, animated: false });
   }
 
@@ -260,7 +344,10 @@ export function CustomFoodList({
                 key={id}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: id === browse.section }}
-                onPress={() => browse.onSection(id)}
+                onPress={() => {
+                  setSortOpen(false);
+                  browse.onSection(id);
+                }}
                 style={[local.tab, id === browse.section && local.selected]}
               >
                 <Text style={[local.tabLabel, id === browse.section && local.selectedText]}>
@@ -305,6 +392,10 @@ export function CustomFoodList({
 }
 
 const local = StyleSheet.create({
+  sortLine: { justifyContent: "space-between", gap: 8 },
+  stackedSortLine: { flexDirection: "column", alignItems: "stretch", gap: 2 },
+  stackedSortButton: { alignSelf: "flex-end", maxWidth: "100%" },
+  sortOptions: { flexDirection: "row", justifyContent: "flex-end", flexWrap: "wrap", gap: 8 },
   libraryCard: { borderRadius: 18, padding: 12, gap: 6 },
   librarySummary: { minHeight: 44, flexWrap: "wrap", justifyContent: "space-between" },
   libraryName: { flexGrow: 1, flexBasis: 130, gap: 2 },
