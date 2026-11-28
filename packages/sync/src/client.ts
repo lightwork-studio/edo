@@ -125,28 +125,38 @@ function callerAbortReason(signal?: AbortSignal): unknown {
   return Object.assign(new Error("The sync request was cancelled"), { name: "AbortError" });
 }
 
-async function readResponse(response: Response): Promise<unknown> {
+async function readResponse(response: Response, signal: AbortSignal): Promise<unknown> {
   if (Number(response.headers.get("content-length")) > maxSyncEnvelopeBytes) {
-    await response.body?.cancel();
+    void response.body?.cancel().catch(() => {});
     return unavailable("The sync response exceeded the byte limit");
   }
   const decoder = new TextDecoder("utf-8", { fatal: true });
   if (!response.body) {
     const bytes = await response.arrayBuffer();
+    if (signal.aborted) throw signal.reason;
     if (bytes.byteLength > maxSyncEnvelopeBytes)
       return unavailable("The sync response exceeded the byte limit");
     return JSON.parse(decoder.decode(bytes));
   }
   const stream = response.body.getReader();
+  const cancel = () => {
+    void stream.cancel(signal.reason).catch(() => {});
+  };
+  signal.addEventListener("abort", cancel, { once: true });
   const fragments: string[] = [];
   let total = 0;
   try {
+    if (signal.aborted) {
+      cancel();
+      throw signal.reason;
+    }
     for (;;) {
       const next = await stream.read();
+      if (signal.aborted) throw signal.reason;
       if (next.done) break;
       total += next.value.byteLength;
       if (total > maxSyncEnvelopeBytes) {
-        await stream.cancel();
+        void stream.cancel().catch(() => {});
         return unavailable("The sync response exceeded the byte limit");
       }
       fragments.push(decoder.decode(next.value, { stream: true }));
@@ -154,6 +164,7 @@ async function readResponse(response: Response): Promise<unknown> {
     fragments.push(decoder.decode());
     return JSON.parse(fragments.join(""));
   } finally {
+    signal.removeEventListener("abort", cancel);
     stream.releaseLock();
   }
 }
@@ -238,7 +249,7 @@ export function createSyncClient({
           "This server needs an update to review sync history",
         );
       }
-      return { response, payload: await readResponse(response) };
+      return { response, payload: await readResponse(response, controller.signal) };
     }
     let response: Response;
     let payload: unknown;

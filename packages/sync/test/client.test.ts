@@ -73,6 +73,52 @@ it("preserves caller cancellation and sends it to an adapter that never settles"
   await expect(client.connect(undefined, caller.signal)).rejects.toBe(reason);
 });
 
+it("cancels and releases a stalled response body so the adapter can serve a retry", async () => {
+  let slotOccupied = false;
+  let pulls = 0;
+  let cancellation: unknown;
+  const body = new ReadableStream({
+    start(stream) {
+      stream.enqueue(new TextEncoder().encode('{"changes":'));
+    },
+    cancel(reason) {
+      cancellation = reason;
+      slotOccupied = false;
+      return new Promise(() => {});
+    },
+  });
+  const client = createSyncClient({
+    origin: "https://example.test",
+    authorization: () => "Bearer synthetic",
+    requestTimeoutMs: 50,
+    fetch: async (input, init) => {
+      if (new URL(String(input)).pathname.endsWith("/sync/hello")) return Response.json(hello);
+      if (slotOccupied) return new Promise(() => {});
+      if (++pulls === 1) {
+        slotOccupied = true;
+        return new Response(body);
+      }
+      const { accountBinding, lineage, release, cursor } = JSON.parse(String(init?.body));
+      return Response.json({
+        accountBinding,
+        lineage,
+        release,
+        cursor,
+        changes: [],
+        hasMore: false,
+      });
+    },
+  });
+  const session = await client.connect();
+  await expect(client.pull(session, 0)).rejects.toMatchObject({ code: "unavailable" });
+  expect(cancellation).toMatchObject({
+    code: "unavailable",
+    message: "The sync request timed out",
+  });
+  expect(body.locked).toBe(false);
+  await expect(client.pull(session, 0)).resolves.toMatchObject({ changes: [], cursor: 0 });
+});
+
 it("keeps a newer connection active when the previous one times out", async () => {
   let requests = 0;
   let started: () => void = () => {};
