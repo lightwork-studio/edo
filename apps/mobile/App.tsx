@@ -14,6 +14,7 @@ import {
   type DiaryProgressStore,
   type DiaryStore,
   mealFromTemplate,
+  type SavedFoodName,
   type SavedMealTemplate,
 } from "@edo/storage";
 import { fetch } from "expo/fetch";
@@ -272,9 +273,46 @@ function DiaryApp({
       return null;
     }
   }, [diary, libraryUsageOpen, today, refresh]);
-  const libraryOpen = route.kind === "my-foods";
-  const searchPersonal =
-    route.kind === "search" && !route.recentOnly && route.query.trim().length > 0;
+  const personalQuery = route.kind === "search" && !route.recentOnly ? route.query.trim() : "";
+  const searchPersonal = personalQuery !== "";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Local writes and retry invalidate the saved names.
+  const personalNames = useMemo(() => {
+    let foods: SavedFoodName[] | null = null;
+    let recipes: SavedFoodName[] | null = null;
+    if (searchPersonal) {
+      try {
+        foods = diary.listCustomFoodNames();
+      } catch {
+        // A custom food read failure leaves recipes and catalog search usable.
+      }
+      try {
+        recipes = diary.listRecipeNames();
+      } catch {
+        // A recipe read failure leaves custom foods and catalog search usable.
+      }
+    }
+    return { foods, recipes };
+  }, [diary, refresh, searchPersonal]);
+  const personalMatches = useMemo(() => {
+    const match = matchLibraryName(personalQuery, locale);
+    if (!match) return { foods: [], error: false };
+    const matchingIds = (names: SavedFoodName[] | null) =>
+      names?.filter(({ name }) => match(name)).map(({ id }) => id) ?? [];
+    let foods: Food[] = [];
+    let recipes: Food[] = [];
+    let error = personalNames.foods === null || personalNames.recipes === null;
+    try {
+      foods = diary.listCustomFoods(matchingIds(personalNames.foods));
+    } catch {
+      error = true;
+    }
+    try {
+      recipes = diary.listRecipes(matchingIds(personalNames.recipes)).map(foodForRecipe);
+    } catch {
+      error = true;
+    }
+    return { foods: [...foods, ...recipes].filter(({ name }) => match(name)), error };
+  }, [diary, locale, personalNames, personalQuery]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Library writes and retry actions invalidate these SQLite reads.
   const library = useMemo(() => {
     let foods: Food[] | null = null;
@@ -282,7 +320,7 @@ function DiaryApp({
     let recipeFoods: Food[] | null = null;
     let recipeNutrition: ReadonlyMap<string, Nutrients> | null = null;
     let templates: SavedMealTemplate[] | null = null;
-    if (libraryOpen || searchPersonal) {
+    if (route.kind === "my-foods") {
       try {
         foods = diary.listCustomFoods();
       } catch {
@@ -292,16 +330,10 @@ function DiaryApp({
         recipes = diary.listRecipes();
         const prepared = recipes.map((recipe) => [recipe.id, foodForRecipe(recipe)] as const);
         recipeFoods = prepared.map(([, food]) => food);
-        if (libraryOpen) {
-          recipeNutrition = new Map(
-            prepared.map(([id, { nutrition }]) => [id, nutrition.nutrients]),
-          );
-        }
+        recipeNutrition = new Map(prepared.map(([id, { nutrition }]) => [id, nutrition.nutrients]));
       } catch {
         // An unavailable recipe collection should leave custom foods usable.
       }
-    }
-    if (libraryOpen) {
       try {
         templates = diary.listMealTemplates();
       } catch {
@@ -309,7 +341,7 @@ function DiaryApp({
       }
     }
     return { foods, recipes, recipeFoods, recipeNutrition, templates };
-  }, [diary, libraryOpen, searchPersonal, refresh]);
+  }, [diary, route.kind, refresh]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A committed write or retry invalidates the SQLite read.
   const lastDay = useMemo(() => diaryDayLimit(diary, today), [diary, today, refresh]);
   const day = selectedDay && selectedDay <= lastDay ? selectedDay : today;
@@ -944,11 +976,6 @@ function DiaryApp({
     );
   }
   if (route.kind === "search") {
-    const { foods, recipeFoods } = library;
-    const match = searchPersonal && matchLibraryName(route.query, locale);
-    const personalFoods = match
-      ? [...(foods ?? []), ...(recipeFoods ?? [])].filter(({ name }) => match(name))
-      : [];
     return (
       <SearchScreen
         t={t}
@@ -961,8 +988,8 @@ function DiaryApp({
         onQuery={(query) => setRoute({ ...route, query })}
         recentOnly={route.recentOnly ?? false}
         recentFoods={recentFoods}
-        personalFoods={personalFoods}
-        personalFoodError={searchPersonal && (foods === null || recipeFoods === null)}
+        personalFoods={personalMatches.foods}
+        personalFoodError={personalMatches.error}
         onPersonalFoodRetry={() => setRefresh((revision) => revision + 1)}
         onRecentChange={(recentOnly) => setRoute({ ...route, recentOnly })}
         onRecentRetry={() => setRefresh((revision) => revision + 1)}

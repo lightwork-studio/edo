@@ -24,13 +24,20 @@ export interface SavedMealTemplate {
   readonly items: readonly DiaryItem[];
 }
 
+export interface SavedFoodName {
+  readonly id: string;
+  readonly name: string;
+}
+
 export interface MyFoodsStore {
   saveCustomFood(food: Food): void;
-  listCustomFoods(): Food[];
+  listCustomFoods(ids?: readonly string[]): Food[];
+  listCustomFoodNames(): SavedFoodName[];
   countCustomFoodUses(firstDay: string, lastDay: string): ReadonlyMap<string, number>;
   deleteCustomFood(sourceId: string): void;
   saveRecipe(recipe: Recipe): void;
-  listRecipes(): Recipe[];
+  listRecipes(ids?: readonly string[]): Recipe[];
+  listRecipeNames(): SavedFoodName[];
   saveMealTemplate(template: SavedMealTemplate): void;
   listMealTemplates(): SavedMealTemplate[];
   setFavorite(id: FoodId, enabled: boolean): void;
@@ -115,13 +122,23 @@ function readCollection<T>(
   table: Table,
   read: (value: unknown) => T,
   idOf: (record: T) => string,
+  ids?: readonly string[],
 ): T[] {
-  return db.all(`SELECT id, content FROM ${table} ORDER BY id`).map((row) => {
+  if (ids?.length === 0) return [];
+  const filter = ids === undefined ? "" : " WHERE id IN (SELECT value FROM json_each(?))";
+  const params = ids === undefined ? [] : [JSON.stringify(ids)];
+  return db.all(`SELECT id, content FROM ${table}${filter} ORDER BY id`, ...params).map((row) => {
     if (typeof row.content !== "string") throw new TypeError("Invalid saved food content");
     const saved = read(JSON.parse(row.content));
     if (idOf(saved) !== row.id) throw new Error("Saved food ID does not match its record");
     return saved;
   });
+}
+
+function collectionNames(db: DiarySqliteConnection, table: Table): SavedFoodName[] {
+  return db
+    .all(`SELECT id, json_extract(content, '$.name') AS name FROM ${table} ORDER BY id`)
+    .map((row) => ({ id: diaryId(row.id, "saved food ID"), name: readName(row.name) }));
 }
 
 function writeRecord(
@@ -142,8 +159,8 @@ function saveRecord(db: DiarySqliteConnection, table: Table, id: string, value: 
   inCurrentDiary(db, "BEGIN IMMEDIATE", () => writeRecord(db, table, id, value, true));
 }
 
-function customFoods(db: DiarySqliteConnection) {
-  return readCollection(db, "diary_custom_foods", readCustomFood, (food) => food.id.sourceId);
+function customFoods(db: DiarySqliteConnection, ids?: readonly string[]) {
+  return readCollection(db, "diary_custom_foods", readCustomFood, (food) => food.id.sourceId, ids);
 }
 
 function customFoodUses(db: DiarySqliteConnection, firstDay: string, lastDay: string) {
@@ -170,8 +187,8 @@ function customFoodUses(db: DiarySqliteConnection, firstDay: string, lastDay: st
   return uses;
 }
 
-function recipes(db: DiarySqliteConnection) {
-  return readCollection(db, "diary_recipes", readRecipe, (recipe) => recipe.id);
+function recipes(db: DiarySqliteConnection, ids?: readonly string[]) {
+  return readCollection(db, "diary_recipes", readRecipe, (recipe) => recipe.id, ids);
 }
 
 function templates(db: DiarySqliteConnection) {
@@ -217,7 +234,9 @@ export function myFoods(db: DiarySqliteConnection): MyFoodsStore {
       const food = readCustomFood(value);
       saveRecord(db, "diary_custom_foods", food.id.sourceId, food);
     },
-    listCustomFoods: () => inCurrentDiary(db, "BEGIN", () => customFoods(db)),
+    listCustomFoods: (ids) => inCurrentDiary(db, "BEGIN", () => customFoods(db, ids)),
+    listCustomFoodNames: () =>
+      inCurrentDiary(db, "BEGIN", () => collectionNames(db, "diary_custom_foods")),
     countCustomFoodUses: (firstDay, lastDay) =>
       inCurrentDiary(db, "BEGIN", () => customFoodUses(db, firstDay, lastDay)),
     deleteCustomFood(value) {
@@ -231,7 +250,8 @@ export function myFoods(db: DiarySqliteConnection): MyFoodsStore {
       const recipe = readRecipe(value);
       saveRecord(db, "diary_recipes", recipe.id, recipe);
     },
-    listRecipes: () => inCurrentDiary(db, "BEGIN", () => recipes(db)),
+    listRecipes: (ids) => inCurrentDiary(db, "BEGIN", () => recipes(db, ids)),
+    listRecipeNames: () => inCurrentDiary(db, "BEGIN", () => collectionNames(db, "diary_recipes")),
     saveMealTemplate(value) {
       const template = readTemplate(value);
       saveRecord(db, "diary_meal_templates", template.id, template);
