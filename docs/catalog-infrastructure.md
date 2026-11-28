@@ -24,10 +24,22 @@ their own release paths.
   read suffices for adopting the existing bucket and checking drift. Creating a bucket from
   scratch requires R2 storage write.
 - The existing production and staging Workers must already exist in that Cloudflare account.
-  For a fresh account, provision the bucket first and use Wrangler once with a bootstrap
-  credential that can create Workers. Attach `edo.timweb.app` to the production Worker
-  using the Wrangler config and permission to write routes for the zone. The CI credential
-  will only deploy versions of the existing Worker.
+  The CI credential only uploads and activates versions of the existing Worker. It doesn't
+  change routes, custom domains, or `workers.dev` settings.
+- For a fresh account, apply OpenTofu first so the bucket exists. Then create the Worker and
+  attach `edo.timweb.app` once from a clean checkout of the current, CI-passing `main`
+  commit, using a short-lived credential that can edit Workers and the zone's routes. Revoke
+  that credential afterwards.
+
+  ```sh
+  git switch --detach origin/main
+  pnpm install --frozen-lockfile
+  pnpm exec wrangler deploy --config apps/catalog-edge/wrangler.jsonc --env=""
+  ```
+
+  Later changes to `routes`, `workers_dev`, or `preview_urls` in the Wrangler config need
+  the same supervised step after they merge, with
+  `pnpm exec wrangler triggers deploy --config apps/catalog-edge/wrangler.jsonc --env=""`.
 
 ## Adopt the existing deployment
 
@@ -124,10 +136,11 @@ Future pull requests merged into `main` deploy automatically once their CI passe
 pull request only runs ordinary CI and receives no Worker deploy credential.
 
 Routine production releases go only through this workflow. Run Wrangler against production
-from a workstation only to create the Worker or attach its custom domain during bootstrap, as
-described above, and never to publish code.
+from a workstation only for the Worker creation and trigger changes described under
+[bootstrap access](#bootstrap-access).
 
 To pause publishing, set `EDO_CATALOG_WORKER_DEPLOY_ENABLED` to `false` and let any active
 publish finish or cancel it. With publishing paused, use Cloudflare's Worker version
-rollback for a code regression. Catalog files live in R2 and follow the separate
+rollback for a code regression. Merge the revert or fix to `main` before setting the
+variable back to `true`, because the next deployment publishes the current `main` commit. Catalog files live in R2 and follow the separate
 [catalog rollback procedure](open-food-facts-refresh.md).

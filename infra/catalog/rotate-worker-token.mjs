@@ -23,7 +23,7 @@ async function cloudflare(token, path, payload) {
     body: payload ? JSON.stringify(payload) : undefined,
     signal: AbortSignal.timeout(20_000),
   });
-  const body = await response.json();
+  const body = await response.json().catch(() => ({}));
   return {
     status: response.status,
     result: body.success ? body.result : undefined,
@@ -96,11 +96,8 @@ async function rotate(bootstrapFile) {
   const expires = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000)
     .toISOString()
     .replace(/\.\d{3}Z$/, "Z");
-  const {
-    status,
-    result: token,
-    errors,
-  } = await cloudflare(bootstrap, `${base}/tokens`, {
+  // A timeout or unreadable reply can still mean Cloudflare created the token.
+  const issued = cloudflare(bootstrap, `${base}/tokens`, {
     name: `edo-catalog-github-${new Date().toISOString().slice(0, 10)}`,
     expires_on: expires,
     policies: [
@@ -114,7 +111,8 @@ async function rotate(bootstrapFile) {
         },
       },
     ],
-  });
+  }).catch((error) => ({ status: `unknown (${error.name})` }));
+  const { status, result: token, errors } = await issued;
   if (!tokenPattern.test(token?.value ?? "") || !tagPattern.test(token?.id ?? "")) {
     throw new Error(
       `Cloudflare issuance failed with HTTP ${status}${errors ? ` (${errors})` : ""}. Check Account API Tokens before retrying.`,

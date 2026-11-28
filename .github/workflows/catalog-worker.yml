@@ -69,11 +69,11 @@ jobs:
           else
             echo "A newer main revision is available. Skipping this deployment."
           fi
-      # Wrangler and its dependencies come from the lockfile. They install in a step
-      # that has no release credentials in its environment.
+      # Wrangler and its dependencies come from the lockfile. They install without
+      # lifecycle scripts in a step that has no release credentials in its environment.
       - name: Install locked dependencies
         if: steps.checked.outputs.ready == 'true'
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Upload catalog Worker version
         if: steps.checked.outputs.ready == 'true'
         env:
@@ -85,7 +85,7 @@ jobs:
           set -euo pipefail
           : "${CLOUDFLARE_ACCOUNT_ID:?Set the production account ID before enabling deployment}"
           : "${CLOUDFLARE_API_TOKEN:?Install the scoped Worker deploy token before enabling deployment}"
-          pnpm exec wrangler versions upload --config apps/catalog-edge/wrangler.jsonc --env="" \
+          node node_modules/wrangler/bin/wrangler.js versions upload --config apps/catalog-edge/wrangler.jsonc --env="" \
             --tag "gha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --message "main $TARGET"
       # The final main check and the activation request run back to back in one process.
       - name: Activate the version if its commit is still main
