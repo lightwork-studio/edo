@@ -108,6 +108,39 @@ const weighIn = {
   kg: 80,
 };
 
+test("counts only current owned custom food captures within the requested days", async () => {
+  const { start } = createDatabase();
+  const diary = await start();
+  const custom: Food = {
+    ...sourceFood,
+    id: { provider: "local", sourceId: sourceFood.id.sourceId },
+    release: null,
+    name: "My soy drink",
+  };
+  const unused: Food = { ...custom, id: { provider: "local", sourceId: "other" } };
+  const item = (id: string, food: Food) => createDiaryItem(id, food, { amount: 100, unit: "ml" });
+  const save = (id: string, localDay: string, items: DiaryMeal["items"]) =>
+    diary.saveMeal({ id, localDay, occurredAt: Date.parse(`${localDay}T12:00:00Z`), items });
+  diary.saveCustomFood(custom);
+  diary.saveCustomFood(unused);
+  save("before", "2026-10-31", [item("earlier", custom)]);
+  save("first", "2026-11-01", [item("first-custom", custom), item("catalog", sourceFood)]);
+  save("last", "2026-11-30", [item("last-custom", custom), item("second", custom)]);
+  save("after", "2026-12-01", [item("later", custom)]);
+  diary.saveCustomFood({ ...custom, name: "Renamed soy drink" });
+
+  expect(diary.countCustomFoodUses("2026-11-01", "2026-11-30")).toEqual(
+    new Map([[custom.id.sourceId, 3]]),
+  );
+  diary.deleteMeal("last");
+  expect(diary.countCustomFoodUses("2026-11-01", "2026-11-30")).toEqual(
+    new Map([[custom.id.sourceId, 1]]),
+  );
+  diary.deleteCustomFood(custom.id.sourceId);
+  expect(diary.countCustomFoodUses("2026-11-01", "2026-11-30")).toEqual(new Map());
+  expect(diary.getMeal("first")?.items[0].food.name).toBe("My soy drink");
+});
+
 const target: NutritionTargetRecord = {
   id: "target-one",
   effectiveDay: "2026-10-31",

@@ -1,5 +1,6 @@
+import type { Food } from "@edo/core";
 import { expect, test } from "vitest";
-import { libraryFoodReference, matchLibraryName } from "../src/food-library.ts";
+import { libraryFoodReference, matchLibraryName, orderLibraryFoods } from "../src/food-library.ts";
 
 const drink = {
   basis: "per-100-ml",
@@ -56,4 +57,25 @@ test("keeps the stored basis and energy for an incompatible historical measureme
     measure: null,
     kcal: 41,
   });
+});
+
+test("sorts by count with localized name ties and keeps name search applied", () => {
+  function food(sourceId: string, name: string): Food {
+    return { id: { provider: "local", sourceId }, release: null, name, nutrition: drink };
+  }
+  const apple = food("apple", "Äpfelmus");
+  const breakfast = food("breakfast", "Müsli mit Apfel");
+  const barley = food("barley", "Gerste");
+  const drinks = [barley, breakfast, apple];
+  const usage = new Map([
+    ["breakfast", 3],
+    ["apple", 1],
+    ["barley", 1],
+  ]);
+  const match = matchLibraryName("apfel", "de-DE");
+
+  expect(orderLibraryFoods(drinks, "de-DE", usage)).toEqual([breakfast, apple, barley]);
+  expect(orderLibraryFoods(drinks, "de-DE", usage, match)).toEqual([breakfast, apple]);
+  expect(orderLibraryFoods(drinks, "de-DE", null, match)).toEqual([apple, breakfast]);
+  expect(drinks).toEqual([barley, breakfast, apple]);
 });

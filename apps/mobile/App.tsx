@@ -44,6 +44,7 @@ import { CustomFoodList, type FoodLibrarySection } from "./src/custom-food-list"
 import { CustomFoodScreen } from "./src/custom-food-screen";
 import { diaryWeekDates } from "./src/diary-calendar";
 import {
+  addDays,
   diaryDayLimit,
   type EntryTime,
   entryTime,
@@ -250,6 +251,17 @@ function DiaryApp({
       return null;
     }
   }, [diary, route.kind, refresh]);
+  const libraryUsageOpen =
+    route.kind === "my-foods" && route.fromFoodsTab === true && librarySection === "custom";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Diary writes and retry invalidate the counts.
+  const libraryUsage = useMemo(() => {
+    if (!libraryUsageOpen) return null;
+    try {
+      return diary.countCustomFoodUses(addDays(today, -29), today);
+    } catch {
+      return null;
+    }
+  }, [diary, libraryUsageOpen, today, refresh]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Library writes and retry actions invalidate these SQLite reads.
   const library = useMemo(() => {
     let foods: Food[] | null = null;
@@ -713,6 +725,7 @@ function DiaryApp({
           onQuery: setLibraryQuery,
           favoriteKeys: favorites ? new Set(favorites.map(foodKey)) : null,
           onFavoriteChange: setFavorite,
+          usage: libraryUsage,
         }
       : undefined;
     const match = browse && matchLibraryName(libraryQuery, locale);
