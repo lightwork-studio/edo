@@ -88,8 +88,33 @@ def verify_hidden(label):
     raise AssertionError(f"Unexpected compact summary {label!r}")
 
 
-english = "160 kcal over, Protein 13 g over, Carbs 67.5 g over, Fat 10 g left"
-german = "160 kcal darüber, Eiweiß 13 g darüber, Kohlenhydrate 67,5 g darüber, Fett 10 g übrig"
+def bounds(node):
+    return tuple(map(int, re.findall(r"\d+", node.attrib["bounds"])))
+
+
+def verify_separate_viewport(label, summary):
+    adb("shell", "uiautomator", "dump", UI_PATH)
+    tree = ElementTree.fromstring(adb("shell", "cat", UI_PATH))
+    scroll_regions = [
+        bounds(node) for node in tree.iter("node") if node.get("scrollable") == "true"
+    ]
+    assert scroll_regions, "The meal viewport is absent"
+    viewport = max(scroll_regions, key=lambda region: region[3] - region[1])
+    assert viewport[1] >= bounds(summary)[3], (viewport, bounds(summary))
+    tap(label)
+    find(label)
+
+
+english = (
+    "960 kcal eaten, 800 kcal target, 160 kcal over, Protein 88 g eaten, 75 g target, 13 g over, "
+    "Carbs 80 g eaten, 12.5 g target, 67.5 g over, Fat 40 g eaten, 50 g target, 10 g left"
+)
+german = (
+    "960 kcal gegessen, 800 kcal Ziel, 160 kcal darüber, "
+    "Eiweiß 88 g gegessen, 75 g Ziel, 13 g darüber, "
+    "Kohlenhydrate 80 g gegessen, 12,5 g Ziel, 67,5 g darüber, "
+    "Fett 40 g gegessen, 50 g Ziel, 10 g übrig"
+)
 
 adb("shell", "wm", "size", "780x1688")
 adb("shell", "wm", "density", "320")
@@ -107,6 +132,7 @@ capture("today-expanded-en")
 scroll(780, 1688)
 pinned = find(english)
 assert pinned.attrib.get("content-desc") == english, pinned.attrib
+verify_separate_viewport(english, pinned)
 capture("today-pinned-en")
 scroll(780, 1688)
 assert pinned.attrib["bounds"] == find(english).attrib["bounds"]
@@ -130,6 +156,7 @@ assert_offline()
 find("kcal darüber")
 scroll(640, 1450)
 scroll(640, 1450)
-find(german)
+pinned_german = find(german)
+verify_separate_viewport(german, pinned_german)
 capture("today-pinned-de-320dp-150")
 print("Verified real captured totals, stable pinned placement, date picker access, return to expanded rings, and German at large text size.")
