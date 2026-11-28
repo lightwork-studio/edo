@@ -225,8 +225,10 @@ test("keeps an earlier or later edit when an add collides or an undo is stale", 
   } as const;
   const initial = saveFood(diary, entry, { amount: 100, unit: "g" }, () => "item-id");
   if (!initial) throw new Error("Expected a captured addition");
+  const capture = diary.getMeal(entry.mealId);
+  expect(capture?.items[0]?.portion).toEqual({ amount: 100, unit: "g" });
   expect(() => saveFood(diary, entry, { amount: 300, unit: "g" }, () => "other-id")).toThrow();
-  expect(diary.getMeal(entry.mealId)).toEqual(initial);
+  expect(diary.getMeal(entry.mealId)).toEqual(capture);
   expect(
     saveFood(
       diary,
