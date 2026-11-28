@@ -1,4 +1,4 @@
-name: Android Cached Today barcode verification
+name: Android full-screen barcode camera verification
 
 on:
   push:
@@ -47,7 +47,7 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_17_X64"
           ./gradlew :app:assembleRelease \
             --console=plain -PreactNativeArchitectures=x86_64
-      - name: Verify permission handoff, manual search and historical diary return
+      - name: Verify camera lifecycle and manual cached lookup
         run: |
           set -o pipefail
           "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx edo-offline
