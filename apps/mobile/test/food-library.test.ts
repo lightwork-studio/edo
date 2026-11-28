@@ -29,7 +29,7 @@ test("shows energy for the saved measurement and keeps unknown energy unknown", 
 
   expect(libraryFoodReference({ ...drink, portionSize: measure })).toEqual({
     measure,
-    kcal: 102.5,
+    kcal: 103,
   });
   expect(
     libraryFoodReference({
@@ -38,6 +38,17 @@ test("shows energy for the saved measurement and keeps unknown energy unknown", 
       nutrients: { ...drink.nutrients, kcal: null },
     }),
   ).toEqual({ measure, kcal: null });
+});
+
+test("rounds a displayed serving consistently with Food Detail at a floating-point midpoint", () => {
+  const measure = { amount: 58, unit: "g" } as const;
+  expect(
+    libraryFoodReference({
+      basis: "per-100-g",
+      nutrients: { ...drink.nutrients, kcal: 25 },
+      portionSize: measure,
+    }),
+  ).toEqual({ measure, kcal: 15 });
 });
 
 test("keeps the stored basis and energy for an incompatible historical measurement", () => {
