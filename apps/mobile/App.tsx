@@ -3,6 +3,7 @@ import {
   type Food,
   type FoodId,
   foodForRecipe,
+  type Nutrients,
   type PackagedFood,
   type Portion,
   type Recipe,
@@ -237,6 +238,7 @@ function DiaryApp({
     let foods: Food[] | null = null;
     let recipes: Recipe[] | null = null;
     let recipeFoods: Food[] | null = null;
+    let recipeNutrition: ReadonlyMap<string, Nutrients> | null = null;
     let templates: SavedMealTemplate[] | null = null;
     if (route.kind === "my-foods") {
       try {
@@ -246,7 +248,9 @@ function DiaryApp({
       }
       try {
         recipes = diary.listRecipes();
-        recipeFoods = recipes.map(foodForRecipe);
+        const prepared = recipes.map((recipe) => [recipe.id, foodForRecipe(recipe)] as const);
+        recipeFoods = prepared.map(([, food]) => food);
+        recipeNutrition = new Map(prepared.map(([id, { nutrition }]) => [id, nutrition.nutrients]));
       } catch {
         // An unavailable recipe collection should leave custom foods usable.
       }
@@ -256,7 +260,7 @@ function DiaryApp({
         // An unavailable template collection should leave other library items usable.
       }
     }
-    return { foods, recipes, recipeFoods, templates };
+    return { foods, recipes, recipeFoods, recipeNutrition, templates };
   }, [diary, route.kind, refresh]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A committed write or retry invalidates the SQLite read.
   const lastDay = useMemo(() => diaryDayLimit(diary, today), [diary, today, refresh]);
@@ -672,7 +676,7 @@ function DiaryApp({
     );
   }
   if (route.kind === "my-foods") {
-    const { foods, recipes, recipeFoods, templates } = library;
+    const { foods, recipes, recipeFoods, recipeNutrition, templates } = library;
     const browse = route.fromFoodsTab
       ? {
           section: librarySection,
@@ -763,6 +767,7 @@ function DiaryApp({
             t={t}
             locale={locale}
             recipes={listedRecipes}
+            libraryNutrition={browse ? recipeNutrition : undefined}
             emptyText={browse ? (noMatches ?? t.libraryNoRecipes) : undefined}
             onCreate={() =>
               setRoute({ ...route, kind: "recipe", current: null, recipeId: randomUUID() })

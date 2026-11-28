@@ -85,6 +85,12 @@ export const strings = {
     recipeReadError: "Couldn’t read your recipes.",
     recipeServings: (count: string, servings: number) =>
       `${count} ${servings === 1 ? "serving" : "servings"}`,
+    recipeIngredients: (count: string, ingredients: number) =>
+      `${count} ${ingredients === 1 ? "ingredient" : "ingredients"}`,
+    recipeKcalPerServing: "kcal per serving",
+    recipeEditHint: "Opens the recipe editor",
+    recipeReviewServing: "Review 1 serving",
+    recipeReviewServingOf: (name: string) => `Review 1 serving of ${name}`,
     noCustomFoods: "No custom foods yet.",
     myFoodsError: "Couldn’t read your foods.",
     createCustomFood: "Create food",
@@ -314,6 +320,12 @@ export const strings = {
     recipeReadError: "Deine Rezepte konnten nicht geladen werden.",
     recipeServings: (count: string, servings: number) =>
       `${count} ${servings === 1 ? "Portion" : "Portionen"}`,
+    recipeIngredients: (count: string, ingredients: number) =>
+      `${count} ${ingredients === 1 ? "Zutat" : "Zutaten"}`,
+    recipeKcalPerServing: "kcal pro Portion",
+    recipeEditHint: "Öffnet den Rezepteditor",
+    recipeReviewServing: "1 Portion prüfen",
+    recipeReviewServingOf: (name: string) => `1 Portion von ${name} prüfen`,
     noCustomFoods: "Noch keine eigenen Lebensmittel.",
     myFoodsError: "Deine Lebensmittel konnten nicht geladen werden.",
     createCustomFood: "Lebensmittel erstellen",
