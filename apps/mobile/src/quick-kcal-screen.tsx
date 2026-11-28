@@ -69,6 +69,7 @@ export function QuickKcalScreen({
                 }}
                 placeholder="0"
                 placeholderTextColor={colors.muted}
+                selectionColor={colors.accent}
                 style={[styles.body, styles.stretch, local.input]}
                 value={input}
               />
