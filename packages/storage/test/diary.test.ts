@@ -138,7 +138,7 @@ test("counts only current owned custom food captures within the requested days",
   );
   diary.deleteCustomFood(custom.id.sourceId);
   expect(diary.countCustomFoodUses("2026-11-01", "2026-11-30")).toEqual(new Map());
-  expect(diary.getMeal("first")?.items[0].food.name).toBe("My soy drink");
+  expect(diary.getMeal("first")?.items[0]?.food.name).toBe("My soy drink");
 });
 
 const target: NutritionTargetRecord = {
