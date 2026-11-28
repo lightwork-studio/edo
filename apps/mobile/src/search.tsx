@@ -246,8 +246,10 @@ export function SearchScreen({
         trimmedQuery ? (
           <FoodResults
             key={`${scope}:${trimmedQuery}`}
-            foods={personalFoods}
-            heading={scopeLabels[scope]}
+            foods={[]}
+            personalFoods={personalFoods}
+            personalHeading={scopeLabels[scope]}
+            heading={t.databaseFoods}
             empty={personalFoodError ? undefined : t.noResults}
             t={t}
             locale={locale}
@@ -393,6 +395,7 @@ function Results({
 function FoodResults({
   foods,
   personalFoods = [],
+  personalHeading,
   heading,
   empty,
   t,
@@ -402,6 +405,7 @@ function FoodResults({
 }: {
   foods: readonly Food[];
   personalFoods?: readonly Food[];
+  personalHeading?: string;
   heading: string;
   empty?: string;
   t: Strings;
@@ -416,7 +420,7 @@ function FoodResults({
     usda: "USDA",
   };
   const sections = [
-    { key: "personal", title: t.searchPersonalFoods, data: personalFoods },
+    { key: "personal", title: personalHeading ?? t.searchPersonalFoods, data: personalFoods },
     { key: "catalog", title: heading, data: foods },
   ].filter(({ data }) => data.length > 0);
   return (
