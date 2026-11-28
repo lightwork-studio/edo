@@ -242,7 +242,7 @@ export function SearchScreen({
               query={query.trim()}
               personalFoods={personalFoods}
               onPick={onPick}
-              footer={createFood}
+              footer={foodActions}
             />
           ) : personalFoods.length > 0 ? (
             <FoodResults
