@@ -13,6 +13,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   useWindowDimensions,
@@ -68,6 +69,7 @@ export function FoodDetail({
   day,
   originalItem,
   favorite,
+  repeatBarcode,
   onBack,
   onSave,
 }: {
@@ -78,14 +80,16 @@ export function FoodDetail({
   day?: { items: readonly Nutrients[]; index: number; target: DailyNutritionTarget };
   originalItem?: DiaryItem;
   favorite?: { selected: boolean; toggle: () => void } | { retry: () => void };
+  repeatBarcode?: boolean;
   onBack: () => void;
-  onSave: (portion: Portion) => void;
+  onSave: (portion: Portion, scanNext: boolean) => void;
 }) {
   const { unit: initialUnit, amount: initial } = originalItem?.portion ?? defaultFoodPortion(food);
   const [unit, setUnit] = useState<Portion["unit"]>(initialUnit);
   const unitLabel = unit === "portion" ? t.portion : unit;
   const initialText = displayAmount(initial, locale);
   const [value, setValue] = useState(initialText);
+  const [scanNext, setScanNext] = useState(repeatBarcode ?? false);
   const [error, setError] = useState<"invalid" | "save" | null>(null);
   const [favoriteError, setFavoriteError] = useState(false);
   const { width, fontScale } = useWindowDimensions();
@@ -145,7 +149,7 @@ export function FoodDetail({
     }
     submitted.current = true;
     try {
-      onSave(portion);
+      onSave(portion, scanNext);
       Keyboard.dismiss();
     } catch {
       submitted.current = false;
@@ -409,6 +413,24 @@ export function FoodDetail({
         </View>
       </ScrollView>
       <View style={styles.footer}>
+        {repeatBarcode !== undefined && (
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityLabel={t.scanAnotherBarcode}
+            accessibilityState={{ checked: scanNext }}
+            onPress={() => setScanNext((previous) => !previous)}
+            style={({ pressed }) => [styles.row, local.scanNext, pressed && styles.pressed]}
+          >
+            <Text style={[styles.body, styles.stretch]}>{t.scanAnotherBarcode}</Text>
+            <View
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              pointerEvents="none"
+            >
+              <Switch value={scanNext} trackColor={{ false: colors.border, true: colors.accent }} />
+            </View>
+          </Pressable>
+        )}
         {error === "save" && (
           <Text accessibilityRole="alert" style={[styles.error, local.saveError]}>
             {t.saveError}
@@ -421,6 +443,13 @@ export function FoodDetail({
 }
 
 const local = StyleSheet.create({
+  scanNext: {
+    minHeight: 44,
+    marginBottom: 8,
+    paddingVertical: 4,
+    borderTopColor: colors.border,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
   header: { paddingHorizontal: 12, gap: 10 },
   headerTitle: { flex: 1, minWidth: 0, gap: 3 },
   headerAction: { width: 44 },
