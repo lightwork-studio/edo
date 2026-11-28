@@ -113,7 +113,7 @@ for character in "bananennektar":
     adb("shell", "input", "text", character)
     time.sleep(0.08)
 adb("shell", "input", "keyevent", "66")
-tap("Bananennektar", fragments=True)
+tap("Bananennektar, BLS 4.0, 52 kcal, Pro 100 g")
 find("100 g · 52 kcal eintragen")
 capture("combined-food-detail-320dp-de-150")
 print("Verified the combined Today, Progress, Profile, offline search and Food Detail layouts with native Inter.")
