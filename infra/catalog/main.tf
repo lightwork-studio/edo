@@ -76,3 +76,19 @@ resource "github_actions_environment_variable" "account" {
   variable_name = local.environments[each.key]
   value         = var.cloudflare_account_id
 }
+
+# Each policy resource only tracks its own rule. Read the full allowlist so a branch or tag
+# rule added outside OpenTofu fails the plan instead of quietly admitting another ref.
+data "github_repository_environment_deployment_policies" "catalog" {
+  for_each    = github_repository_environment.catalog
+  repository  = each.value.repository
+  environment = each.value.environment
+  depends_on  = [github_repository_environment_deployment_policy.main]
+
+  lifecycle {
+    postcondition {
+      condition     = length(self.policies) == 1 && self.policies[0].type == "branch" && self.policies[0].pattern == "main"
+      error_message = "Each catalog environment must allow exactly one deployment rule, the main branch. Remove any other rule in GitHub."
+    }
+  }
+}

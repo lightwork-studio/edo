@@ -125,9 +125,11 @@ publisher and the existing conditional state update to restore its registration.
 The Worker serves the current manifests, immutable artifacts, and barcode lookups under
 `/catalog-preview/` at `edo.timweb.app`. Deploy the staging Worker with
 `wrangler deploy --config apps/catalog-edge/wrangler.jsonc --env staging` and verify its active
-manifest, SQLite digest, and a known barcode. After those checks, deploy the production
-configuration without `--env staging` to attach the custom domain. Keep previous releases in R2
-so they can be republished if an update fails.
+manifest, SQLite digest, and a known barcode. After those checks, merge the change. The
+[catalog Worker workflow](catalog-infrastructure.md#activate-and-verify) publishes production
+from the checked `main` revision. The production custom domain is attached once during
+[bootstrap](catalog-infrastructure.md#bootstrap-access). Keep previous releases in R2 so they can
+be republished if an update fails.
 
 Each Worker isolate reuses `state.json` for up to 30 seconds, so a newly published release is
 served within that time. Objects whose key names their release or SHA-256 (release manifests,
