@@ -110,7 +110,12 @@ type Route =
   | ({ kind: "search" } & SearchContext)
   | ({ kind: "barcode"; openCameraInitially?: true } & SearchContext & BarcodeCapture)
   | ({ kind: "my-foods" } & SearchContext)
-  | ({ kind: "custom-food"; current: Food | null; sourceId: string } & SearchContext)
+  | ({
+      kind: "custom-food";
+      current: Food | null;
+      sourceId: string;
+      fromSearch?: true;
+    } & SearchContext)
   | ({ kind: "recipe"; current: Recipe | null; recipeId: string } & SearchContext)
   | ({ kind: "add"; barcode?: BarcodeCapture } & FoodSelection)
   | ({ kind: "revalidate-packaged"; product: PackagedFood } & FoodSelection)
@@ -409,8 +414,10 @@ function DiaryApp({
     ) {
       const { day, occurredAt, utcOffsetMinutes, query, recentOnly, fromFoodsTab, returnToTab } =
         route;
+      const returnToLibrary =
+        route.kind === "recipe" || (route.kind === "custom-food" && !route.fromSearch);
       setRoute({
-        kind: route.kind === "custom-food" || route.kind === "recipe" ? "my-foods" : "search",
+        kind: returnToLibrary ? "my-foods" : "search",
         day,
         occurredAt,
         utcOffsetMinutes,
@@ -896,13 +903,18 @@ function DiaryApp({
         current={current}
         onBack={goBack}
         onSave={({ name, nutrition }) => {
-          diary.saveCustomFood({
+          const food: Food = {
             id: { provider: "local", sourceId },
             name,
             nutrition,
             release: null,
             preparation: current?.preparation ?? "unknown",
-          });
+          };
+          diary.saveCustomFood(food);
+          if (route.fromSearch) {
+            pickFood(route, food);
+            return;
+          }
           if (route.fromFoodsTab) {
             setLibrarySection("custom");
             if (matchLibraryName(libraryQuery, locale)?.(name) === false) {
@@ -944,6 +956,16 @@ function DiaryApp({
         onMyFoods={() => {
           Keyboard.dismiss();
           setRoute({ ...route, kind: "my-foods" });
+        }}
+        onCreateFood={() => {
+          Keyboard.dismiss();
+          setRoute({
+            ...route,
+            kind: "custom-food",
+            fromSearch: true,
+            current: null,
+            sourceId: randomUUID(),
+          });
         }}
         onCatalogRetry={catalog.retry}
         onBack={goBack}
