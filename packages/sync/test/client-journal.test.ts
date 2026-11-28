@@ -482,10 +482,34 @@ test("two file-backed devices survive a lost response and preserve stale edits a
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Missing loopback address");
     const origin = `http://127.0.0.1:${address.port}`;
+    let stallFirstPush = true;
     const clientA = createSyncClient({
       origin,
       authorization: () => "Bearer synthetic-a",
       allowLoopbackHttp: true,
+      requestTimeoutMs: 500,
+      fetch: async (input, init) => {
+        const response = await fetch(input, init);
+        if (!stallFirstPush || !new URL(String(input)).pathname.endsWith("/sync/push")) {
+          return response;
+        }
+        stallFirstPush = false;
+        // The real server commits the first write. A relay then stalls mid-reply.
+        await response.arrayBuffer();
+        return new Response(
+          new ReadableStream({
+            start(stream) {
+              stream.enqueue(new TextEncoder().encode('{"results":'));
+              const signal = init?.signal;
+              if (signal?.aborted) stream.error(signal.reason);
+              else
+                signal?.addEventListener("abort", () => stream.error(signal.reason), {
+                  once: true,
+                });
+            },
+          }),
+        );
+      },
     });
     const clientB = createSyncClient({
       origin,
@@ -500,7 +524,11 @@ test("two file-backed devices survive a lost response and preserve stale edits a
       a.journal.commitLocal(key, edit("a-1", 74), () => a.set(74));
       const attempt = a.journal.prepare(session);
       lost = attempt;
-      await clientA.push(session, attempt);
+      await expect(clientA.push(session, attempt)).rejects.toMatchObject({
+        code: "unavailable",
+        message: "The sync request timed out",
+      });
+      expect(store.history("account")?.revision).toBe(1);
       a.journal.commitLocal(key, edit("a-2", 75), () => a.set(75));
       expect(a.journal.history()?.cursor).toBe(0);
       expect(a.get()).toBe(75);
@@ -514,6 +542,7 @@ test("two file-backed devices survive a lost response and preserve stale edits a
     const resumed = a.journal.prepare(sessionA);
     expect(resumed).toEqual(lost);
     const ack = await clientA.push(sessionA, resumed);
+    expect(store.history("account")?.revision).toBe(1);
     expect(() => a.journal.applyResults(sessionA, { ...ack }, a.receive)).toThrow(
       expect.objectContaining({ code: "update-required" }),
     );

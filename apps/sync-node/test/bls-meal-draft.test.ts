@@ -1,5 +1,7 @@
+import { execFile } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import type { CatalogDatabase } from "@edo/catalog-import/bls-search";
 import { expect, test } from "vitest";
 import { resolveBlsMealDraft } from "../src/bls-meal-draft.ts";
@@ -83,6 +85,19 @@ test("keeps ambiguous food choices bounded and distinguishes an unavailable cata
   ]);
 });
 
+test("keeps the extracted name without retaining the source during or after a catalog lookup", async () => {
+  const fixture = fileURLToPath(new URL("./fixtures/bls-draft-retention.ts", import.meta.url));
+  const { stdout } = await promisify(execFile)(process.execPath, ["--expose-gc", fixture], {
+    env: {},
+    timeout: 15_000,
+  });
+  expect(JSON.parse(stdout)).toEqual({
+    pendingTranscriptRetained: false,
+    completedTranscriptRetained: false,
+    exactName: true,
+  });
+}, 20_000);
+
 test("validates the entire extraction before issuing any catalog queries", async () => {
   let lookups = 0;
   const db: CatalogDatabase = {
@@ -118,6 +133,14 @@ test("uses the validated indexed batch when a caller provides an alternate itera
     },
   };
   const item = { name: "Apfel", portion: null, confidence: 1 };
+  const changingLength = new Proxy([item], {
+    get(target, key, receiver) {
+      if (key !== "length") return Reflect.get(target, key, receiver);
+      let reads = 0;
+      return { valueOf: () => ++reads };
+    },
+  });
+  await expect(resolveBlsMealDraft(db, changingLength, "de")).rejects.toThrow(TypeError);
   const skipped = [item, null];
   skipped[Symbol.iterator] = () => [item].values();
   await expect(resolveBlsMealDraft(db, skipped, "de")).rejects.toThrow(TypeError);

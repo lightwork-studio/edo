@@ -5,7 +5,13 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, URL } from "node:url";
 import { type CatalogDatabase, findBlsFoods, searchBls } from "@edo/catalog-import/bls-search";
-import { createDiaryItem, type Food, roundEnergyKcal } from "@edo/core";
+import {
+  createDiaryItem,
+  type Food,
+  quickKcalRelease,
+  quickKcalSourceId,
+  roundEnergyKcal,
+} from "@edo/core";
 import { openDiary } from "@edo/storage";
 import { expect, test } from "vitest";
 import {
@@ -26,6 +32,7 @@ import {
   totalNutrition,
 } from "../src/diary-view";
 import { foodKey, resolveFavoriteFoods } from "../src/favorite-foods";
+import { editQuickKcal, isQuickKcalItem, quickKcalFood, quickKcalPortion } from "../src/quick-kcal";
 import { appLocale, strings } from "../src/strings";
 
 test("uses the same goal balance in the expanded and pinned day summaries", () => {
@@ -139,6 +146,121 @@ function diaryConnection(db: DatabaseSync) {
     },
   });
 }
+
+test("keeps a quick calorie entry on its captured diary day with unreported macros", async () => {
+  using db = new DatabaseSync(":memory:");
+  const diary = await diaryConnection(db);
+  const day = "2026-11-24";
+  const occurredAt = Date.parse("2026-11-25T02:15:00Z");
+  saveFood(
+    diary,
+    {
+      kind: "add",
+      day,
+      occurredAt,
+      utcOffsetMinutes: -300,
+      mealId: "quick-meal",
+      food: quickKcalFood(strings.en.quickKcal, 125.5),
+    },
+    quickKcalPortion,
+    () => "quick-item",
+  );
+  const reopened = await diaryConnection(db);
+  expect(reopened.listMeals("2026-11-25")).toEqual([]);
+  expect(reopened.listMeals(day)).toEqual([
+    {
+      id: "quick-meal",
+      localDay: day,
+      occurredAt,
+      utcOffsetMinutes: -300,
+      items: [
+        createDiaryItem("quick-item", quickKcalFood(strings.en.quickKcal, 125.5), quickKcalPortion),
+      ],
+    },
+  ]);
+
+  editQuickKcal(reopened, { day, mealId: "quick-meal", itemId: "quick-item" }, 151);
+  expect(totalNutrition(reopened.listMeals(day))).toEqual({
+    kcal: 151,
+    proteinG: null,
+    availableCarbohydratesG: null,
+    fatG: null,
+    fiberG: null,
+  });
+  expect(reopened.listCustomFoods()).toEqual([]);
+  expect(reopened.listRecentFoods(day, day)).toEqual([]);
+  using destination = new DatabaseSync(":memory:");
+  const restored = await diaryConnection(destination);
+  expect(restored.restorePrivateArchive(reopened.exportPrivateArchive())).toMatchObject({
+    status: "restored",
+    added: 1,
+  });
+  const [item] = restored.getMeal("quick-meal")?.items ?? [];
+  expect(item && isQuickKcalItem(item)).toBe(true);
+  expect(restored.getMeal("quick-meal")).toEqual(reopened.getMeal("quick-meal"));
+  expect(restored.listRecentFoods(day, day)).toEqual([]);
+});
+
+test("preserves an older archived custom food with the calorie-entry source ID", async () => {
+  const day = "2026-11-24";
+  const occurredAt = Date.parse("2026-11-24T10:15:00Z");
+  const food: Food = {
+    id: { provider: "local", sourceId: quickKcalSourceId },
+    name: "Legacy oatmeal",
+    release: null,
+    preparation: "unknown",
+    nutrition: {
+      basis: "per-portion",
+      nutrients: { kcal: 100, proteinG: 10, availableCarbohydratesG: 14, fatG: 2, fiberG: 3 },
+    },
+  };
+  const legacyItem = createDiaryItem("legacy-item", food, { amount: 2, unit: "portion" });
+  const meal = { id: "legacy-meal", localDay: day, occurredAt, items: [legacyItem] };
+  using originalDb = new DatabaseSync(":memory:");
+  const original = await diaryConnection(originalDb);
+  original.saveCustomFood(food);
+  original.saveMeal(meal);
+  using restoredDb = new DatabaseSync(":memory:");
+  const restored = await diaryConnection(restoredDb);
+  expect(restored.restorePrivateArchive(original.exportPrivateArchive())).toMatchObject({
+    status: "restored",
+    added: 2,
+  });
+  const quick = createDiaryItem("quick-item", quickKcalFood("Quick kcal", 80), quickKcalPortion);
+  restored.saveMeal({ id: "new-meal", localDay: day, occurredAt: occurredAt + 1, items: [quick] });
+  expect(isQuickKcalItem(legacyItem)).toBe(false);
+  expect(() =>
+    editQuickKcal(restored, { day, mealId: meal.id, itemId: legacyItem.id }, 220),
+  ).toThrow("Calorie entry is missing");
+  expect(restored.getMeal(meal.id)).toEqual(meal);
+  expect(restored.listRecentFoods(day, day)).toEqual([food]);
+  expect(restored.countCustomFoodUses(day, day)).toEqual(new Map([[quickKcalSourceId, 1]]));
+
+  // Older meal-only archives can contain a local snapshot with catalog provenance.
+  const tagged = createDiaryItem(
+    "tagged-item",
+    { ...food, release: quickKcalRelease },
+    quickKcalPortion,
+  );
+  expect(isQuickKcalItem(tagged)).toBe(false);
+  const taggedMeal = {
+    id: "tagged-meal",
+    localDay: day,
+    occurredAt: occurredAt + 2,
+    items: [tagged],
+  };
+  expect(
+    restored.restorePrivateArchive(
+      JSON.stringify({
+        format: "edo-diary",
+        formatVersion: 1,
+        meals: [taggedMeal],
+      }),
+    ),
+  ).toMatchObject({ status: "restored", added: 1 });
+  expect(restored.listRecentFoods(day, day)).toEqual([tagged.food]);
+  expect(restored.countCustomFoodUses(day, day)).toEqual(new Map([[quickKcalSourceId, 2]]));
+});
 
 test("searches both BLS name columns offline and localizes the displayed food name", async () => {
   using db = syntheticCatalog();

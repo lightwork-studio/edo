@@ -24,6 +24,8 @@ interface SyncClientOptions {
   readonly authorization: () => string | Promise<string>;
   readonly releases?: readonly SyncRelease[];
   readonly fetch?: typeof fetch;
+  /** Base deadline for the HTTP response, with extra time for large uploads. */
+  readonly requestTimeoutMs?: number;
   /** Local HTTP fixtures may use loopback. Other origins require TLS. */
   readonly allowLoopbackHttp?: boolean;
 }
@@ -40,6 +42,7 @@ type HistoryReview =
       readonly observed: Pick<AuthenticatedHistory, "lineage" | "revision" | "restoredFrom">;
     };
 export const maxSyncRequestBytes = (maxSyncEnvelopeBytes * 3) / 4;
+const defaultRequestTimeoutMs = 30_000;
 const serversBySession = new WeakMap<NegotiatedSync, string>();
 const responseOrigin = new WeakMap<
   PushResponse | PullResponse,
@@ -117,28 +120,43 @@ function unavailable(message: string): never {
   throw new SyncWireError("unavailable", message);
 }
 
-async function readResponse(response: Response): Promise<unknown> {
+function callerAbortReason(signal?: AbortSignal): unknown {
+  if (signal?.reason !== undefined) return signal.reason;
+  return Object.assign(new Error("The sync request was cancelled"), { name: "AbortError" });
+}
+
+async function readResponse(response: Response, signal: AbortSignal): Promise<unknown> {
   if (Number(response.headers.get("content-length")) > maxSyncEnvelopeBytes) {
-    await response.body?.cancel();
+    void response.body?.cancel().catch(() => {});
     return unavailable("The sync response exceeded the byte limit");
   }
   const decoder = new TextDecoder("utf-8", { fatal: true });
   if (!response.body) {
     const bytes = await response.arrayBuffer();
+    if (signal.aborted) throw signal.reason;
     if (bytes.byteLength > maxSyncEnvelopeBytes)
       return unavailable("The sync response exceeded the byte limit");
     return JSON.parse(decoder.decode(bytes));
   }
   const stream = response.body.getReader();
+  const cancel = () => {
+    void stream.cancel(signal.reason).catch(() => {});
+  };
+  signal.addEventListener("abort", cancel, { once: true });
   const fragments: string[] = [];
   let total = 0;
   try {
+    if (signal.aborted) {
+      cancel();
+      throw signal.reason;
+    }
     for (;;) {
       const next = await stream.read();
+      if (signal.aborted) throw signal.reason;
       if (next.done) break;
       total += next.value.byteLength;
       if (total > maxSyncEnvelopeBytes) {
-        await stream.cancel();
+        void stream.cancel().catch(() => {});
         return unavailable("The sync response exceeded the byte limit");
       }
       fragments.push(decoder.decode(next.value, { stream: true }));
@@ -146,6 +164,7 @@ async function readResponse(response: Response): Promise<unknown> {
     fragments.push(decoder.decode());
     return JSON.parse(fragments.join(""));
   } finally {
+    signal.removeEventListener("abort", cancel);
     stream.releaseLock();
   }
 }
@@ -155,8 +174,12 @@ export function createSyncClient({
   authorization,
   releases = [syncCandidate],
   fetch: send = fetch,
+  requestTimeoutMs = defaultRequestTimeoutMs,
   allowLoopbackHttp = false,
 }: SyncClientOptions) {
+  if (!Number.isSafeInteger(requestTimeoutMs) || requestTimeoutMs <= 0) {
+    throw new TypeError("Invalid sync request timeout");
+  }
   const base = normalizeSyncServer(origin, allowLoopbackHttp);
   const hello: HelloRequest = {
     releases: releases.map(({ release }) => release),
@@ -182,34 +205,64 @@ export function createSyncClient({
     const { authorization, isCurrent, signal } = options;
     assertCurrent(isCurrent);
     const serialized = JSON.stringify(body);
-    if (syncRequestBytes(serialized) > maxSyncRequestBytes) {
+    const bytes = syncRequestBytes(serialized);
+    if (bytes > maxSyncRequestBytes) {
       throw new SyncWireError("invalid-request", "The sync request needs a smaller batch");
     }
-    let response: Response;
-    let payload: unknown;
-    try {
-      response = await send(`${base}/sync/${path}`, {
+    if (signal?.aborted) throw callerAbortReason(signal);
+    const controller = new AbortController();
+    let rejectAborted!: (error: unknown) => void;
+    const aborted = new Promise<never>((_resolve, reject) => {
+      rejectAborted = reject;
+    });
+    function abortRequest(error: unknown) {
+      rejectAborted(error);
+      controller.abort(error);
+    }
+    const cancel = () => abortRequest(callerAbortReason(signal));
+    signal?.addEventListener("abort", cancel, { once: true });
+    // Allow a large upload to use an 8 KB/s link before applying the base deadline.
+    const uploadMs = Math.ceil(bytes / 8);
+    const timer = setTimeout(
+      () => abortRequest(new SyncWireError("unavailable", "The sync request timed out")),
+      Math.min(requestTimeoutMs + uploadMs, 2_147_483_647),
+    );
+    async function sendPayload() {
+      const response = await send(`${base}/sync/${path}`, {
         method: "POST",
         headers: { Authorization: authorization, "Content-Type": "application/json" },
         body: serialized,
-        signal,
+        signal: controller.signal,
         credentials: "omit",
         redirect: "error",
       });
-      if (!isCurrent() || (path === "history" && response.status === 404)) {
+      if (
+        controller.signal.aborted ||
+        !isCurrent() ||
+        (path === "history" && response.status === 404)
+      ) {
         void response.body?.cancel().catch(() => {});
+        if (controller.signal.aborted) throw controller.signal.reason;
         assertCurrent(isCurrent);
         throw new SyncWireError(
           "update-required",
           "This server needs an update to review sync history",
         );
       }
-      payload = await readResponse(response);
+      return { response, payload: await readResponse(response, controller.signal) };
+    }
+    let response: Response;
+    let payload: unknown;
+    try {
+      ({ response, payload } = await Promise.race([sendPayload(), aborted]));
       assertCurrent(isCurrent);
     } catch (error) {
       assertCurrent(isCurrent);
       if (signal?.aborted || error instanceof SyncWireError) throw error;
       return unavailable("Could not read a response from the sync server");
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
     }
     if ((path === "hello" || path === "history") && response.status === 426) {
       decodeNegotiationRefused(payload);

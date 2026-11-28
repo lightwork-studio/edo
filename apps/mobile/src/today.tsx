@@ -17,6 +17,7 @@ import {
   showTime,
   totalNutrition,
 } from "./diary-view";
+import { isQuickKcalItem } from "./quick-kcal";
 import type { Strings } from "./strings";
 import {
   colors,
@@ -485,14 +486,18 @@ function MealCard({
         </Text>
       </View>
       {meal.items.map((item, index) => {
+        const quickKcal = isQuickKcalItem(item);
         const amount = `${displayAmount(item.portion.amount, locale)} ${item.portion.unit === "portion" ? t.portion : item.portion.unit}`;
         const kcal = roundNutritionForDisplay(item.nutrients).kcal;
+        const energy = kcal === null ? t.unavailable : nutrientValue(kcal, locale, "kcal");
         return (
           <Pressable
             key={item.id}
             accessibilityRole="button"
-            accessibilityLabel={`${item.food.name}, ${amount}, ${kcal === null ? t.unavailable : nutrientValue(kcal, locale, "kcal")}`}
-            accessibilityHint={t.editPortion}
+            accessibilityLabel={
+              quickKcal ? `${item.food.name}, ${energy}` : `${item.food.name}, ${amount}, ${energy}`
+            }
+            accessibilityHint={quickKcal ? t.editCalories : t.editPortion}
             onPress={() => onEdit(meal.id, item.id)}
             style={({ pressed }) => [
               styles.row,
@@ -502,7 +507,7 @@ function MealCard({
             ]}
           >
             <Text style={[styles.body, styles.stretch, local.foodName]}>{item.food.name}</Text>
-            <Text style={[styles.meta, local.itemAmount]}>{amount}</Text>
+            {!quickKcal && <Text style={[styles.meta, local.itemAmount]}>{amount}</Text>}
             <Text style={[styles.body, local.number, local.itemEnergy]}>
               {kcal === null ? "—" : displayNumber(kcal, locale, 0)}
             </Text>
