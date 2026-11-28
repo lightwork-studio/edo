@@ -39,14 +39,15 @@ def png_chunk(tag, data):
 width, height = 1280, 960
 modules = ean13("2000000000008")
 assert len(modules) == 95
-bars = b"".join(bytes([0 if bit == "1" else 255]) * 8 for bit in modules)
-margin = (width - len(bars)) // 2
-white = bytes([255]) * width
+pixels_per_module = 11
+bars = b"".join(bytes([0 if bit == "1" else 255]) * (3 * pixels_per_module) for bit in modules)
+margin = (width - len(modules) * pixels_per_module) // 2 * 3
+white = bytes([255]) * (3 * width)
 stripe = white[:margin] + bars + white[margin + len(bars):]
-raw = b"".join(b"\0" + (stripe if 310 <= y < 650 else white) for y in range(height))
+raw = b"".join(b"\0" + (stripe if 260 <= y < 700 else white) for y in range(height))
 Path(sys.argv[1]).write_bytes(
     b"\x89PNG\r\n\x1a\n"
-    + png_chunk(b"IHDR", pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0))
+    + png_chunk(b"IHDR", pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
     + png_chunk(b"IDAT", compress(raw, 9))
     + png_chunk(b"IEND", b"")
 )

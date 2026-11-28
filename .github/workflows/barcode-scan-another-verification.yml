@@ -61,6 +61,11 @@ jobs:
           cleanup() {
             status=$?
             if [ "$status" -ne 0 ]; then
+              output="$RUNNER_TEMP/edo-optical-barcode-repeat"
+              mkdir -p "$output"
+              timeout 10 adb exec-out screencap -p > "$output/last-frame.png" || true
+              timeout 10 adb shell dumpsys media.camera > "$output/camera-service.txt" || true
+              timeout 10 adb logcat -d -t 1600 > "$output/logcat.txt" || true
               tail -80 "$RUNNER_TEMP/emulator.log"
               timeout 10 adb logcat -d -t 120 -s AndroidRuntime ReactNativeJS || true
             fi
@@ -83,6 +88,6 @@ jobs:
         if: always()
         with:
           name: edo-optical-barcode-repeat
-          path: ${{ runner.temp }}/edo-optical-barcode-repeat/*.png
+          path: ${{ runner.temp }}/edo-optical-barcode-repeat/
           if-no-files-found: ignore
           retention-days: 14
