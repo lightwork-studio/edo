@@ -157,9 +157,10 @@ it("retains distinct Open Food Facts favorites and captures through both travel 
   diary.setFavorite({ provider: "bls", sourceId: "bls-favorite" }, true);
   const captures = [
     ["2026-10-28", "outside-old", "open-food-facts"],
-    ["2026-10-29", product.id.sourceId, "open-food-facts"],
+    ["2026-10-29", "oldest-in-window", "open-food-facts"],
     ["2026-11-27", product.id.sourceId, "open-food-facts"],
     ["2026-11-27", "bls-capture", "bls"],
+    ["2026-11-28", product.id.sourceId, "open-food-facts"],
     ["2026-11-29", "next-local-date", "open-food-facts"],
     ["2026-11-29", legacyId, "open-food-facts"],
     ["2026-11-30", "outside-travel", "open-food-facts"],
@@ -179,9 +180,9 @@ it("retains distinct Open Food Facts favorites and captures through both travel 
   }
 
   const retained = retainedProducts(diary, "2026-11-27");
-  expect(retained).toHaveLength(4);
+  expect(retained).toHaveLength(5);
   expect(new Set(retained)).toEqual(
-    new Set(["favorite", product.id.sourceId, "next-local-date", legacyId]),
+    new Set(["favorite", "oldest-in-window", product.id.sourceId, "next-local-date", legacyId]),
   );
 });
 
