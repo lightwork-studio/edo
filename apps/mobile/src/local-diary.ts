@@ -1,3 +1,4 @@
+import { createDiaryItem, type Food } from "@edo/core";
 import { type OpenDiaryOptions, openDiary } from "@edo/storage";
 import { File } from "expo-file-system";
 import { moveAsync } from "expo-file-system/legacy";
@@ -64,6 +65,38 @@ async function openLocalDiaryConnection() {
   const db = await openDatabaseAsync(diaryName, { useNewConnection: true });
   try {
     const diary = await openDiary({ connection: connectionFor(db), backupBeforeMigration });
+    if (diary.listCustomFoods().length === 0) {
+      const apple: Food = {
+        id: { provider: "local", sourceId: "native-search-apple" },
+        name: "Personal apple sauce",
+        release: null,
+        preparation: "prepared",
+        nutrition: {
+          basis: "per-100-g",
+          nutrients: { kcal: 50, proteinG: 0, availableCarbohydratesG: 12, fatG: 0, fiberG: null },
+        },
+      };
+      diary.saveCustomFood(apple);
+      diary.saveCustomFood({
+        ...apple,
+        id: { provider: "local", sourceId: "native-search-legacy" },
+        name: "\u0000Legacy lentils",
+      });
+      const recipe = {
+        id: "native-search-apple-bowl",
+        name: "Personal apple bowl",
+        servings: 2,
+        ingredients: [createDiaryItem("apple-sauce-ingredient", apple, { amount: 116, unit: "g" })],
+      };
+      diary.saveRecipe(recipe);
+      diary.saveRecipe({
+        ...recipe,
+        id: "native-search-legacy-recipe",
+        name: "Legacy lentil bowl\uD812",
+      });
+      await db.closeAsync();
+      return openLocalDiaryConnection();
+    }
     return {
       diary,
       newId() {
