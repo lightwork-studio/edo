@@ -188,7 +188,7 @@ capture("quick-kcal-and-repeated-barcode")
 
 
 adb("shell", "am", "force-stop", APP)
-adb("shell", "wm", "size", "640x1280")
+adb("shell", "wm", "size", "720x1440")
 adb("shell", "settings", "put", "system", "font_scale", "1.5")
 app_locale("de-DE")
 start()
