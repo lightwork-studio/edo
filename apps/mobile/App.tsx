@@ -41,14 +41,14 @@ import { BarcodeEntry, type BarcodeState } from "./src/barcode-entry";
 import { packagedCatalogOrigin } from "./src/catalog-origin";
 import { CustomFoodList } from "./src/custom-food-list";
 import { CustomFoodScreen } from "./src/custom-food-screen";
+import { diaryWeekDates } from "./src/diary-calendar";
 import {
-  addDays,
   diaryDayLimit,
   type EntryTime,
   entryTime,
   foodLibraryEntryTime,
+  foodPreviewItems,
   localDay,
-  mondayOf,
   nextMidnight,
   saveFood,
   totalNutrition,
@@ -84,7 +84,7 @@ type SearchContext = EntryTime & {
   fromFoodsTab?: boolean;
   returnToTab?: HomeTab;
 };
-type FoodSelection = SearchContext & { food: Food; fromCustomFoods?: boolean };
+type FoodSelection = SearchContext & { food: Food; mealId: string; fromCustomFoods?: boolean };
 type DeviceContext = { today: string; language: Language; locale: string };
 type SettingsParent = "progress" | "profile";
 type Route =
@@ -231,11 +231,11 @@ function DiaryApp({
   // biome-ignore lint/correctness/useExhaustiveDependencies: A committed write or retry invalidates the SQLite read.
   const lastDay = useMemo(() => diaryDayLimit(diary, today), [diary, today, refresh]);
   const day = selectedDay && selectedDay <= lastDay ? selectedDay : today;
-  const monday = mondayOf(day);
+  const weekStart = diaryWeekDates(day).find((date) => date !== null) ?? day;
   // biome-ignore lint/correctness/useExhaustiveDependencies: A committed write or retry invalidates the SQLite read.
   const week = useMemo(() => {
-    return Array.from({ length: 7 }, (_, index) => {
-      const date = addDays(monday, index);
+    return diaryWeekDates(weekStart).map((date) => {
+      if (!date) return null;
       const meals = date > lastDay ? null : readMeals(diary, date);
       const target = date > lastDay ? null : (readTarget(diary, date)?.target ?? null);
       return {
@@ -245,8 +245,8 @@ function DiaryApp({
         kcal: meals ? (totalNutrition(meals)?.kcal ?? null) : null,
       };
     });
-  }, [diary, monday, lastDay, refresh]);
-  const selectedWeekDay = week.find((entry) => entry.day === day);
+  }, [diary, weekStart, lastDay, refresh]);
+  const selectedWeekDay = week.find((entry) => entry?.day === day);
   const meals = selectedWeekDay?.meals ?? null;
 
   useEffect(() => {
@@ -272,12 +272,7 @@ function DiaryApp({
 
   function pickFood(context: SearchContext, food: Food, fromCustomFoods?: boolean) {
     Keyboard.dismiss();
-    const selection = {
-      ...context,
-      ...foodLibraryEntryTime(context, context.fromFoodsTab === true, new Date()),
-      food,
-      fromCustomFoods,
-    };
+    const selection = newFoodSelection(context, food, fromCustomFoods);
     const product =
       packagedCatalogOrigin && stalePackagedSelection(food, cachedProducts, Date.now());
     setRoute(
@@ -285,6 +280,20 @@ function DiaryApp({
         ? { ...selection, kind: "revalidate-packaged", product }
         : { ...selection, kind: "add" },
     );
+  }
+
+  function newFoodSelection(
+    context: SearchContext,
+    food: Food,
+    fromCustomFoods?: boolean,
+  ): FoodSelection {
+    return {
+      ...context,
+      ...foodLibraryEntryTime(context, context.fromFoodsTab === true, new Date()),
+      food,
+      fromCustomFoods,
+      mealId: randomUUID().replaceAll("-", ""),
+    };
   }
 
   function goBack() {
@@ -406,11 +415,6 @@ function DiaryApp({
         feedback={feedback?.day === day ? t[feedback.kind] : null}
         syncNotice={syncNotice}
         onDay={chooseDay}
-        onWeek={(offset) => {
-          const next = addDays(day, offset);
-          const withinDiary = next <= lastDay;
-          chooseDay(withinDiary ? next : lastDay);
-        }}
         onEdit={(mealId, itemId) => {
           const meal = meals?.find((entry) => entry.id === mealId);
           const item = meal?.items.find((entry) => entry.id === itemId);
@@ -598,7 +602,11 @@ function DiaryApp({
         initial={route.state}
         onBack={goBack}
         onPick={(product, barcode) =>
-          setRoute({ ...route, kind: "add", food: foodForPackagedProduct(product), barcode })
+          setRoute({
+            ...newFoodSelection(route, foodForPackagedProduct(product)),
+            kind: "add",
+            barcode,
+          })
         }
       />
     );
@@ -809,12 +817,16 @@ function DiaryApp({
 
   const food = route.kind === "add" ? route.food : route.item.food;
   const selected = favorites?.some((id) => foodKey(id) === foodKey(food.id)) ?? false;
+  const target = readTarget(diary, route.day)?.target;
+  const dayMeals = target ? readMeals(diary, route.day) : null;
+  const inputs = dayMeals ? foodPreviewItems(dayMeals, route) : null;
   return (
     <FoodDetail
       t={t}
       locale={locale}
       date={date}
       food={food}
+      day={target && inputs ? { ...inputs, target } : undefined}
       favorite={
         route.kind === "add"
           ? favorites
