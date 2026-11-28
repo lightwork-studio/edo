@@ -56,6 +56,9 @@ export function BarcodeScreen({
     null,
   );
   const [opening, setOpening] = useState(false);
+  const [cameraReady, setCameraReady] = useState(false);
+  const [torch, setTorch] = useState(false);
+  const [focusManual, setFocusManual] = useState(false);
   const [cameraError, setCameraError] = useState<"denied" | "unavailable" | null>(null);
   const isForeground =
     AppState.currentState !== "inactive" && AppState.currentState !== "background";
@@ -68,6 +71,10 @@ export function BarcodeScreen({
     const appState = AppState.addEventListener("change", (state) => {
       foregroundRef.current = state === "active";
       setForeground(foregroundRef.current);
+      if (!foregroundRef.current) {
+        setCameraReady(false);
+        setTorch(false);
+      }
     });
     return () => {
       appState.remove();
@@ -88,6 +95,8 @@ export function BarcodeScreen({
     cameraSession.current = null;
     setPreview(null);
     setOpening(false);
+    setCameraReady(false);
+    setTorch(false);
   }
 
   async function openCamera() {
@@ -145,30 +154,87 @@ export function BarcodeScreen({
   const currentResult = digits.trim() === code ? result : null;
   const lookupDisabled = pending || !digits.trim();
 
+  if (preview && CameraView && foreground) {
+    return (
+      <View style={local.cameraStage}>
+        <CameraView
+          style={StyleSheet.absoluteFill}
+          facing="back"
+          enableTorch={torch}
+          barcodeScannerSettings={productCodes}
+          onCameraReady={() => {
+            if (cameraSession.current === preview.session && foregroundRef.current)
+              setCameraReady(true);
+          }}
+          onBarcodeScanned={({ data, type }) => {
+            if (cameraSession.current === preview.session && foregroundRef.current)
+              submit(data, type === "upc_e");
+          }}
+          onMountError={() => {
+            if (cameraSession.current !== preview.session) return;
+            closeCamera();
+            setCameraError("unavailable");
+          }}
+        />
+        <View style={local.cameraHeader}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t.back}
+            onPress={back}
+            style={({ pressed }) => [local.cameraIcon, pressed && styles.pressed]}
+          >
+            <Text style={local.cameraGlyph}>×</Text>
+          </Pressable>
+          <View style={local.cameraTitle}>
+            <Text accessibilityRole="header" style={styles.title}>
+              {t.scanBarcode}
+            </Text>
+            <Text style={styles.meta}>{date}</Text>
+          </View>
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityLabel={t.barcodeTorch}
+            accessibilityState={{ checked: torch, disabled: !cameraReady }}
+            disabled={!cameraReady}
+            onPress={() => setTorch((enabled) => !enabled)}
+            style={({ pressed }) => [
+              local.cameraIcon,
+              torch && local.cameraIconActive,
+              !cameraReady && styles.faded,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={[local.cameraGlyph, torch && styles.actionText]}>ϟ</Text>
+          </Pressable>
+        </View>
+        <View style={local.cameraGuide}>
+          <Text style={[styles.title, local.guideLabel]}>{t.barcodeCameraGuide}</Text>
+          <View importantForAccessibility="no" pointerEvents="none" style={local.reticle}>
+            <View style={[local.reticleCorner, local.topLeft]} />
+            <View style={[local.reticleCorner, local.topRight]} />
+            <View style={[local.reticleCorner, local.bottomLeft]} />
+            <View style={[local.reticleCorner, local.bottomRight]} />
+            <View style={local.scanLine} />
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              setFocusManual(true);
+              closeCamera();
+            }}
+            style={({ pressed }) => [local.cameraManual, pressed && styles.pressed]}
+          >
+            <Text style={styles.title}>{t.typeBarcodeNumber}</Text>
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
+
   return (
     <>
       <DetailHeader title={t.scanBarcode} subtitle={date} back={t.back} onBack={back} />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
-        {preview && CameraView && foreground && (
-          <View style={local.preview}>
-            <CameraView
-              style={StyleSheet.absoluteFill}
-              facing="back"
-              barcodeScannerSettings={productCodes}
-              onBarcodeScanned={({ data, type }) => {
-                if (cameraSession.current === preview.session && foregroundRef.current)
-                  submit(data, type === "upc_e");
-              }}
-              onMountError={() => {
-                if (cameraSession.current !== preview.session) return;
-                closeCamera();
-                setCameraError("unavailable");
-              }}
-            />
-            <View importantForAccessibility="no" pointerEvents="none" style={local.reticle} />
-          </View>
-        )}
-        {preview && <Text style={styles.body}>{t.barcodeCameraGuide}</Text>}
         {opening && <Notice text={t.barcodeCameraOpening} pending />}
         <Pressable
           accessibilityRole="button"
@@ -194,6 +260,8 @@ export function BarcodeScreen({
             placeholderTextColor={colors.muted}
             value={digits}
             onChangeText={setDigits}
+            onFocus={() => setFocusManual(false)}
+            autoFocus={focusManual}
             editable={!pending}
             inputMode="numeric"
             autoCorrect={false}
@@ -326,20 +394,84 @@ function nutritionSummary(food: PackagedFood, t: Strings, locale: string): strin
 }
 
 const local = StyleSheet.create({
-  preview: {
-    height: 224,
-    borderRadius: 20,
-    backgroundColor: colors.surface,
+  cameraStage: {
+    flex: 1,
+    backgroundColor: colors.background,
     overflow: "hidden",
+  },
+  cameraHeader: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
+  cameraIcon: {
+    width: 44,
+    minHeight: 44,
     alignItems: "center",
     justifyContent: "center",
+    borderRadius: 22,
+    backgroundColor: "#141517E6",
+  },
+  cameraIconActive: { backgroundColor: colors.accentSoft },
+  cameraGlyph: { color: colors.text, fontSize: 26, lineHeight: 29 },
+  cameraTitle: {
+    flex: 1,
+    alignItems: "center",
+    gap: 2,
+    borderRadius: 24,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    backgroundColor: "#141517E6",
+  },
+  cameraGuide: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 16,
+    paddingBottom: "15%",
+    gap: 12,
+  },
+  guideLabel: {
+    textAlign: "center",
+    borderRadius: 22,
+    backgroundColor: "#141517E6",
+    paddingHorizontal: 14,
+    paddingVertical: 8,
   },
   reticle: {
-    width: "78%",
-    height: "44%",
-    borderWidth: 2,
-    borderColor: colors.accent,
-    borderRadius: 16,
+    width: "68%",
+    maxWidth: 260,
+    aspectRatio: 1.67,
+    justifyContent: "center",
+  },
+  reticleCorner: { position: "absolute", width: 30, height: 30, borderColor: colors.text },
+  topLeft: { top: 0, left: 0, borderTopWidth: 4, borderLeftWidth: 4, borderTopLeftRadius: 14 },
+  topRight: { top: 0, right: 0, borderTopWidth: 4, borderRightWidth: 4, borderTopRightRadius: 14 },
+  bottomLeft: {
+    bottom: 0,
+    left: 0,
+    borderBottomWidth: 4,
+    borderLeftWidth: 4,
+    borderBottomLeftRadius: 14,
+  },
+  bottomRight: {
+    bottom: 0,
+    right: 0,
+    borderBottomWidth: 4,
+    borderRightWidth: 4,
+    borderBottomRightRadius: 14,
+  },
+  scanLine: { height: 3, marginHorizontal: 14, borderRadius: 2, backgroundColor: colors.accent },
+  cameraManual: {
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 24,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    backgroundColor: "#141517E6",
   },
   secondary: { alignItems: "center", justifyContent: "center" },
   input: {
