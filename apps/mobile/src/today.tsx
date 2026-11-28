@@ -414,6 +414,7 @@ function DayNutrition({ nutrition, target, locale, t }: DayNutritionProps) {
                   <Text
                     accessibilityElementsHidden
                     importantForAccessibility="no"
+                    allowFontScaling={false}
                     style={[local.glyph, { color }]}
                   >
                     {t[label][0]}
