@@ -926,6 +926,10 @@ function DiaryApp({
         onCatalogRetry={catalog.retry}
         onBack={goBack}
         onPick={(food) => pickFood(route, food)}
+        onPickRecent={(food) => {
+          Keyboard.dismiss();
+          setRoute({ ...newFoodSelection(route, food), kind: "add" });
+        }}
       />
     );
   }

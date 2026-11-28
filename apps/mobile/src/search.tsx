@@ -30,6 +30,7 @@ export function SearchScreen({
   onMyFoods,
   onCatalogRetry,
   onPick,
+  onPickRecent,
   onBack,
 }: {
   t: Strings;
@@ -48,6 +49,7 @@ export function SearchScreen({
   onMyFoods: () => void;
   onCatalogRetry: () => void;
   onPick: (food: Food) => void;
+  onPickRecent: (food: Food) => void;
   onBack: () => void;
 }) {
   const [credit, setCredit] = useState(false);
@@ -164,7 +166,7 @@ export function SearchScreen({
             empty={matchRecent ? t.noResults : t.searchRecentEmpty}
             t={t}
             locale={locale}
-            onPick={onPick}
+            onPick={onPickRecent}
           />
         )
       ) : (
