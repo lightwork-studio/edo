@@ -30,6 +30,9 @@ it("shows the sign of a measured weight change at its displayed precision", () =
   expect(displayWeightDelta(78.4, 78.5, "de-DE")).toBe("−0,1");
   expect(displayWeightDelta(78.51, 78.5, "en-US")).toBe("±0.0");
   expect(displayWeightDelta(78.49, 78.5, "de-DE")).toBe("±0,0");
+  expect(displayWeightDelta(78.45, 78.4, "en-US")).toBe("+0.1");
+  expect(displayWeightDelta(78.4, 78.45, "de-DE")).toBe("−0,1");
+  expect(displayWeightDelta(78.46, 78.44, "en-US")).toBe("+0.1");
 });
 
 it("prepares the exact localized entry and keeps its identity during a retry", () => {
