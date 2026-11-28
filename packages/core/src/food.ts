@@ -2,8 +2,9 @@ import type { FoodNutrition } from "./nutrition.ts";
 
 export type FoodProvider = "bls" | "open-food-facts" | "usda" | "local";
 
-/** Stable ID for diary-only snapshots made without selecting a food. */
+/** Provenance for diary-only snapshots made without selecting a food. */
 export const quickKcalSourceId = "quick-kcal:entry";
+export const quickKcalRelease = "edo:quick-kcal:1";
 
 /** Source IDs are strings so leading zeros and provider-specific keys survive. */
 export interface FoodId {

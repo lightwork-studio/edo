@@ -17,7 +17,7 @@ import {
   showTime,
   totalNutrition,
 } from "./diary-view";
-import { isQuickKcalFood } from "./quick-kcal";
+import { isQuickKcalItem } from "./quick-kcal";
 import type { Strings } from "./strings";
 import {
   colors,
@@ -485,7 +485,7 @@ function MealCard({
         </Text>
       </View>
       {meal.items.map((item, index) => {
-        const quickKcal = isQuickKcalFood(item.food);
+        const quickKcal = isQuickKcalItem(item);
         const amount = `${displayAmount(item.portion.amount, locale)} ${item.portion.unit === "portion" ? t.portion : item.portion.unit}`;
         const kcal = roundNutritionForDisplay(item.nutrients).kcal;
         const energy = kcal === null ? t.unavailable : nutrientValue(kcal, locale, "kcal");

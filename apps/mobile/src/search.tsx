@@ -4,6 +4,7 @@ import type { PackagedFoodCache } from "@edo/storage";
 import type { SQLiteDatabase } from "expo-sqlite";
 import { type ComponentRef, type ReactElement, useEffect, useRef, useState } from "react";
 import {
+  Image,
   Pressable,
   SectionList,
   StyleSheet,
@@ -95,9 +96,16 @@ export function SearchScreen({
       </Pressable>
       <Pressable
         accessibilityRole="button"
+        accessibilityLabel={t.quickKcal}
         onPress={onQuickKcal}
         style={({ pressed }) => [actionStyle, pressed && styles.pressed]}
       >
+        <Image
+          source={require("../assets/search/quick-kcal-flame.png")}
+          accessible={false}
+          importantForAccessibility="no"
+          style={local.quickKcalIcon}
+        />
         <Text style={[local.actionLabel, local.createLabel]}>{t.quickKcal}</Text>
       </Pressable>
     </View>
@@ -534,6 +542,7 @@ const local = StyleSheet.create({
     borderWidth: 1,
   },
   createIcon: { color: colors.text, fontSize: 20 },
+  quickKcalIcon: { width: 16, height: 16 },
   createLabel: { flexShrink: 1, textAlign: "center" },
   results: { padding: 16 },
   separatedGroup: { marginTop: 14 },
