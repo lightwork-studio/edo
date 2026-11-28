@@ -26,6 +26,7 @@ export function HomeTabs({
   const { width, fontScale } = useWindowDimensions();
   const logSize = Math.min(64, Math.max(44, Math.floor(width / 5) - 2));
   const { captions, logCaption } = homeTabLabels(t, width, fontScale);
+  const labelInset = fontScale >= 1.2 && local.labelInset;
 
   function tab(kind: HomeTab) {
     const selected = kind === active;
@@ -45,7 +46,7 @@ export function HomeTabs({
         <Text
           numberOfLines={1}
           adjustsFontSizeToFit
-          style={[local.label, selected && local.selected]}
+          style={[local.label, labelInset, selected && local.selected]}
         >
           {captions[kind]}
         </Text>
@@ -74,7 +75,11 @@ export function HomeTabs({
             +
           </Text>
         </View>
-        <Text numberOfLines={1} adjustsFontSizeToFit style={[local.label, local.logLabel]}>
+        <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          style={[local.label, labelInset, local.logLabel]}
+        >
           {logCaption}
         </Text>
       </Pressable>
@@ -105,6 +110,7 @@ const local = StyleSheet.create({
     textAlign: "center",
     maxWidth: "100%",
   },
+  labelInset: { maxWidth: "92%" },
   selected: { ...fontFace("700"), color: colors.accent },
   log: { flex: 1, alignItems: "center", gap: 3, paddingBottom: 3 },
   logCircle: {
