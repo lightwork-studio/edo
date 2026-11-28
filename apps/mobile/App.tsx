@@ -842,6 +842,12 @@ function DiaryApp({
             release: null,
             preparation: current?.preparation ?? "unknown",
           });
+          if (route.fromFoodsTab) {
+            setLibrarySection("custom");
+            if (matchLibraryName(libraryQuery, locale)?.(name) === false) {
+              setLibraryQuery("");
+            }
+          }
           showLibrary();
         }}
         onDelete={

@@ -100,13 +100,15 @@ export function FavoriteFoodList({
           return !food || match(food.name);
         })
       : ids;
+  const noTitleMatches =
+    ready && match && !listed.some((id) => result.resolved.byId.has(foodKey(id)));
   return (
     <>
       <Text accessibilityRole="header" style={styles.title}>
         {t.favorites}
       </Text>
       {!ready && <Notice text={t.loading} pending />}
-      {ready && listed.length === 0 && <Notice text={t.libraryNoMatches} />}
+      {noTitleMatches && <Notice text={t.libraryNoMatches} />}
       {showCacheRetry && (
         <Notice
           text={t.favoriteCacheUnavailable}

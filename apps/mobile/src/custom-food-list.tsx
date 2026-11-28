@@ -160,7 +160,11 @@ export function CustomFoodList({
       ) : (
         <DetailHeader title={t.myFoods} subtitle={date} back={t.back} onBack={onBack} />
       )}
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        key={browse?.section}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+      >
         {browse ? (
           groups[browse.section]
         ) : (
