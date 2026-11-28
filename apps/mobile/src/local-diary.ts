@@ -1,7 +1,9 @@
+import { createDiaryItem, type Food } from "@edo/core";
 import { type OpenDiaryOptions, openDiary } from "@edo/storage";
 import { File } from "expo-file-system";
 import { moveAsync } from "expo-file-system/legacy";
 import { backupDatabaseAsync, deleteDatabaseAsync, openDatabaseAsync } from "expo-sqlite";
+import { addDays, localDay } from "./diary-view";
 import { connectionFor } from "./local-sqlite";
 
 const diaryName = "edo-diary.db";
@@ -64,6 +66,37 @@ async function openLocalDiaryConnection() {
   const db = await openDatabaseAsync(diaryName, { useNewConnection: true });
   try {
     const diary = await openDiary({ connection: connectionFor(db), backupBeforeMigration });
+    if (diary.listCustomFoods().length === 0) {
+      const food = (sourceId: string, name: string, kcal: number): Food => ({
+        id: { provider: "local", sourceId },
+        release: null,
+        name,
+        nutrition: {
+          basis: "per-100-g",
+          nutrients: { kcal, proteinG: 2, availableCarbohydratesG: 6, fatG: 1, fiberG: null },
+        },
+      });
+      const apple = food("native-apple", "Apple sauce", 42);
+      const yogurt = food("native-yogurt", "Zesty yogurt", 91);
+      diary.saveCustomFood(apple);
+      diary.saveCustomFood(yogurt);
+      const today = localDay(new Date());
+      for (const [id, entry, offset, quantity] of [
+        ["older-apple", apple, -35, 4],
+        ["recent-apple", apple, -1, 1],
+        ["recent-yogurt", yogurt, -2, 2],
+      ] as const) {
+        const day = addDays(today, offset);
+        diary.saveMeal({
+          id,
+          localDay: day,
+          occurredAt: Date.parse(`${day}T12:00:00Z`),
+          items: Array.from({ length: quantity }, (_, index) =>
+            createDiaryItem(`${id}-${index}`, entry, { amount: 100, unit: "g" }),
+          ),
+        });
+      }
+    }
     return {
       diary,
       newId() {
