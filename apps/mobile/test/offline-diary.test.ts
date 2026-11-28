@@ -17,6 +17,7 @@ import {
   localDay,
   mondayOf,
   nextMidnight,
+  nutritionBalance,
   nutritionSum,
   nutritionTargetProgress,
   readAmount,
@@ -25,6 +26,14 @@ import {
 } from "../src/diary-view";
 import { foodKey, resolveFavoriteFoods } from "../src/favorite-foods";
 import { appLocale, strings } from "../src/strings";
+
+test("uses the same goal balance in the expanded and pinned day summaries", () => {
+  expect(nutritionBalance(960, 800)).toEqual({ amount: 160, remaining: -160 });
+  expect(nutritionBalance(40, 50)).toEqual({ amount: 10, remaining: 10 });
+  expect(nutritionBalance(0, 0)).toEqual({ amount: 0, remaining: 0 });
+  expect(nutritionBalance(0, null)).toEqual({ amount: 0, remaining: null });
+  expect(nutritionBalance(null, 150)).toEqual({ amount: null, remaining: null });
+});
 
 test("describes the exact portion and distinguishes known zero energy from missing nutrition", () => {
   expect(
