@@ -76,13 +76,13 @@ async function openLocalDiaryConnection() {
           nutrients: { kcal, proteinG: 2, availableCarbohydratesG: 6, fatG: 1, fiberG: null },
         },
       });
-      const applesauce = food("native-applesauce", "Äpfelmus", 60);
+      const applesauce = food("native-applesauce", "Äpfelmus", 25);
       const yogurt = food("native-yogurt", "Mock yogurt", 100);
       diary.saveCustomFood(applesauce);
       diary.saveCustomFood(yogurt);
       diary.setFavorite(yogurt.id, true);
       const ingredients = [
-        createDiaryItem("applesauce-item", applesauce, { amount: 100, unit: "g" }),
+        createDiaryItem("applesauce-item", applesauce, { amount: 116, unit: "g" }),
       ];
       diary.saveRecipe({ id: "native-muesli", name: "Müsli mit Apfel", servings: 2, ingredients });
       diary.saveMealTemplate({ id: "native-meal", name: "Porridge breakfast", items: ingredients });
