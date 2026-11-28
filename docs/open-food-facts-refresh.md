@@ -125,3 +125,14 @@ The Worker serves the current manifests, immutable artifacts, and barcode lookup
 manifest, SQLite digest, and a known barcode. After those checks, deploy the production
 configuration without `--env staging` to attach the custom domain. Keep previous releases in R2
 so they can be republished if an update fails.
+
+Each Worker isolate reuses `state.json` for up to 30 seconds, so a newly published release is
+served within that time. Objects whose key names their release or SHA-256 (release manifests,
+barcode indexes and shards) are kept in the Cloudflare edge cache for one day, and each isolate
+also keeps the parsed manifest and barcode index of its four most recent releases. The Worker
+checks the size and digest of every cached copy before use and caches only objects that passed
+the same checks when read from R2. The `CATALOG_LIMITER` binding allows 60 barcode lookups and
+60 SQLite artifact downloads per minute for each client address (IPv6 addresses by /64), and
+answers above that with HTTP 429, `Retry-After: 60` and `{"status":"rate-limited"}` for lookups.
+Manifests and conditional artifact requests answered with 304 are not limited. The edge cache
+is unavailable on `workers.dev`, so the staging Worker reads R2 on every request.
