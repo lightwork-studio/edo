@@ -36,7 +36,7 @@ final class OfflineSmokeUITests: XCTestCase {
         let german = try field("Lebensmittel suchen")
         german.tap()
         try type("mohrensaft", in: german)
-        _ = try element("Carrot juice, Open Food Facts", contains: true, tappable: true)
+        _ = try element("Carrot juice, Mitwirkende von Open Food Facts", contains: true, tappable: true)
         snapshot("Cached German alias lookup after restart")
         print("Verified cached Open Food Facts name and barcode lookup, diary save and German alias after reopening without reseeding.")
     }
