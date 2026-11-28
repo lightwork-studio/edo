@@ -72,7 +72,7 @@ async function openLocalDiaryConnection() {
       for (const [offset, name] of [[-3, "Earlier drink"], [-2, "Äpfel-Molke"]] as const) {
         const localDay = addDays(today, offset);
         const food: Food = {
-          id: { provider: "local", sourceId: "recent-drink-fixture" },
+          id: { provider: "open-food-facts", sourceId: "recent-drink-fixture" },
           name,
           release: null,
           preparation: "prepared",
