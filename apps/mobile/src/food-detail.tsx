@@ -358,7 +358,7 @@ export function FoodDetail({
                             describe(afterValue),
                             describe(goal),
                             originalItem !== undefined,
-                          )}${balance ? `. ${balance.text}` : ""}`
+                          )}${balance ? ` ${balance.text}.` : ""}`
                         : `${t[label]}, ${describe(value)}`
                     }
                     style={[local.metric, compact && local.metricCompact]}
