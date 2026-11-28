@@ -2,7 +2,7 @@ import { searchBls } from "@edo/catalog-import/bls-search";
 import { type Food, roundNutritionForDisplay } from "@edo/core";
 import type { PackagedFoodCache } from "@edo/storage";
 import type { SQLiteDatabase } from "expo-sqlite";
-import { type ComponentRef, useEffect, useRef, useState } from "react";
+import { type ComponentRef, type ReactElement, useEffect, useRef, useState } from "react";
 import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { openFoodFactsLicenseUrl } from "./barcode";
 import { BarcodeShortcut } from "./barcode-shortcut";
@@ -28,6 +28,7 @@ export function SearchScreen({
   packagedCache,
   onBarcode,
   onMyFoods,
+  onCreateFood,
   onCatalogRetry,
   onPick,
   onPickRecent,
@@ -47,6 +48,7 @@ export function SearchScreen({
   packagedCache: PackagedFoodCache | null;
   onBarcode: () => void;
   onMyFoods: () => void;
+  onCreateFood: () => void;
   onCatalogRetry: () => void;
   onPick: (food: Food) => void;
   onPickRecent: (food: Food) => void;
@@ -59,6 +61,17 @@ export function SearchScreen({
   const showOpenFoodFactsCredit =
     packagedCache !== null ||
     (recentOnly && recentFoods?.some(({ id }) => id.provider === "open-food-facts"));
+  const createFood = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={t.createCustomFood}
+      onPress={onCreateFood}
+      style={({ pressed }) => [local.createAction, pressed && styles.pressed]}
+    >
+      <Text style={local.createIcon}>+</Text>
+      <Text style={local.actionLabel}>{t.createCustomFood}</Text>
+    </Pressable>
+  );
 
   return (
     <>
@@ -158,7 +171,13 @@ export function SearchScreen({
       </View>
       {recentOnly ? (
         recentFoods === null ? (
-          <Notice text={t.searchRecentError} action={{ label: t.retry, onPress: onRecentRetry }} />
+          <>
+            <Notice
+              text={t.searchRecentError}
+              action={{ label: t.retry, onPress: onRecentRetry }}
+            />
+            <View style={local.createContainer}>{createFood}</View>
+          </>
         ) : (
           <FoodResults
             foods={matchRecent ? recentFoods.filter(({ name }) => matchRecent(name)) : recentFoods}
@@ -167,6 +186,7 @@ export function SearchScreen({
             t={t}
             locale={locale}
             onPick={onPickRecent}
+            footer={createFood}
           />
         )
       ) : (
@@ -175,7 +195,7 @@ export function SearchScreen({
           {catalog === "error" && (
             <Notice text={t.catalogError} action={{ label: t.retry, onPress: onCatalogRetry }} />
           )}
-          {((catalog && catalog !== "error") || packagedCache) && (
+          {(catalog && catalog !== "error") || packagedCache ? (
             <Results
               db={catalog === "error" ? null : catalog}
               packagedCache={packagedCache}
@@ -184,7 +204,10 @@ export function SearchScreen({
               language={language}
               query={query.trim()}
               onPick={onPick}
+              footer={createFood}
             />
+          ) : (
+            <View style={local.createContainer}>{createFood}</View>
           )}
         </>
       )}
@@ -206,6 +229,7 @@ function Results({
   language,
   query,
   onPick,
+  footer,
 }: {
   db: SQLiteDatabase | null;
   packagedCache: PackagedFoodCache | null;
@@ -214,6 +238,7 @@ function Results({
   language: Language;
   query: string;
   onPick: (food: Food) => void;
+  footer: ReactElement;
 }) {
   const [result, setResult] = useState<{
     query: string;
@@ -250,7 +275,7 @@ function Results({
     };
   }, [db, packagedCache, query, language, attempt]);
 
-  if (!query) return null;
+  if (!query) return <View style={local.createContainer}>{footer}</View>;
   if (
     result?.query !== query ||
     result.language !== language ||
@@ -258,13 +283,21 @@ function Results({
     result.usedBls !== db ||
     result.usedCache !== packagedCache
   )
-    return <Notice text={t.loading} pending />;
+    return (
+      <>
+        <Notice text={t.loading} pending />
+        <View style={local.createContainer}>{footer}</View>
+      </>
+    );
   if (result.blsFailure && !result.foods.length) {
     return (
-      <Notice
-        text={t.searchError}
-        action={{ label: t.retry, onPress: () => setAttempt((attempt) => attempt + 1) }}
-      />
+      <>
+        <Notice
+          text={t.searchError}
+          action={{ label: t.retry, onPress: () => setAttempt((attempt) => attempt + 1) }}
+        />
+        <View style={local.createContainer}>{footer}</View>
+      </>
     );
   }
   return (
@@ -275,6 +308,7 @@ function Results({
       t={t}
       locale={locale}
       onPick={onPick}
+      footer={footer}
     />
   );
 }
@@ -286,6 +320,7 @@ function FoodResults({
   t,
   locale,
   onPick,
+  footer,
 }: {
   foods: readonly Food[];
   heading: string;
@@ -293,6 +328,7 @@ function FoodResults({
   t: Strings;
   locale: string;
   onPick: (food: Food) => void;
+  footer: ReactElement;
 }) {
   const sources = {
     bls: t.bls,
@@ -317,6 +353,7 @@ function FoodResults({
         ) : undefined
       }
       ListEmptyComponent={<Notice text={empty} />}
+      ListFooterComponent={<View style={local.resultsFooter}>{footer}</View>}
       renderItem={({ item, index }) => {
         const kcal = roundNutritionForDisplay(item.nutrition.nutrients).kcal;
         const energy = kcal === null ? null : displayNumber(kcal, locale, 0);
@@ -418,7 +455,23 @@ const local = StyleSheet.create({
   selectedScope: { backgroundColor: colors.accentSoft, borderColor: colors.accent },
   selectedLabel: { color: colors.accent },
   actionLabel: { ...fontFace("600"), color: colors.text, fontSize: 14 },
+  createContainer: { paddingHorizontal: 16, paddingTop: 16 },
+  createAction: {
+    minHeight: 48,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 18,
+    borderColor: colors.border,
+    borderStyle: "dashed",
+    borderWidth: 1,
+  },
+  createIcon: { color: colors.text, fontSize: 20 },
   results: { padding: 16 },
+  resultsFooter: { marginTop: 14 },
   groupTitle: {
     paddingHorizontal: 16,
     paddingTop: 14,
