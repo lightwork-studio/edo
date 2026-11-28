@@ -13,6 +13,7 @@ import {
 import {
   type DiaryMeal,
   type DiarySqliteConnection,
+  type MealUndo,
   mealFromTemplate,
   type NutritionTargetRecord,
   type OpenDiaryOptions,
@@ -186,36 +187,110 @@ test("keeps the captured meal and its sync queue when the diary binds before Und
   const { db, start } = createDatabase();
   const diary = await start();
   const captured = { ...meal, utcOffsetMinutes: -240 };
-  diary.addMeal(captured);
+  const undo = diary.addMeal(captured);
+  if (!undo) throw new Error("Expected an undo handle from an unbound diary");
   const session = await diarySyncSession();
   diary.sync.journal.bind(session);
   diary.sync.saveMeal(captured, "publish-before-undo");
   const queued = diary.sync.journal.queued();
   expect(queued).toHaveLength(1);
 
-  expect(diary.undoAddedMeal(captured)).toBe(false);
+  expect(diary.undoAddedMeal(undo)).toBe(false);
+  expect(diary.addMeal({ ...captured, id: "bound-addition", items: [] })).toBeNull();
   const reopened = await start();
   expect(reopened.getMeal(meal.id)).toEqual(captured);
   expect(reopened.sync.journal.queued()).toEqual(queued);
   expect(db.prepare("SELECT count(*) AS count FROM diary_items").get()).toMatchObject({ count: 1 });
 });
 
-test("does not report a successful Undo for skipped deletes and can retry failed writes", async () => {
+test("reports a skipped deletion as a write failure and keeps Undo available for retry", async () => {
   const { db, start } = createDatabase();
   const diary = await start();
-  diary.addMeal(meal);
+  const undo = diary.addMeal(meal);
+  if (!undo) throw new Error("Expected an undo handle");
   db.exec(`CREATE TEMP TRIGGER skip_undo BEFORE DELETE ON main.diary_meals
     BEGIN SELECT RAISE(IGNORE); END`);
-  expect(diary.undoAddedMeal(meal)).toBe(false);
+  expect(() => diary.undoAddedMeal(undo)).toThrow(/could not remove/i);
   expect(diary.getMeal(meal.id)).toEqual(meal);
   db.exec(`DROP TRIGGER temp.skip_undo;
     CREATE TEMP TRIGGER reject_undo BEFORE DELETE ON main.diary_meals
     BEGIN SELECT RAISE(ABORT, 'could not delete'); END`);
-  expect(() => diary.undoAddedMeal(meal)).toThrow(/could not delete/);
+  expect(() => diary.undoAddedMeal(undo)).toThrow(/could not delete/);
   expect(diary.getMeal(meal.id)).toEqual(meal);
   db.exec("DROP TRIGGER temp.reject_undo");
-  expect(diary.undoAddedMeal(meal)).toBe(true);
+  expect(diary.undoAddedMeal(undo)).toBe(true);
   expect(diary.getMeal(meal.id)).toBeNull();
+});
+
+test("retains the undo handle after a real SQLite commit fails and rolls back", async () => {
+  const { db, start } = createDatabase();
+  db.exec("PRAGMA journal_mode = DELETE");
+  const diary = await start();
+  db.exec("PRAGMA busy_timeout = 10");
+  const undo = diary.addMeal(meal);
+  if (!undo) throw new Error("Expected an undo handle");
+  const before = db.prepare("SELECT total_changes() AS count").get();
+  using reader = new DatabaseSync(join(directory, "diary.db"));
+  reader.exec("BEGIN");
+  expect(reader.prepare("SELECT id FROM diary_meals").get()?.id).toBe(meal.id);
+
+  expect(() => diary.undoAddedMeal(undo)).toThrow(/database is locked/);
+  const after = db.prepare("SELECT total_changes() AS count").get();
+  expect(Number(after?.count)).toBeGreaterThan(Number(before?.count));
+  reader.exec("COMMIT");
+  expect(diary.getMeal(meal.id)).toEqual(meal);
+  expect(diary.undoAddedMeal(undo)).toBe(true);
+  expect(diary.getMeal(meal.id)).toBeNull();
+});
+
+test("rolls back an add when SQLite skips inserting a captured item", async () => {
+  const { db, start } = createDatabase();
+  const diary = await start();
+  db.exec(`CREATE TEMP TRIGGER skip_diary_item BEFORE INSERT ON main.diary_items
+    BEGIN SELECT RAISE(IGNORE); END`);
+  expect(() => diary.addMeal(meal)).toThrow(/could not verify/i);
+  expect(diary.getMeal(meal.id)).toBeNull();
+});
+
+test("rejects ordinary snapshots and local handles that were used, replaced, or reopened", async () => {
+  const { start } = createDatabase();
+  const diary = await start();
+  diary.saveMeal(meal);
+  const existing = diary.getMeal(meal.id);
+  expect(diary.undoAddedMeal(existing as unknown as MealUndo)).toBe(false);
+  expect(diary.getMeal(meal.id)).toEqual(meal);
+  diary.deleteMeal(meal.id);
+
+  const first = diary.addMeal(meal);
+  if (!first) throw new Error("Expected an undo handle");
+  const archive = diary.exportPrivateArchive();
+  expect(diary.undoAddedMeal(first)).toBe(true);
+  expect(diary.restorePrivateArchive(archive)).toMatchObject({ added: 1 });
+  expect(diary.undoAddedMeal(first)).toBe(false);
+
+  diary.deleteMeal(meal.id);
+  const next = diary.addMeal(meal);
+  if (!next) throw new Error("Expected another undo handle");
+  const reopened = await start();
+  expect(reopened.undoAddedMeal(next)).toBe(false);
+  expect(reopened.getMeal(meal.id)).toEqual(meal);
+  diary.deleteMeal(meal.id);
+  expect(diary.restorePrivateArchive(archive)).toMatchObject({ added: 1 });
+  expect(diary.undoAddedMeal(next)).toBe(false);
+  expect(diary.getMeal(meal.id)).toEqual(meal);
+});
+
+test("rejects an exact replacement committed through a different SQLite connection", async () => {
+  const source = createDatabase();
+  const diary = await source.start();
+  const undo = diary.addMeal(meal);
+  if (!undo) throw new Error("Expected an undo handle");
+  const archive = diary.exportPrivateArchive();
+  const other = await createDatabase().start();
+  other.deleteMeal(meal.id);
+  expect(other.restorePrivateArchive(archive)).toMatchObject({ added: 1 });
+  expect(diary.undoAddedMeal(undo)).toBe(false);
+  expect(diary.getMeal(meal.id)).toEqual(meal);
 });
 
 test("queues the actual persisted meal and preserves an in-flight edit over a restart", async () => {
@@ -1068,7 +1143,11 @@ test("repeats a saved meal with fresh IDs, its new captured offset, and the orig
     mealFromTemplate(saved, { ...entry, utcOffsetMinutes: Infinity }, () => "new-item"),
   ).toThrow(/UTC offset/);
   const repeated = mealFromTemplate(saved, entry, () => "new-item");
-  diary.addMeal(repeated);
+  const undo = diary.addMeal(repeated);
+  if (!undo) throw new Error("Expected a logged meal undo handle");
+  expect(diary.undoAddedMeal(undo)).toBe(true);
+  expect(diary.listMealTemplates()).toEqual([template]);
+  diary.saveMeal(repeated);
   diary.saveMeal(repeated);
   source.db.close();
   const reopened = await createDatabase().start();
@@ -1076,8 +1155,6 @@ test("repeats a saved meal with fresh IDs, its new captured offset, and the orig
     { ...entry, items: [{ ...original, id: "new-item" }] },
   ]);
   expect(reopened.listMealTemplates()).toEqual([template]);
-  expect(reopened.undoAddedMeal(repeated)).toBe(true);
-  expect(reopened.listMeals(entry.localDay)).toEqual([]);
   expect(reopened.listMealTemplates()).toEqual([template]);
 });
 

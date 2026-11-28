@@ -5,8 +5,17 @@ import {
   roundNutritionForDisplay,
 } from "@edo/core";
 import type { DiaryMeal } from "@edo/storage";
-import { type ReactNode, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  AccessibilityInfo,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { BarcodeShortcut } from "./barcode-shortcut";
 import { DiaryDatePicker } from "./diary-date-picker";
 import {
@@ -81,6 +90,15 @@ export function TodayScreen({
   const { width } = useWindowDimensions();
   const weekMinWidth = week.length * 44;
   const weekPadding = Math.min(12, Math.max(0, (width - weekMinWidth) / 2));
+  const spokenFeedback = feedback && (onUndo ? t.feedbackWithUndo(feedback) : feedback);
+  useEffect(() => {
+    if (!spokenFeedback) return;
+    if (Platform.OS === "ios") {
+      AccessibilityInfo.announceForAccessibilityWithOptions(spokenFeedback, { queue: true });
+    } else {
+      AccessibilityInfo.announceForAccessibility(spokenFeedback);
+    }
+  }, [spokenFeedback]);
   return (
     <>
       <View style={[styles.header, local.dateHeader]}>
@@ -206,11 +224,7 @@ export function TodayScreen({
         }
       >
         <View style={styles.content}>
-          {feedback && !onUndo && (
-            <Text accessibilityLiveRegion="polite" style={styles.actionText}>
-              {feedback}
-            </Text>
-          )}
+          {feedback && !onUndo && <Text style={styles.actionText}>{feedback}</Text>}
           {meals === null ? (
             <Notice text={t.dayError} action={{ label: t.retry, onPress: onRetry }} />
           ) : (
@@ -243,9 +257,7 @@ export function TodayScreen({
           >
             <View style={local.snackbarCheck} />
           </View>
-          <Text accessibilityLiveRegion="polite" style={local.snackbarMessage}>
-            {feedback}
-          </Text>
+          <Text style={local.snackbarMessage}>{feedback}</Text>
           <Pressable
             accessibilityLabel={t.undo}
             accessibilityRole="button"

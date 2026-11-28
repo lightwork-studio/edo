@@ -6,7 +6,7 @@ import {
   sumNutrition,
   updateDiaryPortion,
 } from "@edo/core";
-import type { DiaryMeal, DiaryStore } from "@edo/storage";
+import type { DiaryMeal, DiaryStore, MealUndo } from "@edo/storage";
 import type { Strings } from "./strings";
 
 export function localDay(date: Date): string {
@@ -231,7 +231,7 @@ export function saveFood(
   entry: FoodEntry,
   portion: Portion,
   newId: () => string,
-): DiaryMeal | null {
+): MealUndo | null {
   if (entry.kind === "add") {
     const item = createDiaryItem(newId(), entry.food, portion);
     const meal: DiaryMeal = {
@@ -241,8 +241,7 @@ export function saveFood(
       utcOffsetMinutes: entry.utcOffsetMinutes,
       items: [item],
     };
-    diary.addMeal(meal);
-    return meal;
+    return diary.addMeal(meal);
   }
 
   const meal = diary.getMeal(entry.mealId);

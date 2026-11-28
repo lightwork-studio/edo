@@ -167,6 +167,8 @@ export const strings = {
     saved: "Added to diary",
     updated: "Changes saved",
     undo: "Undo",
+    feedbackWithUndo: (message: string) =>
+      `${message}${message.endsWith(".") ? "" : "."} Undo is available.`,
     undone: "Entry removed",
     undoUnavailable: "Couldn’t undo this entry.",
     back: "Back",
@@ -435,6 +437,8 @@ export const strings = {
     saved: "Ins Tagebuch eingetragen",
     updated: "Änderungen gespeichert",
     undo: "Rückgängig",
+    feedbackWithUndo: (message: string) =>
+      `${message}${message.endsWith(".") ? "" : "."} Der Eintrag kann rückgängig gemacht werden.`,
     undone: "Eintrag entfernt",
     undoUnavailable: "Dieser Eintrag konnte nicht rückgängig gemacht werden.",
     back: "Zurück",

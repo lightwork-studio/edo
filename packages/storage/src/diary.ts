@@ -50,12 +50,15 @@ import type { DiarySqliteConnection, SqlRow } from "./sqlite.ts";
 
 export type { DiaryMeal } from "@edo/core";
 
+declare const mealUndoBrand: unique symbol;
+export type MealUndo = symbol & { readonly [mealUndoBrand]: true };
+
 export interface DiaryStore {
-  addMeal(meal: DiaryMeal): void;
+  addMeal(meal: DiaryMeal): MealUndo | null;
   saveMeal(meal: DiaryMeal): void;
   deleteMeal(id: string): void;
-  /** Remove the exact captured addition from an unbound local diary. */
-  undoAddedMeal(meal: DiaryMeal): boolean;
+  /** Use the latest handle issued by this open diary to undo an unchanged local addition. */
+  undoAddedMeal(undo: MealUndo): boolean;
   getMeal(id: string): DiaryMeal | null;
   listMeals(localDay: string): DiaryMeal[];
   /** Up to thirty distinct captured foods, newest first, for an inclusive range of local days. */
@@ -211,6 +214,21 @@ function readMeal(db: DiarySqliteConnection, id: string): DiaryMeal | null {
   );
 }
 
+function matchingMeal(db: DiarySqliteConnection, prepared: ReturnType<typeof prepareMeal>) {
+  const current = readMeal(db, prepared.id);
+  return current !== null && JSON.stringify(prepareMeal(current)) === JSON.stringify(prepared);
+}
+
+function diaryWriteStamp(db: DiarySqliteConnection) {
+  // SQLite counts this connection's writes and separately records commits from other connections.
+  const local = db.get("SELECT total_changes() AS count")?.count;
+  const external = db.get("PRAGMA data_version")?.data_version;
+  if (typeof local !== "number" || typeof external !== "number") {
+    throw new Error("Could not read the diary write stamp");
+  }
+  return { local, external };
+}
+
 function readRebaseMeal(content: unknown, id: string): DiaryMeal | null {
   // Archive decoding rejects opaque fields at every level. Keep those edits for manual review.
   const meal = readMealEntries([content]).entries[0]?.meal;
@@ -294,15 +312,29 @@ export async function openDiary({
   });
   requireUnshadowedDiary(db);
   const journal = openSyncJournal(db, () => requireCurrentDiaryVersion(db));
+  let latest: {
+    undo: MealUndo;
+    meal: ReturnType<typeof prepareMeal>;
+    stamp: ReturnType<typeof diaryWriteStamp>;
+  } | null = null;
   return {
     ...diaryProgress(db),
     ...myFoods(db),
     addMeal: (meal) => {
       const prepared = prepareMeal(meal);
-      inCurrentDiary(db, "BEGIN IMMEDIATE", () => {
+      const stamp = inCurrentDiary(db, "BEGIN IMMEDIATE", () => {
         requireUnshadowedDiary(db);
         writeMeal(db, prepared, false);
+        if (!matchingMeal(db, prepared)) throw new Error("Could not verify the added meal");
+        return db.get("SELECT 1 FROM main.edo_sync_binding LIMIT 1") ? null : diaryWriteStamp(db);
       });
+      if (!stamp) {
+        latest = null;
+        return null;
+      }
+      const undo = Symbol() as MealUndo;
+      latest = { undo, meal: prepared, stamp };
+      return undo;
     },
     saveMeal: (meal) => {
       const prepared = prepareMeal(meal);
@@ -312,18 +344,37 @@ export async function openDiary({
       inCurrentDiary(db, "BEGIN IMMEDIATE", () => {
         db.run("DELETE FROM diary_meals WHERE id = ?", diaryId(id, "meal ID"));
       }),
-    undoAddedMeal: (meal) => {
-      const prepared = prepareMeal(meal);
-      return inCurrentDiary(db, "BEGIN IMMEDIATE", () => {
-        requireUnshadowedDiary(db);
-        if (db.get("SELECT 1 FROM main.edo_sync_binding LIMIT 1")) return false;
-        const current = readMeal(db, prepared.id);
-        if (!current || JSON.stringify(prepareMeal(current)) !== JSON.stringify(prepared)) {
-          return false;
+    undoAddedMeal: (undo) => {
+      const entry = latest;
+      if (!entry || entry.undo !== undo) return false;
+      let attempted = false;
+      try {
+        const removed = inCurrentDiary(db, "BEGIN IMMEDIATE", () => {
+          requireUnshadowedDiary(db);
+          const { local, external } = diaryWriteStamp(db);
+          if (entry.stamp.local !== local || entry.stamp.external !== external) return false;
+          if (db.get("SELECT 1 FROM main.edo_sync_binding LIMIT 1")) return false;
+          if (!matchingMeal(db, entry.meal)) return false;
+          attempted = true;
+          db.run("DELETE FROM main.diary_meals WHERE id = ?", entry.meal.id);
+          if (db.get("SELECT changes() AS removed")?.removed !== 1) {
+            throw new Error("Could not remove the added meal");
+          }
+          return true;
+        });
+        latest = null;
+        return removed;
+      } catch (error) {
+        if (attempted) {
+          try {
+            // SQLite counts rolled-back local changes. A new transaction proves the old one ended.
+            entry.stamp.local = inCurrentDiary(db, "BEGIN", () => diaryWriteStamp(db).local);
+          } catch {
+            // Keep the original error and the original stamp if the connection cannot be read.
+          }
         }
-        db.run("DELETE FROM main.diary_meals WHERE id = ?", prepared.id);
-        return db.get("SELECT changes() AS removed")?.removed === 1;
-      });
+        throw error;
+      }
     },
     sync: {
       journal,

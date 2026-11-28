@@ -1,6 +1,7 @@
 export {
   type DiaryMeal,
   type DiaryStore,
+  type MealUndo,
   type OpenDiaryOptions,
   openDiary,
   type PrivateArchiveStore,
