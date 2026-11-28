@@ -247,6 +247,7 @@ export function TodayScreen({
             {feedback}
           </Text>
           <Pressable
+            accessibilityLabel={t.undo}
             accessibilityRole="button"
             onPress={onUndo}
             style={({ pressed }) => [local.snackbarAction, pressed && styles.pressed]}
