@@ -25,7 +25,7 @@ import {
   type SyncWireError,
   syncScope,
 } from "@edo/contract";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { applyRecordContent } from "../src/record-projection.ts";
 import {
   InvalidSyncContent,
@@ -1166,6 +1166,259 @@ test("pages only live meals for the captured day and keeps the exact account sco
   expect(() => store.readMealDay(account, "2026-11-31")).toThrow("Invalid captured meal day");
   expect(readFileSync(filename)).toEqual(before);
 });
+
+test("totals captured meal pages at one exact account revision", () => {
+  using store = openSyncStore(filename);
+  const day = "2026-11-04";
+  const alpha = sessionFor(store.createAccount("alpha", "lineage-alpha"));
+  const upper = sessionFor(store.createAccount("ALPHA", "lineage-upper"));
+  const meals = Array.from({ length: 11 }, (_, index) => capturedMealForDay(`total-${index}`));
+
+  expect(
+    push(store, alpha, ...meals.map((meal) => put(meal.id, meal.id, null, meal))).results,
+  ).toHaveLength(11);
+  expect(
+    push(
+      store,
+      alpha,
+      remove("total-1", "deleted-total", 2),
+      put("total-3", "moved-total", 4, capturedMealForDay("total-3", "2026-11-05")),
+    ).results,
+  ).toMatchObject([{ status: "accepted" }, { status: "accepted" }]);
+  expect(
+    push(store, upper, put("total-0", "upper-total", null, capturedMealForDay("total-0"))).results,
+  ).toMatchObject([{ status: "accepted" }]);
+  const before = readFileSync(filename);
+
+  const first = store.readMealDayTotalsPage("alpha", day);
+  if (!first?.next) throw new Error("Expected another page");
+  const cursor = first.next;
+  expect(first).toMatchObject({
+    revision: 13,
+    mealCount: 8,
+    itemCount: 8,
+    pageTotals: {
+      kcal: 609,
+      proteinG: 0,
+      availableCarbohydratesG: null,
+      fatG: 6,
+      fiberG: 16,
+    },
+  });
+  expect(store.readMealDayTotalsPage("alpha", day, cursor)).toEqual({
+    revision: 13,
+    mealCount: 1,
+    itemCount: 1,
+    pageTotals: capturedMealNutrients,
+    next: null,
+  });
+  expect(store.readMealDayTotalsPage("ALPHA", day)).toEqual({
+    revision: 1,
+    mealCount: 1,
+    itemCount: 1,
+    pageTotals: capturedMealNutrients,
+    next: null,
+  });
+  expect(() => store.readMealDayTotalsPage("ALPHA", day, cursor)).toThrow("Stale meal day cursor");
+  expect(store.readMealDayTotalsPage("alpha", "2026-11-06")).toEqual({
+    revision: 13,
+    mealCount: 0,
+    itemCount: 0,
+    pageTotals: { kcal: 0, proteinG: 0, availableCarbohydratesG: 0, fatG: 0, fiberG: 0 },
+    next: null,
+  });
+  expect(store.readMealDayTotalsPage("Alpha", day)).toBeNull();
+  expect(() => store.readMealDayTotalsPage("alpha", "2026-11-31")).toThrow(
+    "Invalid captured meal day",
+  );
+  expect(readFileSync(filename)).toEqual(before);
+  expect(push(store, alpha, remove("total-0", "deleted-after-page", 1)).results).toMatchObject([
+    { status: "accepted" },
+  ]);
+  expect(() => store.readMealDayTotalsPage("alpha", day, cursor)).toThrow("Stale meal day cursor");
+});
+
+test("daily subtotal pages can reach a captured day beyond a long account history", () => {
+  using store = openSyncStore(filename);
+  const day = "2026-11-04";
+  const alpha = sessionFor(store.createAccount("alpha", "lineage-alpha"));
+  for (let batch = 0; batch < 16; batch += 1) {
+    const many = Array.from({ length: 64 }, (_, index): Submission => {
+      const id = `weight-${batch}-${index}`;
+      return {
+        kind: "weigh-in",
+        op: "put",
+        id,
+        submissionId: id,
+        baseRevision: null,
+        content: { id, localDay: "2026-11-03", occurredAt: 1, kg: 78.5 },
+      };
+    });
+    expect(push(store, alpha, ...many).results.every(({ status }) => status === "accepted")).toBe(
+      true,
+    );
+  }
+  const included = capturedMealForDay("known-meal");
+  expect(push(store, alpha, put(included.id, "known-put", null, included)).results).toMatchObject([
+    { status: "accepted" },
+  ]);
+
+  let page = store.readMealDayTotalsPage("alpha", day);
+  for (let pageIndex = 0; pageIndex < 32; pageIndex += 1) {
+    if (!page?.next) throw new Error("Expected a continuation for the account history");
+    expect(page.itemCount).toBe(0);
+    expect(page.next.afterRevision).toBe(32 * (pageIndex + 1));
+    page = store.readMealDayTotalsPage("alpha", day, page.next);
+  }
+  expect(page).toEqual({
+    revision: 1025,
+    mealCount: 1,
+    itemCount: 1,
+    pageTotals: capturedMealNutrients,
+    next: null,
+  });
+});
+
+test("daily subtotal pages count bytes of records from other captured days before opening them", () => {
+  using store = openSyncStore(filename);
+  const day = "2026-11-04";
+  const alpha = sessionFor(store.createAccount("alpha", "lineage-alpha"));
+  const included = capturedMealForDay("visible-meal");
+  expect(push(store, alpha, put(included.id, "visible-put", null, included)).results).toMatchObject(
+    [{ status: "accepted" }],
+  );
+
+  const opaque = "x".repeat(950_000);
+  for (let index = 0; index < 9; index += 1) {
+    const id = `large-other-day-${index}`;
+    const meal = { ...capturedMealForDay(id, "2026-11-05"), opaque };
+    expect(push(store, alpha, put(id, id, null, meal)).results).toMatchObject([
+      { status: "accepted" },
+    ]);
+  }
+
+  expect(store.readMealDay("alpha", day)?.meals).toHaveLength(1);
+  const first = store.readMealDayTotalsPage("alpha", day);
+  if (!first?.next) throw new Error("Expected a continuation at the byte limit");
+  expect(first.next.afterRevision).toBe(9);
+  expect(first.pageTotals).toEqual(capturedMealNutrients);
+  expect(store.readMealDayTotalsPage("alpha", day, first.next)).toMatchObject({
+    revision: 10,
+    mealCount: 0,
+    itemCount: 0,
+    next: null,
+  });
+});
+
+test("daily subtotal pages charge both copies of stored tombstone IDs", () => {
+  using store = openSyncStore(filename, { applyContent: applyRecordContent });
+  const day = "2026-11-04";
+  const alpha = sessionFor(store.createAccount("alpha", "lineage-alpha"));
+  for (let index = 0; index < 7; index += 1) {
+    const id = `tombstone-${index}`.padEnd(640 * 1024, "x");
+    expect(push(store, alpha, remove(id, `deleted-${index}`, null)).results).toMatchObject([
+      { status: "accepted" },
+    ]);
+  }
+
+  const first = store.readMealDayTotalsPage("alpha", day);
+  if (!first?.next) throw new Error("Expected a continuation at the tombstone byte limit");
+  expect(first.next.afterRevision).toBe(6);
+  expect(first.itemCount).toBe(0);
+  expect(store.readMealDayTotalsPage("alpha", day, first.next)).toMatchObject({
+    revision: 7,
+    itemCount: 0,
+    next: null,
+  });
+});
+
+test("daily subtotal pages distinguish arithmetic overflow from invalid snapshots", () => {
+  using store = openSyncStore(filename, { applyContent: applyRecordContent });
+  const day = "2026-11-04";
+  const alpha = sessionFor(store.createAccount("alpha", "lineage-alpha"));
+  for (const id of ["large-amount-a", "large-amount-b"]) {
+    const captured = capturedMealForDay(id);
+    const item = captured.items[0];
+    if (!item) throw new Error("Expected a captured item");
+    const content = {
+      ...captured,
+      items: [{ ...item, nutrients: { ...item.nutrients, kcal: 1e308 } }],
+    };
+    expect(push(store, alpha, put(id, id, null, content)).results).toMatchObject([
+      { status: "accepted" },
+    ]);
+  }
+  expect(store.readMealDayTotalsPage("alpha", day)).toEqual({
+    revision: 2,
+    mealCount: 2,
+    itemCount: 2,
+    pageTotals: null,
+    next: null,
+  });
+});
+
+test.each(["revision", "identity"] as const)(
+  "rejects a duplicate %s without reading uncharged stored bytes",
+  (collision) => {
+    using store = openSyncStore(filename);
+    store.createAccount("alpha", "lineage-alpha");
+    using fixture = new DatabaseSync(filename, { enableForeignKeyConstraints: false });
+    fixture.exec(`
+      UPDATE main.sync_accounts SET revision = 6 WHERE account_binding = 'alpha';
+      ALTER TABLE main.sync_records RENAME TO original_records;
+      CREATE TABLE main.sync_records (
+        account_binding TEXT, revision INTEGER, kind TEXT, record_id TEXT, content TEXT
+      ) STRICT;
+    `);
+    const insert = fixture.prepare(
+      "INSERT INTO main.sync_records VALUES ('alpha', ?, 'meal', ?, ?)",
+    );
+    for (let revision = 1; revision <= 4; revision += 1) {
+      insert.run(revision, String(revision).padEnd(maxSyncEnvelopeBytes - 1, "x"), null);
+    }
+    insert.run(5, "s", null);
+    if (collision === "revision") {
+      insert.run(5, "y".repeat(maxSyncEnvelopeBytes - 1), null);
+    } else {
+      insert.run(6, "s", JSON.stringify({ extra: "x".repeat(maxSyncEnvelopeBytes - 32) }));
+    }
+
+    type Statement = ReturnType<DatabaseSync["prepare"]>;
+    const prototype: Statement = Object.getPrototypeOf(insert);
+    const originalAll = prototype.all;
+    const originalGet = prototype.get;
+    let storedBytes = 0;
+    function charge(row: Record<string, unknown> | undefined) {
+      for (const column of ["meal_id", "record_id", "content"]) {
+        const value = row?.[column];
+        if (typeof value === "string") storedBytes += Buffer.byteLength(value);
+        if (value instanceof Uint8Array) storedBytes += value.byteLength;
+      }
+    }
+    using _allRows = vi.spyOn(prototype, "all").mockImplementation(function (
+      this: Statement,
+      ...args: Parameters<Statement["all"]>
+    ) {
+      const rows = Reflect.apply(originalAll, this, args) as ReturnType<Statement["all"]>;
+      for (const row of rows) charge(row);
+      return rows;
+    });
+    using _singleRow = vi.spyOn(prototype, "get").mockImplementation(function (
+      this: Statement,
+      ...args: Parameters<Statement["get"]>
+    ) {
+      const row = Reflect.apply(originalGet, this, args) as ReturnType<Statement["get"]>;
+      charge(row);
+      return row;
+    });
+
+    expect(() => store.readMealDayTotalsPage("alpha", "2026-11-04")).toThrow(
+      /^Invalid stored meal day$/,
+    );
+    expect(storedBytes).toBeGreaterThanOrEqual(8 * (maxSyncEnvelopeBytes - 1));
+    expect(storedBytes).toBeLessThanOrEqual(8 * maxSyncEnvelopeBytes);
+  },
+);
 
 test("continues after an empty bounded scan and invalidates continuation after an account edit", () => {
   using store = openSyncStore(filename);

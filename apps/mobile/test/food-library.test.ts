@@ -1,5 +1,10 @@
 import { expect, test } from "vitest";
-import { matchLibraryName } from "../src/food-library.ts";
+import { libraryFoodReference, matchLibraryName } from "../src/food-library.ts";
+
+const drink = {
+  basis: "per-100-ml",
+  nutrients: { kcal: 41, proteinG: 2, availableCarbohydratesG: 6, fatG: 1, fiberG: null },
+} as const;
 
 test("matches accent-insensitive library names with search terms in any order", () => {
   const matches = matchLibraryName("  MUS apfel ", "de-DE");
@@ -17,4 +22,38 @@ test("keeps the complete library visible without a search term", () => {
 test("matches German sharp s and its uppercase expansion", () => {
   expect(matchLibraryName("WEISSBROT", "de-DE")?.("Weißbrot")).toBe(true);
   expect(matchLibraryName("weiß", "de-DE")?.("WEISSBROT")).toBe(true);
+});
+
+test("shows energy for the saved measurement and keeps unknown energy unknown", () => {
+  const measure = { amount: 250, unit: "ml" } as const;
+
+  expect(libraryFoodReference({ ...drink, portionSize: measure })).toEqual({
+    measure,
+    kcal: 103,
+  });
+  expect(
+    libraryFoodReference({
+      ...drink,
+      portionSize: measure,
+      nutrients: { ...drink.nutrients, kcal: null },
+    }),
+  ).toEqual({ measure, kcal: null });
+});
+
+test("rounds a displayed serving consistently with Food Detail at a floating-point midpoint", () => {
+  const measure = { amount: 58, unit: "g" } as const;
+  expect(
+    libraryFoodReference({
+      basis: "per-100-g",
+      nutrients: { ...drink.nutrients, kcal: 25 },
+      portionSize: measure,
+    }),
+  ).toEqual({ measure, kcal: 15 });
+});
+
+test("keeps the stored basis and energy for an incompatible historical measurement", () => {
+  expect(libraryFoodReference({ ...drink, portionSize: { amount: 250, unit: "g" } })).toEqual({
+    measure: null,
+    kcal: 41,
+  });
 });

@@ -105,6 +105,7 @@ export function BarcodeScreen({
     cameraSession.current = session;
     setOpening(true);
     setCameraError(null);
+    setFocusManual(false);
     Keyboard.dismiss();
     try {
       const { Camera, CameraView } = await import("expo-camera");
@@ -171,51 +172,62 @@ export function BarcodeScreen({
               submit(data, type === "upc_e");
           }}
           onMountError={() => {
-            if (cameraSession.current !== preview.session) return;
+            if (cameraSession.current !== preview.session || !foregroundRef.current) return;
             closeCamera();
             setCameraError("unavailable");
           }}
         />
-        <View style={local.cameraHeader}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t.back}
-            onPress={back}
-            style={({ pressed }) => [local.cameraIcon, pressed && styles.pressed]}
-          >
-            <Text style={local.cameraGlyph}>×</Text>
-          </Pressable>
-          <View style={local.cameraTitle}>
-            <Text accessibilityRole="header" style={styles.title}>
-              {t.scanBarcode}
-            </Text>
-            <Text style={styles.meta}>{date}</Text>
+        <View style={local.cameraBefore}>
+          <View style={local.cameraHeader}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t.back}
+              onPress={back}
+              style={({ pressed }) => [local.cameraIcon, pressed && styles.pressed]}
+            >
+              <Text style={local.cameraGlyph}>×</Text>
+            </Pressable>
+            <View style={local.cameraTitle}>
+              <Text accessibilityRole="header" style={styles.title}>
+                {t.scanBarcode}
+              </Text>
+              <Text style={styles.meta}>{date}</Text>
+            </View>
+            <Pressable
+              accessibilityRole="switch"
+              accessibilityLabel={t.barcodeTorch}
+              accessibilityState={{ checked: torch, disabled: !cameraReady }}
+              disabled={!cameraReady}
+              onPress={() => setTorch((enabled) => !enabled)}
+              style={({ pressed }) => [
+                local.cameraIcon,
+                torch && local.cameraIconActive,
+                !cameraReady && styles.faded,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={[local.cameraGlyph, torch && styles.actionText]}>ϟ</Text>
+            </Pressable>
           </View>
-          <Pressable
-            accessibilityRole="switch"
-            accessibilityLabel={t.barcodeTorch}
-            accessibilityState={{ checked: torch, disabled: !cameraReady }}
-            disabled={!cameraReady}
-            onPress={() => setTorch((enabled) => !enabled)}
-            style={({ pressed }) => [
-              local.cameraIcon,
-              torch && local.cameraIconActive,
-              !cameraReady && styles.faded,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Text style={[local.cameraGlyph, torch && styles.actionText]}>ϟ</Text>
-          </Pressable>
-        </View>
-        <View style={local.cameraGuide}>
           <Text style={[styles.title, local.guideLabel]}>{t.barcodeCameraGuide}</Text>
-          <View importantForAccessibility="no" pointerEvents="none" style={local.reticle}>
+        </View>
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          pointerEvents="none"
+          style={local.reticleRow}
+        >
+          <View style={local.scrimSide} />
+          <View style={local.reticle}>
             <View style={[local.reticleCorner, local.topLeft]} />
             <View style={[local.reticleCorner, local.topRight]} />
             <View style={[local.reticleCorner, local.bottomLeft]} />
             <View style={[local.reticleCorner, local.bottomRight]} />
             <View style={local.scanLine} />
           </View>
+          <View style={local.scrimSide} />
+        </View>
+        <View style={local.cameraAfter}>
           <Pressable
             accessibilityRole="button"
             onPress={() => {
@@ -425,23 +437,30 @@ const local = StyleSheet.create({
     paddingVertical: 7,
     backgroundColor: "#141517E6",
   },
-  cameraGuide: {
+  cameraBefore: {
+    flex: 1.8,
+    justifyContent: "space-between",
+    paddingBottom: 10,
+    backgroundColor: "#08090A80",
+  },
+  cameraAfter: {
     flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 16,
-    paddingBottom: "15%",
-    gap: 12,
+    paddingTop: 16,
+    backgroundColor: "#08090A80",
   },
   guideLabel: {
+    alignSelf: "center",
+    maxWidth: "90%",
     textAlign: "center",
     borderRadius: 22,
     backgroundColor: "#141517E6",
     paddingHorizontal: 14,
     paddingVertical: 8,
   },
+  reticleRow: { flexDirection: "row" },
+  scrimSide: { flex: 1, backgroundColor: "#08090A80" },
   reticle: {
-    width: "68%",
+    width: "60%",
     maxWidth: 260,
     aspectRatio: 1.67,
     justifyContent: "center",
@@ -465,6 +484,8 @@ const local = StyleSheet.create({
   },
   scanLine: { height: 3, marginHorizontal: 14, borderRadius: 2, backgroundColor: colors.accent },
   cameraManual: {
+    alignSelf: "center",
+    maxWidth: "90%",
     minHeight: 44,
     alignItems: "center",
     justifyContent: "center",

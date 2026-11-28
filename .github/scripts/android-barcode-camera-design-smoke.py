@@ -92,6 +92,11 @@ def camera_absent():
     ), "The camera screen is still active"
 
 
+def vertical_center(node):
+    _, top, _, bottom = map(int, re.findall(r"\d+", node.attrib["bounds"]))
+    return (top + bottom) / 2
+
+
 adb("shell", "wm", "size", "780x1688")
 adb("shell", "wm", "density", "320")
 adb("shell", "cmd", "connectivity", "airplane-mode", "enable")
@@ -101,7 +106,11 @@ app_locale("en-US")
 start()
 assert_offline()
 tap("Scan barcode")
-find("Point at the barcode")
+guide_y = vertical_center(find("Point at the barcode"))
+manual_y = vertical_center(find("Type the number"))
+assert 0.43 < guide_y / 1688 < 0.57, f"Guide was at y={guide_y}"
+assert 0.64 < manual_y / 1688 < 0.82, f"Manual fallback was at y={manual_y}"
+print(f"Camera guide center: {guide_y / 1688:.1%}; manual fallback: {manual_y / 1688:.1%}")
 wait_state("Flashlight", "enabled", "true")
 wait_state("Flashlight", "checked", "false")
 tap("Flashlight")
