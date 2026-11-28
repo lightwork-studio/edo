@@ -1,5 +1,7 @@
+import { execFile } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import type { CatalogDatabase } from "@edo/catalog-import/bls-search";
 import { expect, test } from "vitest";
 import { resolveBlsMealDraft } from "../src/bls-meal-draft.ts";
@@ -83,20 +85,18 @@ test("keeps ambiguous food choices bounded and distinguishes an unavailable cata
   ]);
 });
 
-test("preserves the text of bounded multilingual names sliced from a larger input", async () => {
-  const prefix = "synthetic context ".repeat(4096);
-  const name = "Cre\u0300me d’avoine";
-  const transcript = `${prefix}  ${name}  ${prefix}`;
-  const nameSlice = transcript.slice(prefix.length, prefix.length + name.length + 4);
-  const db: CatalogDatabase = {
-    async getAllAsync() {
-      return [];
-    },
-  };
-  await expect(
-    resolveBlsMealDraft(db, [{ name: nameSlice, portion: null, confidence: 0.5 }], "de"),
-  ).resolves.toEqual([{ name, portion: null, confidence: 0.5, catalog: { state: "no-match" } }]);
-});
+test("keeps the extracted name without retaining the source during or after a catalog lookup", async () => {
+  const fixture = fileURLToPath(new URL("./fixtures/bls-draft-retention.ts", import.meta.url));
+  const { stdout } = await promisify(execFile)(process.execPath, ["--expose-gc", fixture], {
+    env: {},
+    timeout: 15_000,
+  });
+  expect(JSON.parse(stdout)).toEqual({
+    pendingTranscriptRetained: false,
+    completedTranscriptRetained: false,
+    exactName: true,
+  });
+}, 20_000);
 
 test("validates the entire extraction before issuing any catalog queries", async () => {
   let lookups = 0;
