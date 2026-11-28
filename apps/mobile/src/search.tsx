@@ -68,8 +68,10 @@ export function SearchScreen({
       onPress={onCreateFood}
       style={({ pressed }) => [local.createAction, pressed && styles.pressed]}
     >
-      <Text style={local.createIcon}>+</Text>
-      <Text style={local.actionLabel}>{t.createCustomFood}</Text>
+      <Text allowFontScaling={false} style={local.createIcon}>
+        +
+      </Text>
+      <Text style={[local.actionLabel, local.createLabel]}>{t.createCustomFood}</Text>
     </Pressable>
   );
 
@@ -470,6 +472,7 @@ const local = StyleSheet.create({
     borderWidth: 1,
   },
   createIcon: { color: colors.text, fontSize: 20 },
+  createLabel: { flexShrink: 1, textAlign: "center" },
   results: { padding: 16 },
   resultsFooter: { marginTop: 14 },
   groupTitle: {
