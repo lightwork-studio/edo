@@ -1,6 +1,14 @@
 import type { Food, FoodId } from "@edo/core";
 import { type ComponentRef, type ReactNode, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { foodKey } from "./favorite-foods";
 import { libraryFoodReference, orderLibraryFoods } from "./food-library";
 import type { Strings } from "./strings";
@@ -150,6 +158,8 @@ export function CustomFoodList({
   const [favoriteError, setFavoriteError] = useState(false);
   const [sort, setSort] = useState<"usage" | "name">("usage");
   const [sortOpen, setSortOpen] = useState(false);
+  const { width, fontScale } = useWindowDimensions();
+  const stackedSort = width < 350 || fontScale > 1.2;
   const usage = browse?.usage ?? null;
   const ordered = foods && orderLibraryFoods(foods, locale, sort === "usage" ? usage : null, match);
   const custom = (
@@ -168,8 +178,8 @@ export function CustomFoodList({
           <Notice text={t.libraryUsageError} action={{ label: t.retry, onPress: onRetry }} />
         ) : (
           <>
-            <View style={[styles.row, local.sortLine]}>
-              <View style={styles.stretch}>
+            <View style={[styles.row, local.sortLine, stackedSort && local.stackedSortLine]}>
+              <View style={!stackedSort && styles.stretch}>
                 <Text style={styles.meta}>
                   {t.libraryFoodCount(ordered.length, displayNumber(ordered.length, locale))}
                 </Text>
@@ -181,7 +191,7 @@ export function CustomFoodList({
                   sort === "usage" ? t.libraryMostUsed : t.libraryByName,
                 )}
                 accessibilityState={{ expanded: sortOpen }}
-                style={styles.action}
+                style={[styles.action, stackedSort && local.stackedSortButton]}
                 onPress={() => setSortOpen((open) => !open)}
               >
                 <Text style={styles.actionText}>
@@ -375,6 +385,8 @@ export function CustomFoodList({
 
 const local = StyleSheet.create({
   sortLine: { justifyContent: "space-between", gap: 8 },
+  stackedSortLine: { flexDirection: "column", alignItems: "stretch", gap: 2 },
+  stackedSortButton: { alignSelf: "flex-end", maxWidth: "100%" },
   sortOptions: { flexDirection: "row", justifyContent: "flex-end", flexWrap: "wrap", gap: 8 },
   libraryCard: { borderRadius: 18, padding: 12, gap: 6 },
   librarySummary: { minHeight: 44, flexWrap: "wrap", justifyContent: "space-between" },
