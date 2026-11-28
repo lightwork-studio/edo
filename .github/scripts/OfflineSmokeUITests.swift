@@ -6,7 +6,7 @@ final class OfflineSmokeUITests: XCTestCase {
     func testLogCaptionAtMaximumTextSize() throws {
         continueAfterFailure = false
         launch(language: "de", locale: "de_DE")
-        let log = try element("Erfassen", tappable: true)
+        let log = try element("Neu", tappable: true)
         XCTAssertGreaterThanOrEqual(log.frame.width, 44, app.debugDescription)
         XCTAssertGreaterThan(log.frame.height, 83, app.debugDescription)
         XCTAssertLessThan(log.frame.height, 125, app.debugDescription)
