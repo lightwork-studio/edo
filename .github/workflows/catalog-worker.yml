@@ -1,0 +1,99 @@
+name: Deploy Edo catalog Worker
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'lightwork-studio/edo' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      sha: ${{ steps.target.outputs.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .node-version
+      - name: Verify the exact checked main revision
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node apps/catalog-edge/deploy-revision.ts
+
+  deploy:
+    needs: verify
+    if: needs.verify.outputs.sha != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: catalog-worker-production
+    concurrency:
+      group: edo-catalog-worker-production
+      queue: max
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: vars.EDO_CATALOG_WORKER_DEPLOY_ENABLED == 'true'
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        if: vars.EDO_CATALOG_WORKER_DEPLOY_ENABLED == 'true'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: vars.EDO_CATALOG_WORKER_DEPLOY_ENABLED == 'true'
+        with:
+          node-version-file: .node-version
+      - name: Check that this commit is still current
+        id: checked
+        if: vars.EDO_CATALOG_WORKER_DEPLOY_ENABLED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ needs.verify.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET"
+          tip="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          if [ "$tip" = "$TARGET" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "A newer main revision is available. Skipping this deployment."
+          fi
+      # Wrangler and its dependencies come from the lockfile. They install without
+      # lifecycle scripts in a step that has no release credentials in its environment.
+      - name: Install locked dependencies
+        if: steps.checked.outputs.ready == 'true'
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Upload catalog Worker version
+        if: steps.checked.outputs.ready == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.EDO_CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.EDO_CATALOG_WORKER_DEPLOY_TOKEN }}
+          TARGET: ${{ needs.verify.outputs.sha }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.ndjson
+        run: |
+          set -euo pipefail
+          : "${CLOUDFLARE_ACCOUNT_ID:?Set the production account ID before enabling deployment}"
+          : "${CLOUDFLARE_API_TOKEN:?Install the scoped Worker deploy token before enabling deployment}"
+          node node_modules/wrangler/bin/wrangler.js versions upload --config apps/catalog-edge/wrangler.jsonc --env="" \
+            --tag "gha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --message "main $TARGET"
+      # The final main check and the activation request run back to back in one process.
+      - name: Activate the version if its commit is still main
+        if: steps.checked.outputs.ready == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.EDO_CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.EDO_CATALOG_WORKER_DEPLOY_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ needs.verify.outputs.sha }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.ndjson
+        run: node apps/catalog-edge/deploy-revision.ts activate
