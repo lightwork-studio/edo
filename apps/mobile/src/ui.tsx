@@ -223,19 +223,19 @@ export function TargetRing({
   color,
   fraction,
   baseline,
+  overflow,
   children,
 }: {
   size: number;
   color: string;
   fraction: number | undefined;
   baseline?: number;
+  overflow?: { fraction: number; baseline: number };
   children: ReactNode;
 }) {
   const segmented = baseline !== undefined;
   const rim = segmented ? 6 : size >= 100 ? 13 : size >= 40 ? 4 : 3;
   const circle = { width: size, height: size, borderRadius: size / 2, borderWidth: rim };
-  const amount = fraction ?? 0;
-  const start = Math.min(baseline ?? 0, amount);
   return (
     <View style={[ringStyles.shell, { width: size, height: size }]}>
       <View
@@ -244,20 +244,66 @@ export function TargetRing({
         style={StyleSheet.absoluteFill}
       >
         <View style={[circle, ringStyles.paint, { borderColor: colors.field }]} />
-        {start > 0 && <TargetArc size={size} rim={rim} color={color} amount={start} dim />}
-        {amount > start && (
-          <TargetArc
-            size={size}
-            rim={rim}
-            color={color}
-            amount={amount - start}
-            start={start}
-            rounded={!segmented}
-          />
+        <TargetSegments
+          size={size}
+          rim={rim}
+          color={color}
+          amount={fraction ?? 0}
+          baseline={baseline}
+        />
+        {overflow && (
+          <>
+            <TargetArc
+              size={size}
+              rim={rim + 2}
+              color={colors.surface}
+              amount={overflow.fraction}
+            />
+            <View style={ringStyles.overflow}>
+              <TargetSegments
+                size={size - 2}
+                rim={rim - 2}
+                color={color}
+                amount={overflow.fraction}
+                baseline={overflow.baseline}
+              />
+            </View>
+          </>
         )}
       </View>
       {children}
     </View>
+  );
+}
+
+function TargetSegments({
+  size,
+  rim,
+  color,
+  amount,
+  baseline,
+}: {
+  size: number;
+  rim: number;
+  color: string;
+  amount: number;
+  baseline?: number;
+}) {
+  const start = Math.min(baseline ?? 0, amount);
+  return (
+    <>
+      {start > 0 && <TargetArc size={size} rim={rim} color={color} amount={start} dim />}
+      {amount > start && (
+        <TargetArc
+          size={size}
+          rim={rim}
+          color={color}
+          amount={amount - start}
+          start={start}
+          rounded={baseline === undefined}
+        />
+      )}
+    </>
   );
 }
 
@@ -332,6 +378,7 @@ function TargetArc({
 const ringStyles = StyleSheet.create({
   shell: { alignItems: "center", justifyContent: "center", padding: 3 },
   paint: { position: "absolute", top: 0, left: 0, borderColor: "transparent" },
+  overflow: { position: "absolute", top: 1, left: 1, right: 1, bottom: 1 },
   clip: { position: "absolute", top: 0, overflow: "hidden" },
   cap: { position: "absolute", top: 0 },
 });
