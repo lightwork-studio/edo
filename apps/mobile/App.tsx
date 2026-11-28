@@ -79,7 +79,7 @@ import { recentDiaryFoods } from "./src/recent-foods";
 import { RecipeEditor } from "./src/recipe-editor";
 import { RecipeList } from "./src/recipe-list";
 import { SavedMealEditor, SavedMealList } from "./src/saved-meals";
-import { SearchScreen } from "./src/search";
+import { type SearchScope, SearchScreen } from "./src/search";
 import { appLocale, type Language, strings } from "./src/strings";
 import { SyncBlockerNotice, SyncBlockerScreen } from "./src/sync-blocker-screen";
 import { syncBlockerNotice } from "./src/sync-blockers";
@@ -92,7 +92,7 @@ import { WeighInScreen } from "./src/weigh-in";
 type LocalDiary = Awaited<ReturnType<typeof openLocalDiary>>;
 type SearchContext = EntryTime & {
   query: string;
-  recentOnly?: boolean;
+  scope?: SearchScope;
   fromFoodsTab?: boolean;
   returnToTab?: HomeTab;
 };
@@ -227,7 +227,8 @@ function DiaryApp({
   const packagedCache = useDatabase(openLocalPackagedCache, false);
   const t = strings[language];
   const { diary } = connection;
-  const recentSearchOpen = route.kind === "search" && route.recentOnly;
+  const searchScope = route.kind === "search" ? (route.scope ?? "all") : null;
+  const recentSearchOpen = searchScope === "recent";
   // biome-ignore lint/correctness/useExhaustiveDependencies: A committed write or retry invalidates the SQLite read.
   const recentFoods = useMemo(() => {
     if (!recentSearchOpen) return [];
@@ -276,18 +277,23 @@ function DiaryApp({
       return null;
     }
   }, [diary, libraryUsageOpen, today, refresh]);
-  const personalQuery = route.kind === "search" && !route.recentOnly ? route.query.trim() : "";
-  const searchPersonal = personalQuery !== "";
+  const personalQuery = route.kind === "search" && !recentSearchOpen ? route.query.trim() : "";
+  const searchSavedFoods =
+    personalQuery !== "" && (searchScope === "all" || searchScope === "my-foods");
+  const searchRecipes =
+    personalQuery !== "" && (searchScope === "all" || searchScope === "recipes");
   // biome-ignore lint/correctness/useExhaustiveDependencies: Local writes and retry invalidate the saved names.
   const personalNames = useMemo(() => {
-    let foods: SavedFoodName[] | null = null;
-    let recipes: SavedFoodName[] | null = null;
-    if (searchPersonal) {
+    let foods: SavedFoodName[] | null = searchSavedFoods ? null : [];
+    let recipes: SavedFoodName[] | null = searchRecipes ? null : [];
+    if (searchSavedFoods) {
       try {
         foods = diary.listCustomFoodNames();
       } catch {
         // A custom food read failure leaves recipes and catalog search usable.
       }
+    }
+    if (searchRecipes) {
       try {
         recipes = diary.listRecipeNames();
       } catch {
@@ -295,7 +301,7 @@ function DiaryApp({
       }
     }
     return { foods, recipes };
-  }, [diary, refresh, searchPersonal]);
+  }, [diary, refresh, searchSavedFoods, searchRecipes]);
   const personalMatches = useMemo(() => {
     const match = matchLibraryName(personalQuery, locale);
     if (!match) return { foods: [], error: false };
@@ -304,15 +310,21 @@ function DiaryApp({
     let foods: Food[] = [];
     let recipes: Food[] = [];
     let error = personalNames.foods === null || personalNames.recipes === null;
-    try {
-      foods = diary.listCustomFoods(matchingIds(personalNames.foods));
-    } catch {
-      error = true;
+    const foodIds = matchingIds(personalNames.foods);
+    const recipeIds = matchingIds(personalNames.recipes);
+    if (foodIds.length > 0) {
+      try {
+        foods = diary.listCustomFoods(foodIds);
+      } catch {
+        error = true;
+      }
     }
-    try {
-      recipes = diary.listRecipes(matchingIds(personalNames.recipes)).map(foodForRecipe);
-    } catch {
-      error = true;
+    if (recipeIds.length > 0) {
+      try {
+        recipes = diary.listRecipes(recipeIds).map(foodForRecipe);
+      } catch {
+        error = true;
+      }
     }
     return { foods: [...foods, ...recipes].filter(({ name }) => match(name)), error };
   }, [diary, locale, personalNames, personalQuery]);
@@ -425,7 +437,7 @@ function DiaryApp({
         occurredAt,
         utcOffsetMinutes,
         query,
-        recentOnly,
+        scope,
         fromCustomFoods,
         fromFoodsTab,
         returnToTab,
@@ -436,7 +448,7 @@ function DiaryApp({
         occurredAt,
         utcOffsetMinutes,
         query,
-        recentOnly,
+        scope,
         fromFoodsTab,
         returnToTab,
       };
@@ -460,8 +472,7 @@ function DiaryApp({
       route.kind === "recipe" ||
       route.kind === "quick-kcal"
     ) {
-      const { day, occurredAt, utcOffsetMinutes, query, recentOnly, fromFoodsTab, returnToTab } =
-        route;
+      const { day, occurredAt, utcOffsetMinutes, query, scope, fromFoodsTab, returnToTab } = route;
       const returnToLibrary =
         route.kind === "recipe" || (route.kind === "custom-food" && !route.fromSearch);
       setRoute({
@@ -470,7 +481,7 @@ function DiaryApp({
         occurredAt,
         utcOffsetMinutes,
         query,
-        recentOnly,
+        scope,
         fromFoodsTab,
         returnToTab,
       });
@@ -1037,21 +1048,29 @@ function DiaryApp({
         catalog={catalog.value === "error" ? "error" : (catalog.value?.db ?? null)}
         packagedCache={cachedProducts ?? null}
         query={route.query}
-        onQuery={(query) => setRoute({ ...route, query })}
-        recentOnly={route.recentOnly ?? false}
+        onQuery={(query) =>
+          setRoute((current) =>
+            current.kind === "search" && current.occurredAt === route.occurredAt
+              ? { ...current, query }
+              : current,
+          )
+        }
+        scope={route.scope ?? "all"}
         recentFoods={recentFoods}
         personalFoods={personalMatches.foods}
         personalFoodError={personalMatches.error}
         onPersonalFoodRetry={() => setRefresh((revision) => revision + 1)}
-        onRecentChange={(recentOnly) => setRoute({ ...route, recentOnly })}
+        onScopeChange={(scope) =>
+          setRoute((current) =>
+            current.kind === "search" && current.occurredAt === route.occurredAt
+              ? { ...current, scope }
+              : current,
+          )
+        }
         onRecentRetry={() => setRefresh((revision) => revision + 1)}
         onBarcode={() => {
           Keyboard.dismiss();
           setRoute({ ...route, kind: "barcode", state: { code: "", result: null } });
-        }}
-        onMyFoods={() => {
-          Keyboard.dismiss();
-          setRoute({ ...route, kind: "my-foods" });
         }}
         onCreateFood={() => {
           Keyboard.dismiss();
@@ -1110,15 +1129,8 @@ function DiaryApp({
       onSave={(portion: Portion, scanNext) => {
         saveFood(diary, route, portion, connection.newId);
         if (route.kind === "add" && route.barcode && scanNext) {
-          const {
-            day,
-            occurredAt,
-            utcOffsetMinutes,
-            query,
-            recentOnly,
-            fromFoodsTab,
-            returnToTab,
-          } = route;
+          const { day, occurredAt, utcOffsetMinutes, query, scope, fromFoodsTab, returnToTab } =
+            route;
           const {
             fromToday,
             state: { source },
@@ -1129,7 +1141,7 @@ function DiaryApp({
             occurredAt,
             utcOffsetMinutes,
             query,
-            recentOnly,
+            scope,
             fromFoodsTab,
             returnToTab,
             fromToday,

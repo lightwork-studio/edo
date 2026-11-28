@@ -22,6 +22,9 @@ import { searchCachedPackagedFoods } from "./packaged-food-search";
 import type { Language, Strings } from "./strings";
 import { colors, displayNumber, fontFace, IconButton, Notice, styles } from "./ui";
 
+const searchScopes = ["all", "recent", "my-foods", "recipes"] as const;
+export type SearchScope = (typeof searchScopes)[number];
+
 export function SearchScreen({
   t,
   locale,
@@ -30,16 +33,15 @@ export function SearchScreen({
   catalog,
   query,
   onQuery,
-  recentOnly,
+  scope,
   recentFoods,
   personalFoods,
   personalFoodError,
   onPersonalFoodRetry,
-  onRecentChange,
+  onScopeChange,
   onRecentRetry,
   packagedCache,
   onBarcode,
-  onMyFoods,
   onCreateFood,
   onQuickKcal,
   onCatalogRetry,
@@ -54,16 +56,15 @@ export function SearchScreen({
   catalog: SQLiteDatabase | "error" | null;
   query: string;
   onQuery: (query: string) => void;
-  recentOnly: boolean;
+  scope: SearchScope;
   recentFoods: readonly Food[] | null;
   personalFoods: readonly Food[];
   personalFoodError: boolean;
   onPersonalFoodRetry: () => void;
-  onRecentChange: (recentOnly: boolean) => void;
+  onScopeChange: (scope: SearchScope) => void;
   onRecentRetry: () => void;
   packagedCache: PackagedFoodCache | null;
   onBarcode: () => void;
-  onMyFoods: () => void;
   onCreateFood: () => void;
   onQuickKcal: () => void;
   onCatalogRetry: () => void;
@@ -73,6 +74,15 @@ export function SearchScreen({
 }) {
   const [credit, setCredit] = useState(false);
   const [focused, setFocused] = useState(false);
+  const recentOnly = scope === "recent";
+  const personalOnly = scope === "my-foods" || scope === "recipes";
+  const scopeLabels = {
+    all: t.searchAll,
+    recent: t.searchRecent,
+    "my-foods": t.myFoods,
+    recipes: t.recipes,
+  } satisfies Record<SearchScope, string>;
+  const trimmedQuery = query.trim();
   const { width, fontScale } = useWindowDimensions();
   // Leave enough room for the longest localized word alongside the icon.
   const stackFoodActions = width < Math.max(304, 296 * fontScale);
@@ -164,23 +174,20 @@ export function SearchScreen({
         </View>
         <View style={[styles.row, local.actions]}>
           <View accessibilityRole="tablist" style={[styles.row, local.scopes]}>
-            {([false, true] as const).map((recent) => (
+            {searchScopes.map((choice) => (
               <Pressable
-                key={recent ? "recent" : "database"}
+                key={choice}
                 accessibilityRole="tab"
-                accessibilityState={{ selected: recentOnly === recent }}
-                onPress={() => onRecentChange(recent)}
-                style={[local.source, recentOnly === recent && local.selectedScope]}
+                accessibilityState={{ selected: scope === choice }}
+                onPress={() => onScopeChange(choice)}
+                style={[local.source, scope === choice && local.selectedScope]}
               >
-                <Text style={[local.actionLabel, recentOnly === recent && local.selectedLabel]}>
-                  {recent ? t.searchRecent : t.searchAll}
+                <Text style={[local.actionLabel, scope === choice && local.selectedLabel]}>
+                  {scopeLabels[choice]}
                 </Text>
               </Pressable>
             ))}
           </View>
-          <Pressable accessibilityRole="button" style={local.source} onPress={onMyFoods}>
-            <Text style={local.actionLabel}>{t.myFoods}</Text>
-          </Pressable>
           <Pressable
             accessibilityLabel={credit ? t.closeSource : t.source}
             accessibilityRole="button"
@@ -209,6 +216,12 @@ export function SearchScreen({
           </View>
         )}
       </View>
+      {!recentOnly && personalFoodError && (
+        <Notice
+          text={t.searchPersonalError}
+          action={{ label: t.retry, onPress: onPersonalFoodRetry }}
+        />
+      )}
       {recentOnly ? (
         recentFoods === null ? (
           <>
@@ -229,14 +242,23 @@ export function SearchScreen({
             footer={foodActions}
           />
         )
+      ) : personalOnly ? (
+        trimmedQuery ? (
+          <FoodResults
+            key={`${scope}:${trimmedQuery}`}
+            foods={personalFoods}
+            heading={scopeLabels[scope]}
+            empty={personalFoodError ? undefined : t.noResults}
+            t={t}
+            locale={locale}
+            onPick={onPick}
+            footer={foodActions}
+          />
+        ) : (
+          standaloneActions
+        )
       ) : (
         <>
-          {personalFoodError && (
-            <Notice
-              text={t.searchPersonalError}
-              action={{ label: t.retry, onPress: onPersonalFoodRetry }}
-            />
-          )}
           {catalog === null && <Notice text={t.loading} pending />}
           {catalog === "error" && (
             <Notice text={t.catalogError} action={{ label: t.retry, onPress: onCatalogRetry }} />
@@ -248,14 +270,14 @@ export function SearchScreen({
               t={t}
               locale={locale}
               language={language}
-              query={query.trim()}
+              query={trimmedQuery}
               personalFoods={personalFoods}
               onPick={onPick}
               footer={foodActions}
             />
           ) : personalFoods.length > 0 ? (
             <FoodResults
-              key={query.trim()}
+              key={trimmedQuery}
               foods={[]}
               personalFoods={personalFoods}
               heading={t.databaseFoods}
