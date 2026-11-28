@@ -5,7 +5,14 @@ import {
   type WeighIn,
 } from "@edo/core";
 import type { DiaryProgressStore, DiaryStore } from "@edo/storage";
-import { addDays, calendarDate, entryTime, localDay, totalNutrition } from "./diary-view.ts";
+import {
+  addDays,
+  calendarDate,
+  displayNumber,
+  entryTime,
+  localDay,
+  totalNutrition,
+} from "./diary-view.ts";
 
 export type ProgressRange = 7 | 30 | 90;
 
@@ -34,13 +41,16 @@ export function latestWeightReadings(weighIns: readonly WeighIn[]): WeighIn[] {
 }
 
 export function displayWeightDelta(kg: number, priorKg: number, locale: string): string {
-  const delta = kg - priorKg;
+  // Use the same rounding as the two readings displayed in the history list.
+  const displayed = (weight: number) =>
+    Number(displayNumber(weight, "en-US", 1).replaceAll(",", ""));
+  const delta = displayed(kg) - displayed(priorKg);
   const number = new Intl.NumberFormat(locale, {
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
   });
   const amount = number.format(Math.abs(delta));
-  const sign = amount === number.format(0) ? "±" : delta < 0 ? "−" : "+";
+  const sign = delta === 0 ? "±" : delta < 0 ? "−" : "+";
   return `${sign}${amount}`;
 }
 
