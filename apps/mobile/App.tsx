@@ -3,6 +3,7 @@ import {
   type Food,
   type FoodId,
   foodForRecipe,
+  type Nutrients,
   type PackagedFood,
   type Portion,
   type Recipe,
@@ -66,6 +67,7 @@ import { type MealTemplateOption, mealTemplateOptions } from "./src/meal-templat
 import { ProfileScreen } from "./src/profile";
 import { ProgressScreen } from "./src/progress";
 import { type ProgressRange, recentWeightEnd, weightWindowStart } from "./src/progress-data";
+import { recentDiaryFoods } from "./src/recent-foods";
 import { RecipeEditor } from "./src/recipe-editor";
 import { RecipeList } from "./src/recipe-list";
 import { SavedMealEditor, SavedMealList } from "./src/saved-meals";
@@ -82,6 +84,7 @@ import { WeighInScreen } from "./src/weigh-in";
 type LocalDiary = Awaited<ReturnType<typeof openLocalDiary>>;
 type SearchContext = EntryTime & {
   query: string;
+  recentOnly?: boolean;
   fromFoodsTab?: boolean;
   returnToTab?: HomeTab;
 };
@@ -209,8 +212,23 @@ function DiaryApp({
   const packagedCache = useDatabase(openLocalPackagedCache, false);
   const t = strings[language];
   const { diary } = connection;
+  const recentSearchOpen = route.kind === "search" && route.recentOnly;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A committed write or retry invalidates the SQLite read.
+  const recentFoods = useMemo(() => {
+    if (!recentSearchOpen) return [];
+    try {
+      return recentDiaryFoods(diary, today);
+    } catch {
+      return null;
+    }
+  }, [diary, recentSearchOpen, today, refresh]);
   const cachedProducts = packagedCache.value === "error" ? null : packagedCache.value?.cache;
-  const reviewFrom = route.kind === "diary" || route.kind === "progress" ? route.kind : null;
+  const reviewFrom =
+    route.kind === "progress" || route.kind === "weigh-in"
+      ? "progress"
+      : route.kind === "diary"
+        ? "diary"
+        : null;
   const syncNoticeState = useMemo(
     () => (reviewFrom ? syncBlockerNotice(diary.sync.journal) : "clear"),
     [diary, reviewFrom],
@@ -237,6 +255,7 @@ function DiaryApp({
     let foods: Food[] | null = null;
     let recipes: Recipe[] | null = null;
     let recipeFoods: Food[] | null = null;
+    let recipeNutrition: ReadonlyMap<string, Nutrients> | null = null;
     let templates: SavedMealTemplate[] | null = null;
     if (route.kind === "my-foods") {
       try {
@@ -246,7 +265,9 @@ function DiaryApp({
       }
       try {
         recipes = diary.listRecipes();
-        recipeFoods = recipes.map(foodForRecipe);
+        const prepared = recipes.map((recipe) => [recipe.id, foodForRecipe(recipe)] as const);
+        recipeFoods = prepared.map(([, food]) => food);
+        recipeNutrition = new Map(prepared.map(([id, { nutrition }]) => [id, nutrition.nutrients]));
       } catch {
         // An unavailable recipe collection should leave custom foods usable.
       }
@@ -256,7 +277,7 @@ function DiaryApp({
         // An unavailable template collection should leave other library items usable.
       }
     }
-    return { foods, recipes, recipeFoods, templates };
+    return { foods, recipes, recipeFoods, recipeNutrition, templates };
   }, [diary, route.kind, refresh]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A committed write or retry invalidates the SQLite read.
   const lastDay = useMemo(() => diaryDayLimit(diary, today), [diary, today, refresh]);
@@ -335,12 +356,21 @@ function DiaryApp({
         occurredAt,
         utcOffsetMinutes,
         query,
+        recentOnly,
         fromCustomFoods,
         fromFoodsTab,
         returnToTab,
       } = route;
       const barcode = route.kind === "add" ? route.barcode : undefined;
-      const context = { day, occurredAt, utcOffsetMinutes, query, fromFoodsTab, returnToTab };
+      const context = {
+        day,
+        occurredAt,
+        utcOffsetMinutes,
+        query,
+        recentOnly,
+        fromFoodsTab,
+        returnToTab,
+      };
       setRoute(
         barcode
           ? { ...context, ...barcode, kind: "barcode" }
@@ -360,13 +390,15 @@ function DiaryApp({
       route.kind === "custom-food" ||
       route.kind === "recipe"
     ) {
-      const { day, occurredAt, utcOffsetMinutes, query, fromFoodsTab, returnToTab } = route;
+      const { day, occurredAt, utcOffsetMinutes, query, recentOnly, fromFoodsTab, returnToTab } =
+        route;
       setRoute({
         kind: route.kind === "custom-food" || route.kind === "recipe" ? "my-foods" : "search",
         day,
         occurredAt,
         utcOffsetMinutes,
         query,
+        recentOnly,
         fromFoodsTab,
         returnToTab,
       });
@@ -497,26 +529,46 @@ function DiaryApp({
     );
   }
 
-  if (route.kind === "progress") {
+  if (route.kind === "progress" || route.kind === "weigh-in") {
     return homeTabs(
       "progress",
-      <ProgressScreen
-        diary={diary}
-        today={today}
-        locale={locale}
-        t={t}
-        range={progressRange}
-        savedDay={savedWeightDay}
-        syncNotice={syncNotice}
-        onRange={setProgressRange}
-        onBack={goBack}
-        onTargets={() => setRoute({ kind: "targets", returnTo: "progress" })}
-        onArchive={() => setRoute({ kind: "archive", returnTo: "progress" })}
-        onWeight={() => {
-          setSavedWeightDay(null);
-          setRoute({ kind: "weigh-in" });
-        }}
-      />,
+      <>
+        <ProgressScreen
+          diary={diary}
+          today={today}
+          locale={locale}
+          t={t}
+          range={progressRange}
+          savedDay={savedWeightDay}
+          syncNotice={syncNotice}
+          onRange={setProgressRange}
+          onBack={goBack}
+          onTargets={() => setRoute({ kind: "targets", returnTo: "progress" })}
+          onArchive={() => setRoute({ kind: "archive", returnTo: "progress" })}
+          onWeight={() => {
+            setSavedWeightDay(null);
+            setRoute({ kind: "weigh-in" });
+          }}
+        />
+        {route.kind === "weigh-in" && (
+          <WeighInScreen
+            today={today}
+            recent={readWeights(diary, today, 96, recentWeightEnd(today)) ?? []}
+            readWindow={(through) => readWeights(diary, through, 7)}
+            locale={locale}
+            t={t}
+            onBack={goBack}
+            onSave={(entry) => {
+              if (entry.localDay > localDay(new Date())) {
+                throw new RangeError("The weigh-in date is now in the future");
+              }
+              diary.saveWeighIn(entry);
+              setSavedWeightDay(entry.localDay);
+              setRoute({ kind: "progress" });
+            }}
+          />
+        )}
+      </>,
     );
   }
   if (route.kind === "profile") {
@@ -548,26 +600,6 @@ function DiaryApp({
         diary={diary}
         onBack={goBack}
         onImported={() => setRefresh((revision) => revision + 1)}
-      />
-    );
-  }
-  if (route.kind === "weigh-in") {
-    return (
-      <WeighInScreen
-        today={today}
-        recent={readWeights(diary, today, 96, recentWeightEnd(today)) ?? []}
-        readWindow={(through) => readWeights(diary, through, 7)}
-        locale={locale}
-        t={t}
-        onBack={goBack}
-        onSave={(entry) => {
-          if (entry.localDay > localDay(new Date())) {
-            throw new RangeError("The weigh-in date is now in the future");
-          }
-          diary.saveWeighIn(entry);
-          setSavedWeightDay(entry.localDay);
-          setRoute({ kind: "progress" });
-        }}
       />
     );
   }
@@ -672,7 +704,7 @@ function DiaryApp({
     );
   }
   if (route.kind === "my-foods") {
-    const { foods, recipes, recipeFoods, templates } = library;
+    const { foods, recipes, recipeFoods, recipeNutrition, templates } = library;
     const browse = route.fromFoodsTab
       ? {
           section: librarySection,
@@ -763,6 +795,7 @@ function DiaryApp({
             t={t}
             locale={locale}
             recipes={listedRecipes}
+            libraryNutrition={browse ? recipeNutrition : undefined}
             emptyText={browse ? (noMatches ?? t.libraryNoRecipes) : undefined}
             onCreate={() =>
               setRoute({ ...route, kind: "recipe", current: null, recipeId: randomUUID() })
@@ -878,6 +911,10 @@ function DiaryApp({
         packagedCache={cachedProducts ?? null}
         query={route.query}
         onQuery={(query) => setRoute({ ...route, query })}
+        recentOnly={route.recentOnly ?? false}
+        recentFoods={recentFoods}
+        onRecentChange={(recentOnly) => setRoute({ ...route, recentOnly })}
+        onRecentRetry={() => setRefresh((revision) => revision + 1)}
         onBarcode={() => {
           Keyboard.dismiss();
           setRoute({ ...route, kind: "barcode", state: { code: "", result: null } });
@@ -889,6 +926,10 @@ function DiaryApp({
         onCatalogRetry={catalog.retry}
         onBack={goBack}
         onPick={(food) => pickFood(route, food)}
+        onPickRecent={(food) => {
+          Keyboard.dismiss();
+          setRoute({ ...newFoodSelection(route, food), kind: "add" });
+        }}
       />
     );
   }

@@ -5,7 +5,14 @@ import {
   type WeighIn,
 } from "@edo/core";
 import type { DiaryProgressStore, DiaryStore } from "@edo/storage";
-import { addDays, calendarDate, totalNutrition } from "./diary-view.ts";
+import {
+  addDays,
+  calendarDate,
+  displayNumber,
+  entryTime,
+  localDay,
+  totalNutrition,
+} from "./diary-view.ts";
 
 export type ProgressRange = 7 | 30 | 90;
 
@@ -31,6 +38,38 @@ export function latestWeightReadings(weighIns: readonly WeighIn[]): WeighIn[] {
     if (left.id === right.id) return 0;
     return left.id < right.id ? 1 : -1;
   });
+}
+
+export function displayWeightDelta(kg: number, priorKg: number, locale: string): string {
+  // Use the same rounding as the two readings displayed in the history list.
+  const displayed = (weight: number) =>
+    Number(displayNumber(weight, "en-US", 1).replaceAll(",", ""));
+  const delta = displayed(kg) - displayed(priorKg);
+  const number = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+  const amount = number.format(Math.abs(delta));
+  const sign = delta === 0 ? "±" : delta < 0 ? "−" : "+";
+  return `${sign}${amount}`;
+}
+
+export function prepareWeighIn(
+  id: string,
+  day: string,
+  kg: number | null,
+  now: Date,
+  previous?: WeighIn | null,
+): { entry: WeighIn; error: null } | { entry: null; error: "day" | "weight" } {
+  const chosen = validWeighInDay(day, localDay(now));
+  if (!chosen) return { entry: null, error: "day" };
+  if (kg === null) return { entry: null, error: "weight" };
+  const { day: recordDay, occurredAt } = entryTime(chosen, now);
+  const entry =
+    previous?.localDay === recordDay && previous.kg === kg
+      ? previous
+      : { id, localDay: recordDay, occurredAt, kg };
+  return { entry, error: null };
 }
 
 export function weightPoints(
