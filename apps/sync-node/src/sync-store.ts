@@ -32,9 +32,9 @@ const applicationId = 0x45444f53;
 const schemaVersion = 2;
 const defaultPageSize = 100;
 const maxHistoryIdentityLength = 1024;
-const mealDayScanSize = 32;
-const mealDayPageSize = 8;
-const mealDayTotalsPageBytes = 8 * maxSyncEnvelopeBytes;
+const privateRecordScanSize = 32;
+const privateRecordPageSize = 8;
+const privateRecordPageBytes = 8 * maxSyncEnvelopeBytes;
 // Two escaped 1,024-unit IDs plus release, cursor, and JSON framing fit in this reserve.
 const pullEnvelopeReserve = 14 * 1024;
 
@@ -124,13 +124,28 @@ export interface SyncStoreOptions {
 }
 
 type CurrentMeal = DiaryMeal & { readonly revision: number };
+type CurrentWeighIn = WeighIn & { readonly revision: number };
 
-interface MealDayCursor {
+interface RecordPageCursor {
   readonly accountBinding: string;
-  readonly localDay: string;
   readonly lineage: string;
   readonly revision: number;
   readonly afterRevision: number;
+}
+
+interface MealDayCursor extends RecordPageCursor {
+  readonly localDay: string;
+}
+
+interface WeighInRangeCursor extends RecordPageCursor {
+  readonly firstDay: string;
+  readonly lastDay: string;
+}
+
+interface WeighInRangePage {
+  readonly weighIns: readonly CurrentWeighIn[];
+  readonly revision: number;
+  readonly next: WeighInRangeCursor | null;
 }
 
 interface MealDayPage {
@@ -163,7 +178,14 @@ export interface SyncStore extends Disposable {
     cursor?: MealDayCursor,
   ): MealDayTotalsPage | null;
   /** The caller supplies the account binding from its trusted access context. */
-  readWeighIn(accountBinding: string, id: string): (WeighIn & { readonly revision: number }) | null;
+  readWeighIn(accountBinding: string, id: string): CurrentWeighIn | null;
+  /** Inclusive captured local days in ascending record revision, with bounded scan sizes. */
+  readWeighInRange(
+    accountBinding: string,
+    firstDay: string,
+    lastDay: string,
+    cursor?: WeighInRangeCursor,
+  ): WeighInRangePage | null;
   push(accountBinding: string, session: NegotiatedSync, input: unknown): PushResponse;
   pull(accountBinding: string, session: NegotiatedSync, input: unknown): PullResponse;
 }
@@ -648,7 +670,7 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
       FROM matches
     `);
     currentPrivateRecord.setReadBigInts(true);
-    const privateDayAccount = db.prepare(`
+    const privatePageAccount = db.prepare(`
       SELECT revision,
         CASE WHEN typeof(lineage) = 'text' AND octet_length(lineage) <= ?
           THEN CAST(lineage AS BLOB) END AS lineage
@@ -656,31 +678,31 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
       WHERE account_binding COLLATE BINARY = ? AND typeof(account_binding) = 'text'
       LIMIT 2
     `);
-    privateDayAccount.setReadBigInts(true);
+    privatePageAccount.setReadBigInts(true);
     const privateRecordPage = db.prepare(`
       SELECT revision,
-        CASE WHEN typeof(kind) = 'text' THEN kind COLLATE BINARY = 'meal' END AS is_meal,
-        CASE WHEN ?1 = 0 AND kind COLLATE BINARY = 'meal' AND typeof(record_id) = 'text'
+        CASE WHEN typeof(kind) = 'text' THEN kind COLLATE BINARY = ?3 END AS matches_kind,
+        CASE WHEN ?1 = 0 AND kind COLLATE BINARY = ?3 AND typeof(record_id) = 'text'
           AND octet_length(record_id) <= ?2
-          THEN CAST(record_id AS BLOB) END AS meal_id,
-        CASE WHEN ?1 = 1 AND kind COLLATE BINARY = 'meal' AND typeof(record_id) = 'text'
-          THEN octet_length(record_id) END AS meal_id_bytes,
-        CASE WHEN ?1 = 1 AND kind COLLATE BINARY = 'meal'
-          THEN coalesce(octet_length(content), 0) END AS meal_content_bytes
+          THEN CAST(record_id AS BLOB) END AS matching_id,
+        CASE WHEN ?1 = 1 AND kind COLLATE BINARY = ?3 AND typeof(record_id) = 'text'
+          THEN octet_length(record_id) END AS matching_id_bytes,
+        CASE WHEN ?1 = 1 AND kind COLLATE BINARY = ?3
+          THEN coalesce(octet_length(content), 0) END AS matching_content_bytes
       FROM main.sync_records
       WHERE account_binding COLLATE BINARY = ? AND revision > ?
         AND typeof(account_binding) = 'text'
       ORDER BY revision LIMIT ?
     `);
     privateRecordPage.setReadBigInts(true);
-    const privateScannedMealId = db.prepare(`
+    const privateScannedRecordId = db.prepare(`
       SELECT CASE WHEN COUNT(*) = 1 AND typeof(MIN(record_id)) = 'text'
         AND MAX(octet_length(record_id)) = ?3
-        THEN CAST(MIN(record_id) AS BLOB) END AS meal_id
+        THEN CAST(MIN(record_id) AS BLOB) END AS matching_id
       FROM (
         SELECT record_id FROM main.sync_records
         WHERE account_binding COLLATE BINARY = ?1 AND revision = ?2
-          AND kind COLLATE BINARY = 'meal'
+          AND kind COLLATE BINARY = ?4
         LIMIT 2
       )
     `);
@@ -804,105 +826,179 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
       }
     }
 
-    function scanMealDay(
+    function readWeighIn(
       accountBinding: string,
-      localDay: string,
-      cursor?: MealDayCursor,
+      id: string,
+      expectedRevision?: number,
+      storedContentBytes?: number,
+    ): CurrentWeighIn | null {
+      const change = readCurrentRecord(
+        "weigh-in",
+        accountBinding,
+        id,
+        expectedRevision,
+        storedContentBytes,
+      );
+      if (!change) return null;
+      const { id: contentId, localDay, occurredAt, kg } = change.content;
+      if (
+        contentId !== id ||
+        !isLocalDay(localDay) ||
+        !isOccurredAt(occurredAt) ||
+        !isPositiveNumber(kg)
+      ) {
+        throw new Error("Invalid stored weigh-in");
+      }
+      return { id, revision: change.revision, localDay, occurredAt, kg };
+    }
+
+    function readPrivateRecordPage<Reading extends { readonly localDay: string }>(
+      range: { kind: CurrentReadKind; accountBinding: string; firstDay: string; lastDay: string },
+      cursor: RecordPageCursor | undefined,
+      cursorRangeMatches: boolean,
+      readRecord: (
+        accountBinding: string,
+        id: string,
+        expectedRevision: number,
+        storedContentBytes?: number,
+      ) => Reading | null,
       bytesLeft?: number,
-    ): ScannedMealDay | "stale" | null {
-      // Four bytes per code unit bounds valid lineage in all supported encodings.
-      const [account, duplicate] = privateDayAccount.all(
-        maxHistoryIdentityLength * 4,
-        accountBinding,
-      );
-      if (!account) return null;
-      if (
-        duplicate ||
-        typeof account.revision !== "bigint" ||
-        account.revision < 0n ||
-        !Number.isSafeInteger(Number(account.revision)) ||
-        !(account.lineage instanceof Uint8Array)
-      ) {
-        throw new Error("Invalid stored meal day");
+    ) {
+      const { kind, accountBinding, firstDay, lastDay } = range;
+      const label = kind === "meal" ? "meal day" : "weigh-in range";
+      if (!isLocalDay(firstDay) || !isLocalDay(lastDay) || firstDay > lastDay) {
+        throw new TypeError(`Invalid captured ${label}`);
       }
-      const lineage = textDecoder.decode(account.lineage);
-      if (!isRecordId(lineage) || lineage.length > maxHistoryIdentityLength) {
-        throw new Error("Invalid stored meal day");
+      if (!isRecordId(accountBinding) || accountBinding.length > maxHistoryIdentityLength) {
+        return null;
       }
-      const revision = Number(account.revision);
-      if (
-        cursor &&
-        (cursor.accountBinding !== accountBinding ||
-          cursor.localDay !== localDay ||
-          cursor.lineage !== lineage ||
-          cursor.revision !== revision ||
-          !Number.isSafeInteger(cursor.afterRevision) ||
-          cursor.afterRevision < 1 ||
-          cursor.afterRevision >= revision)
-      ) {
-        return "stale";
-      }
-      let afterRevision = cursor?.afterRevision ?? 0;
-      const rows = privateRecordPage.iterate(
-        bytesLeft === undefined ? 0 : 1,
-        maxStoredReadBytes,
-        accountBinding,
-        afterRevision,
-        mealDayScanSize + 1,
-      );
-      const meals: CurrentMeal[] = [];
-      let scanned = 0;
-      const continuation = (): ScannedMealDay => ({
-        meals,
-        revision,
-        next: { accountBinding, localDay, lineage, revision, afterRevision },
-      });
-      for (const row of rows) {
-        const { revision: rowRevision, is_meal, meal_id_bytes, meal_content_bytes } = row;
-        if (
-          typeof rowRevision !== "bigint" ||
-          rowRevision <= afterRevision ||
-          rowRevision > revision ||
-          (is_meal !== 0n && is_meal !== 1n)
-        ) {
-          throw new Error("Invalid stored meal day");
-        }
-        if (scanned === mealDayScanSize || meals.length === mealDayPageSize) return continuation();
-        let mealId = row.meal_id;
-        let storedContentBytes: number | undefined;
-        if (is_meal === 1n && bytesLeft !== undefined) {
-          if (
-            typeof meal_id_bytes !== "bigint" ||
-            meal_id_bytes < 1n ||
-            meal_id_bytes > maxStoredReadBytes ||
-            typeof meal_content_bytes !== "bigint" ||
-            meal_content_bytes < 0n ||
-            meal_content_bytes > maxStoredReadBytes
-          ) {
-            throw new Error("Invalid stored meal day");
+
+      function scan():
+        | {
+            records: Reading[];
+            revision: number;
+            next: RecordPageCursor | null;
           }
-          // Both the explicit ID read and the validated current-record read return the ID.
-          const readBytes = Number(2n * meal_id_bytes + meal_content_bytes);
-          if (readBytes > bytesLeft) {
-            if (scanned === 0) throw new Error("Invalid stored meal day");
+        | "stale"
+        | null {
+        // Four bytes per code unit bounds valid lineage in all supported encodings.
+        const [account, duplicate] = privatePageAccount.all(
+          maxHistoryIdentityLength * 4,
+          accountBinding,
+        );
+        if (!account) return null;
+        if (
+          duplicate ||
+          typeof account.revision !== "bigint" ||
+          account.revision < 0n ||
+          !Number.isSafeInteger(Number(account.revision)) ||
+          !(account.lineage instanceof Uint8Array)
+        ) {
+          throw new TypeError("Invalid stored account");
+        }
+        const lineage = textDecoder.decode(account.lineage);
+        if (!isRecordId(lineage) || lineage.length > maxHistoryIdentityLength) {
+          throw new TypeError("Invalid stored lineage");
+        }
+        const revision = Number(account.revision);
+        if (
+          cursor &&
+          (!cursorRangeMatches ||
+            cursor.accountBinding !== accountBinding ||
+            cursor.lineage !== lineage ||
+            cursor.revision !== revision ||
+            !Number.isSafeInteger(cursor.afterRevision) ||
+            cursor.afterRevision < 1 ||
+            cursor.afterRevision >= revision)
+        ) {
+          return "stale";
+        }
+        let afterRevision = cursor?.afterRevision ?? 0;
+        const rows = privateRecordPage.iterate(
+          bytesLeft === undefined ? 0 : 1,
+          maxStoredReadBytes,
+          kind,
+          accountBinding,
+          afterRevision,
+          privateRecordScanSize + 1,
+        );
+        const records: Reading[] = [];
+        let scanned = 0;
+        const continuation = () => ({
+          records,
+          revision,
+          next: { accountBinding, lineage, revision, afterRevision },
+        });
+        for (const row of rows) {
+          const {
+            revision: rowRevision,
+            matches_kind,
+            matching_id_bytes,
+            matching_content_bytes,
+          } = row;
+          if (
+            typeof rowRevision !== "bigint" ||
+            rowRevision <= afterRevision ||
+            rowRevision > revision ||
+            (matches_kind !== 0n && matches_kind !== 1n)
+          ) {
+            throw new TypeError("Invalid stored revision");
+          }
+          if (scanned === privateRecordScanSize || records.length === privateRecordPageSize) {
             return continuation();
           }
-          mealId = privateScannedMealId.get(accountBinding, rowRevision, meal_id_bytes)?.meal_id;
-          storedContentBytes = Number(meal_content_bytes);
-          bytesLeft -= readBytes;
+          let storedId = row.matching_id;
+          let storedContentBytes: number | undefined;
+          if (matches_kind === 1n && bytesLeft !== undefined) {
+            if (
+              typeof matching_id_bytes !== "bigint" ||
+              matching_id_bytes < 1n ||
+              matching_id_bytes > maxStoredReadBytes ||
+              typeof matching_content_bytes !== "bigint" ||
+              matching_content_bytes < 0n ||
+              matching_content_bytes > maxStoredReadBytes
+            ) {
+              throw new TypeError("Invalid stored record size");
+            }
+            // The scanned ID and the validated current-record read both return the ID.
+            const readBytes = Number(2n * matching_id_bytes + matching_content_bytes);
+            if (readBytes > bytesLeft) {
+              if (scanned === 0) throw new TypeError("Invalid stored record size");
+              return continuation();
+            }
+            storedId = privateScannedRecordId.get(
+              accountBinding,
+              rowRevision,
+              matching_id_bytes,
+              kind,
+            )?.matching_id;
+            storedContentBytes = Number(matching_content_bytes);
+            bytesLeft -= readBytes;
+          }
+          scanned++;
+          afterRevision = Number(rowRevision);
+          if (matches_kind === 0n) continue;
+          if (!(storedId instanceof Uint8Array)) throw new TypeError("Invalid stored record ID");
+          const id = textDecoder.decode(storedId);
+          if (!isRecordId(id) || id.length > maxSyncEnvelopeBytes) {
+            throw new TypeError("Invalid stored record ID");
+          }
+          const record = readRecord(accountBinding, id, afterRevision, storedContentBytes);
+          if (record && firstDay <= record.localDay && record.localDay <= lastDay) {
+            records.push(record);
+          }
         }
-        scanned++;
-        afterRevision = Number(rowRevision);
-        if (is_meal === 0n) continue;
-        if (!(mealId instanceof Uint8Array)) throw new Error("Invalid stored meal day");
-        const id = textDecoder.decode(mealId);
-        if (!isRecordId(id) || id.length > maxSyncEnvelopeBytes) {
-          throw new Error("Invalid stored meal day");
-        }
-        const meal = readMeal(accountBinding, id, afterRevision, storedContentBytes);
-        if (meal?.localDay === localDay) meals.push(meal);
+        return { records, revision, next: null };
       }
-      return { meals, revision, next: null };
+
+      let page: ReturnType<typeof scan>;
+      try {
+        page = transaction(db, "BEGIN", scan);
+      } catch {
+        throw new Error(`Invalid stored ${label}`);
+      }
+      if (page === "stale") throw new Error(`Stale ${label} cursor`);
+      return page;
     }
 
     function readMealDayPage(
@@ -911,20 +1007,20 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
       cursor?: MealDayCursor,
       bytesLeft?: number,
     ): ScannedMealDay | null {
-      if (!isLocalDay(localDay)) throw new TypeError("Invalid captured meal day");
-      if (!isRecordId(accountBinding) || accountBinding.length > maxHistoryIdentityLength) {
-        return null;
-      }
-      let page: ReturnType<typeof scanMealDay>;
-      try {
-        page = transaction(db, "BEGIN", () =>
-          scanMealDay(accountBinding, localDay, cursor, bytesLeft),
-        );
-      } catch {
-        throw new Error("Invalid stored meal day");
-      }
-      if (page === "stale") throw new Error("Stale meal day cursor");
-      return page;
+      const page = readPrivateRecordPage(
+        { kind: "meal", accountBinding, firstDay: localDay, lastDay: localDay },
+        cursor,
+        cursor?.localDay === localDay,
+        readMeal,
+        bytesLeft,
+      );
+      return (
+        page && {
+          meals: page.records,
+          revision: page.revision,
+          next: page.next && { ...page.next, localDay },
+        }
+      );
     }
 
     return {
@@ -947,7 +1043,7 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
         return page && { meals: page.meals, next: page.next };
       },
       readMealDayTotalsPage(accountBinding, localDay, cursor) {
-        const page = readMealDayPage(accountBinding, localDay, cursor, mealDayTotalsPageBytes);
+        const page = readMealDayPage(accountBinding, localDay, cursor, privateRecordPageBytes);
         if (!page) return null;
         const nutrients = page.meals.flatMap(({ items }) =>
           items.map(({ nutrients }) => nutrients),
@@ -967,19 +1063,22 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
           next: page.next,
         };
       },
-      readWeighIn(accountBinding, id) {
-        const change = readCurrentRecord("weigh-in", accountBinding, id);
-        if (!change) return null;
-        const { id: contentId, localDay, occurredAt, kg } = change.content;
-        if (
-          contentId !== id ||
-          !isLocalDay(localDay) ||
-          !isOccurredAt(occurredAt) ||
-          !isPositiveNumber(kg)
-        ) {
-          throw new Error("Invalid stored weigh-in");
-        }
-        return { id, revision: change.revision, localDay, occurredAt, kg };
+      readWeighIn,
+      readWeighInRange(accountBinding, firstDay, lastDay, cursor) {
+        const page = readPrivateRecordPage(
+          { kind: "weigh-in", accountBinding, firstDay, lastDay },
+          cursor,
+          cursor?.firstDay === firstDay && cursor?.lastDay === lastDay,
+          readWeighIn,
+          privateRecordPageBytes,
+        );
+        return (
+          page && {
+            weighIns: page.records,
+            revision: page.revision,
+            next: page.next && { ...page.next, firstDay, lastDay },
+          }
+        );
       },
       push(accountBinding, session, input) {
         assertAccountBinding(accountBinding, session);
