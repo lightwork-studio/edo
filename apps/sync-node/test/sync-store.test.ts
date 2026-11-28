@@ -25,7 +25,7 @@ import {
   type SyncWireError,
   syncScope,
 } from "@edo/contract";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { applyRecordContent } from "../src/record-projection.ts";
 import {
   InvalidSyncContent,
@@ -1356,6 +1356,69 @@ test("daily subtotal pages distinguish arithmetic overflow from invalid snapshot
     next: null,
   });
 });
+
+test.each(["revision", "identity"] as const)(
+  "rejects a duplicate %s without reading uncharged stored bytes",
+  (collision) => {
+    using store = openSyncStore(filename);
+    store.createAccount("alpha", "lineage-alpha");
+    using fixture = new DatabaseSync(filename, { enableForeignKeyConstraints: false });
+    fixture.exec(`
+      UPDATE main.sync_accounts SET revision = 6 WHERE account_binding = 'alpha';
+      ALTER TABLE main.sync_records RENAME TO original_records;
+      CREATE TABLE main.sync_records (
+        account_binding TEXT, revision INTEGER, kind TEXT, record_id TEXT, content TEXT
+      ) STRICT;
+    `);
+    const insert = fixture.prepare(
+      "INSERT INTO main.sync_records VALUES ('alpha', ?, 'meal', ?, ?)",
+    );
+    for (let revision = 1; revision <= 4; revision += 1) {
+      insert.run(revision, String(revision).padEnd(maxSyncEnvelopeBytes - 1, "x"), null);
+    }
+    insert.run(5, "s", null);
+    if (collision === "revision") {
+      insert.run(5, "y".repeat(maxSyncEnvelopeBytes - 1), null);
+    } else {
+      insert.run(6, "s", JSON.stringify({ extra: "x".repeat(maxSyncEnvelopeBytes - 32) }));
+    }
+
+    type Statement = ReturnType<DatabaseSync["prepare"]>;
+    const prototype: Statement = Object.getPrototypeOf(insert);
+    const originalAll = prototype.all;
+    const originalGet = prototype.get;
+    let storedBytes = 0;
+    function charge(row: Record<string, unknown> | undefined) {
+      for (const column of ["meal_id", "record_id", "content"]) {
+        const value = row?.[column];
+        if (typeof value === "string") storedBytes += Buffer.byteLength(value);
+        if (value instanceof Uint8Array) storedBytes += value.byteLength;
+      }
+    }
+    using _allRows = vi.spyOn(prototype, "all").mockImplementation(function (
+      this: Statement,
+      ...args: Parameters<Statement["all"]>
+    ) {
+      const rows = Reflect.apply(originalAll, this, args) as ReturnType<Statement["all"]>;
+      for (const row of rows) charge(row);
+      return rows;
+    });
+    using _singleRow = vi.spyOn(prototype, "get").mockImplementation(function (
+      this: Statement,
+      ...args: Parameters<Statement["get"]>
+    ) {
+      const row = Reflect.apply(originalGet, this, args) as ReturnType<Statement["get"]>;
+      charge(row);
+      return row;
+    });
+
+    expect(() => store.readMealDayTotalsPage("alpha", "2026-11-04")).toThrow(
+      /^Invalid stored meal day$/,
+    );
+    expect(storedBytes).toBeGreaterThanOrEqual(8 * (maxSyncEnvelopeBytes - 1));
+    expect(storedBytes).toBeLessThanOrEqual(8 * maxSyncEnvelopeBytes);
+  },
+);
 
 test("continues after an empty bounded scan and invalidates continuation after an account edit", () => {
   using store = openSyncStore(filename);
