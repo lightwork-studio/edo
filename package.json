@@ -21,6 +21,7 @@
     "@types/node": "^24.0.0",
     "eas-cli": "27.11.0",
     "typescript": "7.0.2",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "wrangler": "4.158.0"
   }
 }

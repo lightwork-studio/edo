@@ -14,6 +14,7 @@ import {
   type DiaryProgressStore,
   type DiaryStore,
   mealFromTemplate,
+  type SavedFoodName,
   type SavedMealTemplate,
 } from "@edo/storage";
 import { fetch } from "expo/fetch";
@@ -272,6 +273,46 @@ function DiaryApp({
       return null;
     }
   }, [diary, libraryUsageOpen, today, refresh]);
+  const personalQuery = route.kind === "search" && !route.recentOnly ? route.query.trim() : "";
+  const searchPersonal = personalQuery !== "";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Local writes and retry invalidate the saved names.
+  const personalNames = useMemo(() => {
+    let foods: SavedFoodName[] | null = null;
+    let recipes: SavedFoodName[] | null = null;
+    if (searchPersonal) {
+      try {
+        foods = diary.listCustomFoodNames();
+      } catch {
+        // A custom food read failure leaves recipes and catalog search usable.
+      }
+      try {
+        recipes = diary.listRecipeNames();
+      } catch {
+        // A recipe read failure leaves custom foods and catalog search usable.
+      }
+    }
+    return { foods, recipes };
+  }, [diary, refresh, searchPersonal]);
+  const personalMatches = useMemo(() => {
+    const match = matchLibraryName(personalQuery, locale);
+    if (!match) return { foods: [], error: false };
+    const matchingIds = (names: SavedFoodName[] | null) =>
+      names?.filter(({ name }) => match(name)).map(({ id }) => id) ?? [];
+    let foods: Food[] = [];
+    let recipes: Food[] = [];
+    let error = personalNames.foods === null || personalNames.recipes === null;
+    try {
+      foods = diary.listCustomFoods(matchingIds(personalNames.foods));
+    } catch {
+      error = true;
+    }
+    try {
+      recipes = diary.listRecipes(matchingIds(personalNames.recipes)).map(foodForRecipe);
+    } catch {
+      error = true;
+    }
+    return { foods: [...foods, ...recipes].filter(({ name }) => match(name)), error };
+  }, [diary, locale, personalNames, personalQuery]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Library writes and retry actions invalidate these SQLite reads.
   const library = useMemo(() => {
     let foods: Food[] | null = null;
@@ -950,6 +991,9 @@ function DiaryApp({
         onQuery={(query) => setRoute({ ...route, query })}
         recentOnly={route.recentOnly ?? false}
         recentFoods={recentFoods}
+        personalFoods={personalMatches.foods}
+        personalFoodError={personalMatches.error}
+        onPersonalFoodRetry={() => setRefresh((revision) => revision + 1)}
         onRecentChange={(recentOnly) => setRoute({ ...route, recentOnly })}
         onRecentRetry={() => setRefresh((revision) => revision + 1)}
         onBarcode={() => {

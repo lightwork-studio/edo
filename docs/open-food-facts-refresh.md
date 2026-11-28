@@ -56,11 +56,11 @@ Open Food Facts history.
 
 ## GitHub Actions and Cloudflare
 
-Create the private R2 bucket `edo-catalogs`. In GitHub, configure the `catalog-production`
-environment with a deployment branch policy that permits only `main`. Production publication
-also requires `main` to be protected with pull requests and the repository's existing check.
-Set environment variable
-`EDO_R2_ACCOUNT_ID` and environment secrets `EDO_R2_ACCESS_KEY_ID` and
+[Catalog infrastructure](catalog-infrastructure.md) provisions the private R2 bucket
+`edo-catalogs`, the `main`-only `catalog-production` environment, and its
+`EDO_R2_ACCOUNT_ID` variable with OpenTofu. It also covers Worker CI setup and credential
+rotation. Production publication also requires `main` to be protected with pull requests and
+the repository's existing check. Set the environment secrets `EDO_R2_ACCESS_KEY_ID` and
 `EDO_R2_SECRET_ACCESS_KEY` using an R2 token limited to object read/write for this bucket.
 
 Seed Open Food Facts from a locally verified delta release with the AWS CLI installed and R2
@@ -122,9 +122,11 @@ publisher and the existing conditional state update to restore its registration.
 The Worker serves the current manifests, immutable artifacts, and barcode lookups under
 `/catalog-preview/` at `edo.timweb.app`. Deploy the staging Worker with
 `wrangler deploy --config apps/catalog-edge/wrangler.jsonc --env staging` and verify its active
-manifest, SQLite digest, and a known barcode. After those checks, deploy the production
-configuration without `--env staging` to attach the custom domain. Keep previous releases in R2
-so they can be republished if an update fails.
+manifest, SQLite digest, and a known barcode. After those checks, merge the change. The
+[catalog Worker workflow](catalog-infrastructure.md#activate-and-verify) publishes production
+from the checked `main` revision. The production custom domain is attached once during
+[bootstrap](catalog-infrastructure.md#bootstrap-access). Keep previous releases in R2 so they can
+be republished if an update fails.
 
 Each Worker isolate reuses `state.json` for up to 30 seconds, so a newly published release is
 served within that time. Objects whose key names their release or SHA-256 (release manifests,
