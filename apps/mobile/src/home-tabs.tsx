@@ -25,7 +25,7 @@ export function HomeTabs({
 }) {
   const { width, fontScale } = useWindowDimensions();
   const logSize = Math.min(64, Math.max(44, Math.floor(width / 5) - 2));
-  const { captions, lines } = homeTabLabels(t, width, fontScale);
+  const { captions, lines, logCaption } = homeTabLabels(t, width, fontScale);
 
   function tab(kind: HomeTab) {
     const selected = kind === active;
@@ -79,7 +79,7 @@ export function HomeTabs({
           adjustsFontSizeToFit={lines === 1}
           style={[local.label, local.logLabel]}
         >
-          {t.logMealAction}
+          {logCaption}
         </Text>
       </Pressable>
       {tab("progress")}
