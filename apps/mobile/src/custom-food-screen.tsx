@@ -361,7 +361,7 @@ const local = StyleSheet.create({
   nameField: { backgroundColor: colors.surface },
   numberField: { backgroundColor: colors.field },
   focused: { borderColor: colors.accent },
-  input: { color: colors.text, minHeight: 32, padding: 0, fontSize: 17, fontWeight: "600" },
+  input: { color: colors.text, minHeight: 32, padding: 0, fontSize: 17, ...fontFace("600") },
   fieldLabel: { flexDirection: "row", alignItems: "center", gap: 6 },
   dot: { width: 7, height: 7, borderRadius: 4 },
   choices: {
@@ -384,6 +384,6 @@ const local = StyleSheet.create({
   selectedLabel: { color: colors.text, ...fontFace("700") },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   gridCell: { flexBasis: "46%", flexGrow: 1 },
-  delete: { color: colors.fat, fontWeight: "600" },
+  delete: { color: colors.fat, ...fontFace("600") },
   footer: { gap: 8 },
 });

@@ -58,6 +58,7 @@ export function CustomFoodList({
   match?: (name: string) => boolean;
 }) {
   const search = useRef<ComponentRef<typeof TextInput>>(null);
+  const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const names = new Intl.Collator(locale);
   const ordered = foods
     ? foods
@@ -107,6 +108,12 @@ export function CustomFoodList({
     { id: "recipes", label: t.recipes },
     { id: "savedMeals", label: t.savedMeals },
   ];
+
+  function changeQuery(query: string) {
+    browse?.onQuery(query);
+    list.current?.scrollTo({ y: 0, animated: false });
+  }
+
   return (
     <>
       {browse ? (
@@ -125,7 +132,7 @@ export function CustomFoodList({
               placeholderTextColor={colors.muted}
               style={[styles.body, styles.stretch, local.query]}
               value={browse.query}
-              onChangeText={browse.onQuery}
+              onChangeText={changeQuery}
               autoCorrect={false}
               autoCapitalize="none"
               returnKeyType="search"
@@ -135,7 +142,7 @@ export function CustomFoodList({
                 glyph="×"
                 label={t.clearSearch}
                 onPress={() => {
-                  browse.onQuery("");
+                  changeQuery("");
                   search.current?.focus();
                 }}
               />
@@ -162,6 +169,7 @@ export function CustomFoodList({
       )}
       <ScrollView
         key={browse?.section}
+        ref={list}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
       >

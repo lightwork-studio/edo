@@ -825,6 +825,12 @@ function DiaryApp({
         onBack={goBack}
         onSave={(draft) => {
           diary.saveRecipe({ ...draft, id: route.recipeId });
+          if (
+            route.fromFoodsTab &&
+            matchLibraryName(libraryQuery, locale)?.(draft.name) === false
+          ) {
+            setLibraryQuery("");
+          }
           setRoute({ ...route, kind: "my-foods" });
         }}
       />
