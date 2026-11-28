@@ -3,7 +3,8 @@ export function matchLibraryName(query: string, locale: string) {
     text
       .toLocaleLowerCase(locale)
       .normalize("NFD")
-      .replace(/\p{Mark}/gu, "");
+      .replace(/\p{Mark}/gu, "")
+      .replaceAll("ß", "ss");
   const trimmed = fold(query).trim();
   if (!trimmed) return undefined;
   const terms = trimmed.split(/\s+/u);
