@@ -8,7 +8,7 @@ final class OfflineSmokeUITests: XCTestCase {
         launch(language: "en", locale: "en_US")
         try element("Log", tappable: true).tap()
         let search = try field("Search by food name")
-        _ = batchInput("Search", field: search)
+        XCTAssertEqual(batchInput("Search", field: search), "apple", app.debugDescription)
         snapshot("Search query immediately after fast typing")
 
         if let clear = try? element("Clear search", tappable: true) {
@@ -28,6 +28,10 @@ final class OfflineSmokeUITests: XCTestCase {
 
         try element("Recent", tappable: true).tap()
         XCTAssertEqual(search.value as? String, "apple", app.debugDescription)
+        try element("Quick kcal", tappable: true).tap()
+        _ = try field("Energy in kilocalories")
+        try element("Back", tappable: true).tap()
+        XCTAssertEqual(try field("Search by food name").value as? String, "apple", app.debugDescription)
         try element("Create food", tappable: true).tap()
         _ = batchInput("Food editor", field: try field("Name"))
         snapshot("Food editor control after fast typing")
