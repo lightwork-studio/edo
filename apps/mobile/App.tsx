@@ -711,6 +711,8 @@ function DiaryApp({
           query: libraryQuery,
           onSection: setLibrarySection,
           onQuery: setLibraryQuery,
+          favoriteKeys: favorites ? new Set(favorites.map(foodKey)) : null,
+          onFavoriteChange: setFavorite,
         }
       : undefined;
     const match = browse && matchLibraryName(libraryQuery, locale);
