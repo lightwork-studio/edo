@@ -630,7 +630,8 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
       SELECT record.revision, record.kind, record.record_id,
         record.account_binding AS record_account, account.account_binding AS joined_account,
         typeof(record.content) AS content_type,
-        CASE WHEN octet_length(record.content) <= ? THEN CAST(record.content AS BLOB) END AS content,
+        CASE WHEN typeof(record.content) = 'text' AND octet_length(record.content) <= ?
+          THEN CAST(record.content AS BLOB) END AS content,
         account.revision AS account_revision
       FROM main.sync_records AS record
       LEFT JOIN main.sync_accounts AS account
