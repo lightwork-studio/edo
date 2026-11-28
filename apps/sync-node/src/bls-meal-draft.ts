@@ -109,7 +109,9 @@ export async function resolveBlsMealDraft(
     throw new TypeError("Invalid extracted meal batch");
   }
   const { length } = extraction;
-  if (length > maxDraftItems) throw new TypeError("Invalid extracted meal batch");
+  if (!Number.isSafeInteger(length) || length < 0 || length > maxDraftItems) {
+    throw new TypeError("Invalid extracted meal batch");
+  }
   // Validate the entire batch before a malformed item can initiate any catalog work.
   // The indexed loop keeps the raw extraction out of the catalog callback's closure.
   const items: DraftItem[] = [];

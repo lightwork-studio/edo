@@ -133,6 +133,14 @@ test("uses the validated indexed batch when a caller provides an alternate itera
     },
   };
   const item = { name: "Apfel", portion: null, confidence: 1 };
+  const changingLength = new Proxy([item], {
+    get(target, key, receiver) {
+      if (key !== "length") return Reflect.get(target, key, receiver);
+      let reads = 0;
+      return { valueOf: () => ++reads };
+    },
+  });
+  await expect(resolveBlsMealDraft(db, changingLength, "de")).rejects.toThrow(TypeError);
   const skipped = [item, null];
   skipped[Symbol.iterator] = () => [item].values();
   await expect(resolveBlsMealDraft(db, skipped, "de")).rejects.toThrow(TypeError);
