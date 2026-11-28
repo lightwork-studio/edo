@@ -402,7 +402,127 @@ test("refuses malformed SQLite text that the JavaScript bridge aliases to a vali
   );
   const before = readFileSync(filename);
   expect(() => store.readWeighIn("alpha", id)).toThrow("Invalid stored weigh-in");
+  expect(() => store.readWeighInRange("alpha", content.localDay, content.localDay)).toThrow(
+    /^Invalid stored weigh-in range$/,
+  );
   expect(readFileSync(filename)).toEqual(before);
+});
+
+test("reads inclusive captured weigh-in days through a bounded account cursor", () => {
+  using store = openSyncStore(filename, { applyContent: applyRecordContent });
+  const firstDay = "2026-11-04";
+  const lastDay = "2026-11-12";
+  const alpha = sessionFor(store.createAccount("alpha", "shared-history"));
+  const other = sessionFor(store.createAccount("ALPHA", "shared-history"));
+  const first = {
+    id: "reading-1",
+    localDay: firstDay,
+    occurredAt: Date.parse("2026-11-05T02:15:00Z"),
+    kg: 79.125,
+  };
+  const last = {
+    id: "reading-2",
+    localDay: lastDay,
+    occurredAt: Date.parse("2026-11-11T23:30:00Z"),
+    kg: 78.25,
+  };
+  const outside = { ...last, id: "outside", localDay: "2026-11-13" };
+  function weight(content: typeof first, submissionId = content.id): Submission {
+    return {
+      kind: "weigh-in",
+      id: content.id,
+      op: "put",
+      submissionId,
+      baseRevision: null,
+      content,
+    };
+  }
+  const unrelated = Array.from({ length: 33 }, (_, index) => {
+    const id = `meal-${index}`;
+    return put(id, id, null, capturedMealForDay(id));
+  });
+  for (const account of [alpha, other]) {
+    const reading = account === alpha ? first : { ...first, kg: 63 };
+    const results = push(
+      store,
+      account,
+      ...unrelated,
+      weight(reading),
+      weight(last),
+      weight(outside),
+    );
+    expect(results.results.map(({ status }) => status)).toEqual(Array(36).fill("accepted"));
+  }
+
+  const before = readFileSync(filename);
+  const empty = store.readWeighInRange("alpha", firstDay, lastDay);
+  expect(empty).toEqual({
+    weighIns: [],
+    revision: 36,
+    next: {
+      accountBinding: "alpha",
+      firstDay,
+      lastDay,
+      lineage: "shared-history",
+      revision: 36,
+      afterRevision: 32,
+    },
+  });
+  const cursor = empty?.next;
+  if (!cursor) throw new Error("Expected a sparse page with a continuation");
+  expect(store.readWeighInRange("alpha", firstDay, lastDay, cursor)).toEqual({
+    weighIns: [
+      { ...first, revision: 34 },
+      { ...last, revision: 35 },
+    ],
+    revision: 36,
+    next: null,
+  });
+  expect(store.readWeighInRange("Alpha", firstDay, lastDay)).toBeNull();
+  expect(() => store.readWeighInRange("ALPHA", firstDay, lastDay, cursor)).toThrow(
+    /^Stale weigh-in range cursor$/,
+  );
+  expect(() => store.readWeighInRange("alpha", firstDay, firstDay, cursor)).toThrow(
+    /^Stale weigh-in range cursor$/,
+  );
+  expect(() => store.readWeighInRange("alpha", lastDay, firstDay)).toThrow(
+    /^Invalid captured weigh-in range$/,
+  );
+  expect(readFileSync(filename)).toEqual(before);
+
+  expect(
+    push(store, other, { ...weight(first, "edit-other"), baseRevision: 34 }).results,
+  ).toMatchObject([{ status: "accepted", revision: 37 }]);
+  expect(store.readWeighInRange("alpha", firstDay, lastDay, cursor)?.weighIns).toHaveLength(2);
+  expect(
+    push(
+      store,
+      alpha,
+      { ...weight({ ...first, localDay: outside.localDay }, "moved"), baseRevision: 34 },
+      { kind: "weigh-in", id: last.id, op: "delete", submissionId: "deleted", baseRevision: 35 },
+    ).results,
+  ).toMatchObject([
+    { status: "accepted", revision: 37 },
+    { status: "accepted", revision: 38 },
+  ]);
+  expect(() => store.readWeighInRange("alpha", firstDay, lastDay, cursor)).toThrow(
+    /^Stale weigh-in range cursor$/,
+  );
+  const movedCursor = store.readWeighInRange("alpha", firstDay, lastDay)?.next;
+  if (!movedCursor) throw new Error("Expected a continuation after the move");
+  expect(store.readWeighInRange("alpha", firstDay, lastDay, movedCursor)).toEqual({
+    weighIns: [],
+    revision: 38,
+    next: null,
+  });
+
+  using raw = new DatabaseSync(filename);
+  raw
+    .prepare("UPDATE sync_accounts SET lineage = ? WHERE account_binding = ?")
+    .run("restored-history", "alpha");
+  expect(() => store.readWeighInRange("alpha", firstDay, lastDay, movedCursor)).toThrow(
+    /^Stale weigh-in range cursor$/,
+  );
 });
 
 test.each([
@@ -1389,7 +1509,7 @@ test.each(["revision", "identity"] as const)(
     const originalGet = prototype.get;
     let storedBytes = 0;
     function charge(row: Record<string, unknown> | undefined) {
-      for (const column of ["meal_id", "record_id", "content"]) {
+      for (const column of ["matching_id", "record_id", "content"]) {
         const value = row?.[column];
         if (typeof value === "string") storedBytes += Buffer.byteLength(value);
         if (value instanceof Uint8Array) storedBytes += value.byteLength;
@@ -1672,6 +1792,29 @@ test("reads a supported UTF-16 store even when the captured text uses more physi
     { status: "accepted", revision: 1 },
   ]);
   expect(store.readMeal("alpha", id)).toEqual({ ...meal, revision: 1 });
+  const weighing = {
+    id: "captured-ä-⚖️",
+    localDay: "2026-11-04",
+    occurredAt: 100,
+    kg: 72.123,
+  };
+  expect(
+    push(store, alpha, {
+      kind: "weigh-in",
+      op: "put",
+      id: weighing.id,
+      submissionId: "utf16-reading",
+      baseRevision: null,
+      content: { ...weighing, internal: opaque.internal },
+    }).results,
+  ).toMatchObject([{ status: "accepted", revision: 2 }]);
+  const before = readFileSync(filename);
+  expect(store.readWeighInRange("alpha", weighing.localDay, weighing.localDay)).toEqual({
+    weighIns: [{ ...weighing, revision: 2 }],
+    revision: 2,
+    next: null,
+  });
+  expect(readFileSync(filename)).toEqual(before);
 });
 
 test("refuses a current record when an incompatible store coerces its account binding", () => {
