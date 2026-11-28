@@ -21,6 +21,10 @@ it.each(["before headers", "during the body"])(
   async (stage) => {
     let requests = 0;
     await using server = createServer((request, response) => {
+      if (request.url === "/ready") {
+        response.end();
+        return;
+      }
       requests++;
       request.resume();
       if (stage === "during the body") {
@@ -32,13 +36,16 @@ it.each(["before headers", "during the body"])(
     await once(server, "listening");
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Missing loopback address");
+    const origin = `http://127.0.0.1:${address.port}`;
     const client = createSyncClient({
-      origin: `http://127.0.0.1:${address.port}`,
+      origin,
       authorization: () => "Bearer synthetic",
       allowLoopbackHttp: true,
-      requestTimeoutMs: 250,
+      requestTimeoutMs: 1000,
     });
     try {
+      const ready = await fetch(`${origin}/ready`);
+      await ready.arrayBuffer();
       await expect(client.connect()).rejects.toMatchObject({
         code: "unavailable",
         message: "The sync request timed out",
