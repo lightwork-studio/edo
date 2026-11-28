@@ -11,6 +11,7 @@ export function homeTabLabels(t: Strings, width: number, fontScale: number) {
       progress: compact ? t.progressTabCompact : t.progress,
       profile: t.profile,
     },
+    logCaption: compact ? t.logTabCompact : t.logMealAction,
     lines: compact ? undefined : 1,
   };
 }
