@@ -136,9 +136,13 @@ function readCollection<T>(
 }
 
 function collectionNames(db: DiarySqliteConnection, table: Table): SavedFoodName[] {
+  // Keep the JSON string escaped while it crosses the native SQLite text bridge.
   return db
-    .all(`SELECT id, json_extract(content, '$.name') AS name FROM ${table} ORDER BY id`)
-    .map((row) => ({ id: diaryId(row.id, "saved food ID"), name: readName(row.name) }));
+    .all(`SELECT id, content -> '$.name' AS name_json FROM ${table} ORDER BY id`)
+    .map((row) => {
+      if (typeof row.name_json !== "string") throw new TypeError("Invalid saved food name");
+      return { id: diaryId(row.id, "saved food ID"), name: readName(JSON.parse(row.name_json)) };
+    });
 }
 
 function writeRecord(
