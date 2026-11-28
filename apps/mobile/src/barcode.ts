@@ -6,6 +6,7 @@ import {
 } from "@edo/core";
 import type { DiaryStore, MyFoodsStore, PackagedFoodCache } from "@edo/storage";
 import { addDays } from "./diary-view";
+import type { Strings } from "./strings";
 
 export type BarcodeResult =
   | { status: "found"; products: readonly PackagedFood[]; cached: boolean }
@@ -16,6 +17,25 @@ type CatalogResult =
   | Exclude<BarcodeResult, { status: "found" }>;
 
 export const openFoodFactsLicenseUrl = "https://opendatacommons.org/licenses/odbl/1-0/";
+
+type BarcodeMiss = Exclude<BarcodeResult, { status: "found" }>["status"];
+
+/** The notice for a lookup without products. A rate limit is temporary, not a missing product. */
+export function barcodeNotice(
+  status: BarcodeMiss,
+  t: Pick<
+    Strings,
+    "invalidBarcode" | "barcodeNotFound" | "barcodeUnavailable" | "barcodeRateLimited"
+  >,
+) {
+  const copy = {
+    invalid: t.invalidBarcode,
+    "not-found": t.barcodeNotFound,
+    unavailable: t.barcodeUnavailable,
+    "rate-limited": t.barcodeRateLimited,
+  };
+  return { text: copy[status], canSearch: status === "not-found" || status === "unavailable" };
+}
 
 const freshnessMs = 7 * 24 * 60 * 60 * 1000;
 const lookupTimeoutMs = 5000;

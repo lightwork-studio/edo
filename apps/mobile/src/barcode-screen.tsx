@@ -12,7 +12,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { type BarcodeResult, openFoodFactsLicenseUrl } from "./barcode";
+import { type BarcodeResult, barcodeNotice, openFoodFactsLicenseUrl } from "./barcode";
 import type { Strings } from "./strings";
 import { colors, DetailHeader, displayNumber, Notice, nutrientValue, styles } from "./ui";
 
@@ -246,18 +246,9 @@ function BarcodeResults({
   const [showLicenseUrl, setShowLicenseUrl] = useState(false);
   const [visibleCount, setVisibleCount] = useState(candidatePageSize);
   if (result.status !== "found") {
-    const copy = {
-      invalid: t.invalidBarcode,
-      "not-found": t.barcodeNotFound,
-      unavailable: t.barcodeUnavailable,
-      "rate-limited": t.barcodeRateLimited,
-    };
-    const canSearch = result.status === "not-found" || result.status === "unavailable";
+    const { text, canSearch } = barcodeNotice(result.status, t);
     return (
-      <Notice
-        text={copy[result.status]}
-        action={canSearch ? { label: t.search, onPress: onSearch } : undefined}
-      />
+      <Notice text={text} action={canSearch ? { label: t.search, onPress: onSearch } : undefined} />
     );
   }
   return (
