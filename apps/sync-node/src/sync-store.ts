@@ -24,7 +24,7 @@ import {
   syncCandidate,
   syncScope,
 } from "@edo/contract";
-import type { DiaryMeal, WeighIn } from "@edo/core";
+import { type DiaryMeal, type Nutrients, sumNutrition, type WeighIn } from "@edo/core";
 import { readMealSnapshot } from "@edo/storage";
 import { isLocalDay, isOccurredAt, isPositiveNumber, isRecordId } from "./record-values.ts";
 
@@ -34,6 +34,9 @@ const defaultPageSize = 100;
 const maxHistoryIdentityLength = 1024;
 const mealDayScanSize = 32;
 const mealDayPageSize = 8;
+const mealDayTotalsMaxPages = 32;
+const mealDayTotalsMaxItems = 4096;
+const mealDayTotalsMaxBytes = 8 * maxSyncEnvelopeBytes;
 // Two escaped 1,024-unit IDs plus release, cursor, and JSON framing fit in this reserve.
 const pullEnvelopeReserve = 14 * 1024;
 
@@ -137,6 +140,19 @@ interface MealDayPage {
   readonly next: MealDayCursor | null;
 }
 
+type ScannedMealDay = MealDayPage & { readonly revision: number };
+
+type MealDayTotalsRead =
+  | {
+      readonly status: "complete";
+      readonly revision: number;
+      readonly mealCount: number;
+      readonly itemCount: number;
+      readonly totals: Nutrients;
+    }
+  | { readonly status: "limit" }
+  | null;
+
 export interface SyncStore extends Disposable {
   createAccount(accountBinding: string, lineage: string): AuthenticatedHistory;
   history(accountBinding: string): AuthenticatedHistory | null;
@@ -144,6 +160,8 @@ export interface SyncStore extends Disposable {
   readMeal(accountBinding: string, id: string): CurrentMeal | null;
   /** Scan current meals in ascending record revision. Empty pages can have a continuation. */
   readMealDay(accountBinding: string, localDay: string, cursor?: MealDayCursor): MealDayPage | null;
+  /** Complete totals from one trusted account snapshot, or a limit result without partial values. */
+  readMealDayTotals(accountBinding: string, localDay: string): MealDayTotalsRead;
   /** The caller supplies the account binding from its trusted access context. */
   readWeighIn(accountBinding: string, id: string): (WeighIn & { readonly revision: number }) | null;
   push(accountBinding: string, session: NegotiatedSync, input: unknown): PushResponse;
@@ -636,7 +654,9 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
         CASE WHEN typeof(kind) = 'text' THEN kind COLLATE BINARY = 'meal' END AS is_meal,
         CASE WHEN kind COLLATE BINARY = 'meal' AND typeof(record_id) = 'text'
           AND octet_length(record_id) <= ?
-          THEN CAST(record_id AS BLOB) END AS meal_id
+          THEN CAST(record_id AS BLOB) END AS meal_id,
+        CASE WHEN ? = 1 AND kind COLLATE BINARY = 'meal' AND typeof(content) = 'text'
+          THEN octet_length(content) ELSE 0 END AS meal_bytes
       FROM main.sync_records
       WHERE account_binding COLLATE BINARY = ? AND revision > ?
         AND typeof(account_binding) = 'text'
@@ -758,7 +778,8 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
       accountBinding: string,
       localDay: string,
       cursor?: MealDayCursor,
-    ): MealDayPage | "stale" | null {
+      budget?: { bytesLeft: number },
+    ): ScannedMealDay | "stale" | "limit" | null {
       // Four bytes per code unit bounds valid lineage in all supported encodings.
       const [account, duplicate] = privateDayAccount.all(
         maxHistoryIdentityLength * 4,
@@ -794,6 +815,7 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
       let afterRevision = cursor?.afterRevision ?? 0;
       const rows = privateRecordPage.iterate(
         maxStoredReadBytes,
+        budget ? 1 : 0,
         accountBinding,
         afterRevision,
         mealDayScanSize + 1,
@@ -801,7 +823,7 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
       const meals: CurrentMeal[] = [];
       let scanned = 0;
       for (const row of rows) {
-        const { revision: rowRevision, is_meal, meal_id } = row;
+        const { revision: rowRevision, is_meal, meal_id, meal_bytes } = row;
         if (
           typeof rowRevision !== "bigint" ||
           rowRevision <= afterRevision ||
@@ -811,12 +833,27 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
           throw new Error("Invalid stored meal day");
         }
         if (scanned === mealDayScanSize || meals.length === mealDayPageSize) {
-          return { meals, next: { accountBinding, localDay, lineage, revision, afterRevision } };
+          return {
+            meals,
+            revision,
+            next: { accountBinding, localDay, lineage, revision, afterRevision },
+          };
         }
         scanned++;
         afterRevision = Number(rowRevision);
         if (is_meal === 0n) continue;
         if (!(meal_id instanceof Uint8Array)) throw new Error("Invalid stored meal day");
+        if (budget) {
+          if (
+            typeof meal_bytes !== "bigint" ||
+            meal_bytes < 0n ||
+            meal_bytes > maxStoredReadBytes
+          ) {
+            throw new Error("Invalid stored meal day");
+          }
+          if (meal_bytes > budget.bytesLeft) return "limit";
+          budget.bytesLeft -= Number(meal_bytes);
+        }
         const id = textDecoder.decode(meal_id);
         if (!isRecordId(id) || id.length > maxSyncEnvelopeBytes) {
           throw new Error("Invalid stored meal day");
@@ -824,7 +861,7 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
         const meal = readMeal(accountBinding, id, afterRevision);
         if (meal?.localDay === localDay) meals.push(meal);
       }
-      return { meals, next: null };
+      return { meals, revision, next: null };
     }
 
     return {
@@ -854,7 +891,48 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
           throw new Error("Invalid stored meal day");
         }
         if (page === "stale") throw new Error("Stale meal day cursor");
-        return page;
+        if (page === "limit") throw new Error("Invalid stored meal day");
+        return page && { meals: page.meals, next: page.next };
+      },
+      readMealDayTotals(accountBinding, localDay) {
+        if (!isLocalDay(localDay)) throw new TypeError("Invalid captured meal day");
+        if (!isRecordId(accountBinding) || accountBinding.length > maxHistoryIdentityLength) {
+          return null;
+        }
+        try {
+          return transaction<MealDayTotalsRead>(db, "BEGIN", () => {
+            const budget = { bytesLeft: mealDayTotalsMaxBytes };
+            const nutrients: Nutrients[] = [];
+            let mealCount = 0;
+            let cursor: MealDayCursor | undefined;
+            for (let pageIndex = 0; pageIndex < mealDayTotalsMaxPages; pageIndex += 1) {
+              const page = scanMealDay(accountBinding, localDay, cursor, budget);
+              if (page === null) return null;
+              if (page === "stale") throw new Error("Invalid stored meal day");
+              if (page === "limit") return { status: "limit" };
+              for (const meal of page.meals) {
+                if (nutrients.length + meal.items.length > mealDayTotalsMaxItems) {
+                  return { status: "limit" };
+                }
+                mealCount += 1;
+                for (const item of meal.items) nutrients.push(item.nutrients);
+              }
+              if (!page.next) {
+                return {
+                  status: "complete",
+                  revision: page.revision,
+                  mealCount,
+                  itemCount: nutrients.length,
+                  totals: sumNutrition(nutrients),
+                };
+              }
+              cursor = page.next;
+            }
+            return { status: "limit" };
+          });
+        } catch {
+          throw new Error("Invalid stored meal day");
+        }
       },
       readWeighIn(accountBinding, id) {
         const change = readCurrentRecord("weigh-in", accountBinding, id);

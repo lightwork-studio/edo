@@ -1167,6 +1167,136 @@ test("pages only live meals for the captured day and keeps the exact account sco
   expect(readFileSync(filename)).toEqual(before);
 });
 
+test("totals captured meal values across pages at one exact account revision", () => {
+  using store = openSyncStore(filename);
+  const day = "2026-11-04";
+  const alpha = sessionFor(store.createAccount("alpha", "lineage-alpha"));
+  const upper = sessionFor(store.createAccount("ALPHA", "lineage-upper"));
+  const meals = Array.from({ length: 11 }, (_, index) => capturedMealForDay(`total-${index}`));
+
+  expect(
+    push(store, alpha, ...meals.map((meal) => put(meal.id, meal.id, null, meal))).results,
+  ).toHaveLength(11);
+  expect(
+    push(
+      store,
+      alpha,
+      remove("total-1", "deleted-total", 2),
+      put("total-3", "moved-total", 4, capturedMealForDay("total-3", "2026-11-05")),
+    ).results,
+  ).toMatchObject([{ status: "accepted" }, { status: "accepted" }]);
+  expect(
+    push(store, upper, put("total-0", "upper-total", null, capturedMealForDay("total-0"))).results,
+  ).toMatchObject([{ status: "accepted" }]);
+  const before = readFileSync(filename);
+
+  expect(store.readMealDayTotals("alpha", day)).toEqual({
+    status: "complete",
+    revision: 13,
+    mealCount: 9,
+    itemCount: 9,
+    totals: {
+      kcal: 685.125,
+      proteinG: 0,
+      availableCarbohydratesG: null,
+      fatG: 6.75,
+      fiberG: 18,
+    },
+  });
+  expect(store.readMealDayTotals("ALPHA", day)).toEqual({
+    status: "complete",
+    revision: 1,
+    mealCount: 1,
+    itemCount: 1,
+    totals: capturedMealNutrients,
+  });
+  expect(store.readMealDayTotals("alpha", "2026-11-06")).toEqual({
+    status: "complete",
+    revision: 13,
+    mealCount: 0,
+    itemCount: 0,
+    totals: { kcal: 0, proteinG: 0, availableCarbohydratesG: 0, fatG: 0, fiberG: 0 },
+  });
+  expect(store.readMealDayTotals("Alpha", day)).toBeNull();
+  expect(() => store.readMealDayTotals("alpha", "2026-11-31")).toThrow("Invalid captured meal day");
+  expect(readFileSync(filename)).toEqual(before);
+});
+
+test("daily totals return no partial amount when the bounded scan cannot finish", () => {
+  using store = openSyncStore(filename);
+  const day = "2026-11-04";
+  const alpha = sessionFor(store.createAccount("alpha", "lineage-alpha"));
+  const included = capturedMealForDay("known-meal");
+  expect(push(store, alpha, put(included.id, "known-put", null, included)).results).toMatchObject([
+    { status: "accepted" },
+  ]);
+
+  for (let batch = 0; batch < 16; batch += 1) {
+    const many = Array.from({ length: 64 }, (_, index): Submission => {
+      const id = `weight-${batch}-${index}`;
+      return {
+        kind: "weigh-in",
+        op: "put",
+        id,
+        submissionId: id,
+        baseRevision: null,
+        content: { id, localDay: day, occurredAt: 1, kg: 78.5 },
+      };
+    });
+    expect(push(store, alpha, ...many).results.every(({ status }) => status === "accepted")).toBe(
+      true,
+    );
+  }
+
+  expect(store.readMealDay("alpha", day)?.meals).toHaveLength(1);
+  expect(store.readMealDayTotals("alpha", day)).toEqual({ status: "limit" });
+});
+
+test("daily totals bound the stored meal bytes across pages, including other days", () => {
+  using store = openSyncStore(filename);
+  const day = "2026-11-04";
+  const alpha = sessionFor(store.createAccount("alpha", "lineage-alpha"));
+  const included = capturedMealForDay("visible-meal");
+  expect(push(store, alpha, put(included.id, "visible-put", null, included)).results).toMatchObject(
+    [{ status: "accepted" }],
+  );
+
+  const opaque = "x".repeat(950_000);
+  for (let index = 0; index < 9; index += 1) {
+    const id = `large-other-day-${index}`;
+    const meal = { ...capturedMealForDay(id, "2026-11-05"), opaque };
+    expect(push(store, alpha, put(id, id, null, meal)).results).toMatchObject([
+      { status: "accepted" },
+    ]);
+  }
+
+  expect(store.readMealDay("alpha", day)?.meals).toHaveLength(1);
+  expect(store.readMealDayTotals("alpha", day)).toEqual({ status: "limit" });
+});
+
+test("daily totals never return a partial amount for a day beyond the item limit", () => {
+  using store = openSyncStore(filename);
+  const day = "2026-11-04";
+  const alpha = sessionFor(store.createAccount("alpha", "lineage-alpha"));
+
+  for (let index = 0; index < 9; index += 1) {
+    const id = `bulk-meal-${index}`;
+    const captured = capturedMealForDay(id);
+    const sample = captured.items[0];
+    if (!sample) throw new Error("Expected a captured item");
+    const items = Array.from({ length: index === 8 ? 1 : 512 }, (_, itemIndex) => ({
+      ...sample,
+      id: `${id}-${itemIndex}`,
+    }));
+    expect(push(store, alpha, put(id, id, null, { ...captured, items })).results).toMatchObject([
+      { status: "accepted" },
+    ]);
+  }
+
+  expect(store.readMealDay("alpha", day)?.meals).toHaveLength(8);
+  expect(store.readMealDayTotals("alpha", day)).toEqual({ status: "limit" });
+});
+
 test("continues after an empty bounded scan and invalidates continuation after an account edit", () => {
   using store = openSyncStore(filename);
   const day = "2026-11-04";
