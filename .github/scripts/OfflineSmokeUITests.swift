@@ -26,6 +26,18 @@ final class OfflineSmokeUITests: XCTestCase {
         _ = try element("Personal apple bowl, Recipe, 29 kcal, Per portion", tappable: true)
         XCTAssertFalse(app.staticTexts["Some of your foods or recipes couldn’t be searched."].exists)
         snapshot("Personal foods and recipes with a previously accepted SQLite name")
+        try element("Recent", tappable: true).tap()
+        XCTAssertEqual(search.value as? String, "apple", app.debugDescription)
+        try element("Create food", tappable: true).tap()
+        try element("Back", tappable: true).tap()
+        XCTAssertEqual(try field("Search by food name").value as? String, "apple", app.debugDescription)
+        try element("All", tappable: true).tap()
+        _ = try element("Personal apple bowl, Recipe, 29 kcal, Per portion", tappable: true)
+        let clear = try element("Clear search", tappable: true)
+        clear.tap()
+        XCTAssertTrue(clear.waitForNonExistence(timeout: 5), app.debugDescription)
+        let cleared = try field("Search by food name")
+        XCTAssertTrue((cleared.value as? String ?? "") == "" || cleared.value as? String == cleared.placeholderValue)
         print("Verified normal personal results remain searchable after reopening a store with an embedded NUL and a lone surrogate in saved names.")
     }
 
