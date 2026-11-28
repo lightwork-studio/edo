@@ -1,7 +1,8 @@
 import { sevenDayWeightAverage, type WeighIn } from "@edo/core";
 import { randomUUID } from "expo-crypto";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
   Keyboard,
   KeyboardAvoidingView,
   Modal,
@@ -15,8 +16,8 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { calendarDate, entryTime, localDay, readAmount } from "./diary-view";
-import { latestWeightReadings, validWeighInDay } from "./progress-data";
+import { calendarDate, readAmount } from "./diary-view";
+import { displayWeightDelta, latestWeightReadings, prepareWeighIn } from "./progress-data";
 import type { Strings } from "./strings";
 import { colors, displayAmount, displayNumber, PrimaryButton, styles } from "./ui";
 
@@ -80,7 +81,7 @@ export function WeighInScreen({
   const lastAttempt = useRef<WeighIn | null>(null);
   const { width, fontScale } = useWindowDimensions();
   const compact = width < 360 || fontScale >= 1.5;
-  const selected = validWeighInDay(day, today);
+  const stackControls = fontScale >= 2 || (width < 360 && fontScale >= 1.5);
   const kg = readAmount(value);
   const recentEntries = latestWeightReadings(recent).slice(0, 6);
   const dateLabel = new Intl.DateTimeFormat(locale, {
@@ -89,22 +90,26 @@ export function WeighInScreen({
     day: "numeric",
     timeZone: "UTC",
   });
-  const event = selected && kg !== null ? entryTime(selected, new Date()) : null;
-  const candidate =
-    event && event.day === selected && kg !== null
-      ? { id, localDay: event.day, occurredAt: event.occurredAt, kg }
-      : null;
+  const { entry: candidate } = prepareWeighIn(id, day, kg, new Date());
   const window = candidate ? readWindow(candidate.localDay) : null;
   const predicted =
     candidate && window
       ? sevenDayWeightAverage(candidate.localDay, [...window, candidate]).kg
       : null;
-  const deltaLabel = new Intl.NumberFormat(locale, {
-    signDisplay: "exceptZero",
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  });
   const adjustmentDisabled = kg === null && recentEntries.length === 0;
+  const errorMessage = error
+    ? {
+        day: t.invalidWeighInDay,
+        weight: t.invalidWeight,
+        save: t.weightSaveError,
+      }[error]
+    : null;
+
+  useEffect(() => {
+    if (Platform.OS === "ios" && errorMessage) {
+      AccessibilityInfo.announceForAccessibility(errorMessage);
+    }
+  }, [errorMessage]);
 
   function close() {
     Keyboard.dismiss();
@@ -123,18 +128,17 @@ export function WeighInScreen({
 
   function save() {
     if (submitted.current) return;
-    const now = new Date();
-    const chosen = validWeighInDay(day, localDay(now));
-    if (!chosen || kg === null) {
-      setError(chosen ? "weight" : "day");
+    const { entry, error: inputError } = prepareWeighIn(
+      id,
+      day,
+      kg,
+      new Date(),
+      lastAttempt.current,
+    );
+    if (inputError) {
+      setError(inputError);
       return;
     }
-    const prior = lastAttempt.current;
-    const { day: recordDay, occurredAt } = entryTime(chosen, now);
-    const entry =
-      prior?.localDay === recordDay && prior.kg === kg
-        ? prior
-        : { id, localDay: recordDay, occurredAt, kg };
     lastAttempt.current = entry;
     submitted.current = true;
     try {
@@ -146,13 +150,38 @@ export function WeighInScreen({
     }
   }
 
+  const less = (
+    <RoundButton
+      label={t.decreaseWeight}
+      glyph="−"
+      onPress={() => adjust(-0.1)}
+      disabled={adjustmentDisabled}
+      large={!compact}
+    />
+  );
+  const more = (
+    <RoundButton
+      label={t.increaseWeight}
+      glyph="+"
+      onPress={() => adjust(0.1)}
+      disabled={adjustmentDisabled}
+      large={!compact}
+    />
+  );
+
   return (
     <Modal animationType="fade" transparent onRequestClose={close}>
       <KeyboardAvoidingView
         behavior={Platform.OS === "ios" ? "padding" : undefined}
         style={local.overlay}
       >
-        <Pressable accessible={false} onPress={close} style={StyleSheet.absoluteFill} />
+        <Pressable
+          accessible={false}
+          focusable={false}
+          importantForAccessibility="no"
+          onPress={close}
+          style={StyleSheet.absoluteFill}
+        />
         <SafeAreaView
           edges={["bottom"]}
           accessibilityViewIsModal
@@ -186,18 +215,17 @@ export function WeighInScreen({
                 maxLength={10}
               />
             </View>
-            <View style={[styles.row, compact && local.compact]}>
-              <RoundButton
-                label={t.decreaseWeight}
-                glyph="−"
-                onPress={() => adjust(-0.1)}
-                disabled={adjustmentDisabled}
-                large={!compact}
-              />
-              <View style={local.amount}>
+            <View style={stackControls ? local.stacked : [styles.row, compact && local.compact]}>
+              {!stackControls && less}
+              <View style={[local.amount, stackControls && local.stackedAmount]}>
                 <TextInput
                   accessibilityLabel={t.weighInAmount}
-                  style={[styles.numbers, local.weight, compact && local.compactWeight]}
+                  style={[
+                    styles.numbers,
+                    local.weight,
+                    compact && local.compactWeight,
+                    stackControls && local.stackedWeight,
+                  ]}
                   selectionColor={colors.accent}
                   inputMode="decimal"
                   value={value}
@@ -209,26 +237,18 @@ export function WeighInScreen({
                 />
                 <Text style={[styles.meta, local.unit]}>kg</Text>
               </View>
-              <RoundButton
-                label={t.increaseWeight}
-                glyph="+"
-                onPress={() => adjust(0.1)}
-                disabled={adjustmentDisabled}
-                large={!compact}
-              />
+              {stackControls ? (
+                <View style={[styles.row, local.stackedButtons]}>
+                  {less}
+                  {more}
+                </View>
+              ) : (
+                more
+              )}
             </View>
             {predicted !== null && (
               <Text style={styles.meta}>
                 {t.weighInProjected} · {displayNumber(predicted, locale, 1)} kg
-              </Text>
-            )}
-            {error && (
-              <Text accessibilityRole="alert" style={styles.error}>
-                {error === "day"
-                  ? t.invalidWeighInDay
-                  : error === "weight"
-                    ? t.invalidWeight
-                    : t.weightSaveError}
               </Text>
             )}
             {recentEntries.length > 0 && (
@@ -244,7 +264,9 @@ export function WeighInScreen({
                         {dateLabel.format(calendarDate(entry.localDay))}
                       </Text>
                       {previous && (
-                        <Text style={styles.meta}>{deltaLabel.format(entry.kg - previous.kg)}</Text>
+                        <Text style={styles.meta}>
+                          {displayWeightDelta(entry.kg, previous.kg, locale)}
+                        </Text>
                       )}
                       <Text style={[styles.body, styles.numbers]}>
                         {displayNumber(entry.kg, locale, 1)} kg
@@ -255,7 +277,16 @@ export function WeighInScreen({
               </View>
             )}
           </ScrollView>
-          <View style={styles.footer}>
+          <View style={[styles.footer, local.actions]}>
+            {errorMessage && (
+              <Text
+                accessibilityRole="alert"
+                accessibilityLiveRegion="assertive"
+                style={styles.error}
+              >
+                {errorMessage}
+              </Text>
+            )}
             <PrimaryButton
               title={kg === null ? t.saveWeight : t.saveWeightAmount(displayAmount(kg, locale))}
               onPress={save}
@@ -299,6 +330,8 @@ const local = StyleSheet.create({
     borderRadius: 12,
   },
   compact: { gap: 8 },
+  stacked: { gap: 8 },
+  stackedButtons: { justifyContent: "space-between" },
   amount: {
     minWidth: 0,
     minHeight: 80,
@@ -312,6 +345,7 @@ const local = StyleSheet.create({
     borderWidth: 1.5,
     borderRadius: 20,
   },
+  stackedAmount: { flex: 0, justifyContent: "center" },
   weight: {
     minWidth: 0,
     minHeight: 60,
@@ -322,6 +356,7 @@ const local = StyleSheet.create({
     textAlign: "right",
   },
   compactWeight: { fontSize: 27 },
+  stackedWeight: { textAlign: "center" },
   unit: { fontSize: 16 },
   history: { gap: 2, marginTop: 4 },
   recent: {
@@ -330,4 +365,5 @@ const local = StyleSheet.create({
     borderBottomColor: colors.border,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  actions: { gap: 8 },
 });
