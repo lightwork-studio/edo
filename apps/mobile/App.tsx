@@ -372,6 +372,9 @@ function DiaryApp({
   function goBack() {
     if (route.kind === "diary") return false;
     Keyboard.dismiss();
+    if (route.kind === "barcode" && route.scanNext) {
+      setSelectedDay(route.day === localDay(new Date()) ? null : route.day);
+    }
     if (route.kind === "add" || route.kind === "revalidate-packaged") {
       const {
         day,
