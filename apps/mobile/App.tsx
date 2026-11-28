@@ -988,13 +988,25 @@ function DiaryApp({
         catalog={catalog.value === "error" ? "error" : (catalog.value?.db ?? null)}
         packagedCache={cachedProducts ?? null}
         query={route.query}
-        onQuery={(query) => setRoute({ ...route, query })}
+        onQuery={(query) =>
+          setRoute((current) =>
+            current.kind === "search" && current.occurredAt === route.occurredAt
+              ? { ...current, query }
+              : current,
+          )
+        }
         recentOnly={route.recentOnly ?? false}
         recentFoods={recentFoods}
         personalFoods={personalMatches.foods}
         personalFoodError={personalMatches.error}
         onPersonalFoodRetry={() => setRefresh((revision) => revision + 1)}
-        onRecentChange={(recentOnly) => setRoute({ ...route, recentOnly })}
+        onRecentChange={(recentOnly) =>
+          setRoute((current) =>
+            current.kind === "search" && current.occurredAt === route.occurredAt
+              ? { ...current, recentOnly }
+              : current,
+          )
+        }
         onRecentRetry={() => setRefresh((revision) => revision + 1)}
         onBarcode={() => {
           Keyboard.dismiss();

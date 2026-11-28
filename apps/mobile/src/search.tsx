@@ -63,6 +63,8 @@ export function SearchScreen({
   const [credit, setCredit] = useState(false);
   const [focused, setFocused] = useState(false);
   const searchInput = useRef<ComponentRef<typeof TextInput>>(null);
+  // Keep native keystrokes while results update. Seed only when Search mounts or reopens.
+  const initialQuery = useRef(query).current;
   const matchRecent = recentOnly ? matchLibraryName(query, locale) : undefined;
   const showOpenFoodFactsCredit =
     packagedCache !== null ||
@@ -106,7 +108,7 @@ export function SearchScreen({
               accessibilityLabel={t.search}
               placeholder={t.searchPlaceholder}
               placeholderTextColor={colors.muted}
-              value={query}
+              defaultValue={initialQuery}
               onChangeText={onQuery}
               onFocus={() => setFocused(true)}
               onBlur={() => setFocused(false)}
@@ -120,6 +122,7 @@ export function SearchScreen({
                 accessibilityLabel={t.clearSearch}
                 accessibilityRole="button"
                 onPress={() => {
+                  searchInput.current?.clear();
                   onQuery("");
                   searchInput.current?.focus();
                 }}
