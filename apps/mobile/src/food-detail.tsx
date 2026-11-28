@@ -10,6 +10,7 @@ import {
 import { useRef, useState } from "react";
 import {
   Keyboard,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -427,7 +428,11 @@ export function FoodDetail({
               importantForAccessibility="no-hide-descendants"
               pointerEvents="none"
             >
-              <Switch value={scanNext} trackColor={{ false: colors.border, true: colors.accent }} />
+              <Switch
+                value={scanNext}
+                thumbColor={Platform.OS === "android" && scanNext ? colors.text : undefined}
+                trackColor={{ false: colors.border, true: colors.accent }}
+              />
             </View>
           </Pressable>
         )}
