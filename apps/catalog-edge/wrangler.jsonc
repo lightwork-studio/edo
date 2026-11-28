@@ -6,12 +6,24 @@
   "preview_urls": false,
   "routes": [{ "pattern": "edo.timweb.app", "custom_domain": true }],
   "r2_buckets": [{ "binding": "CATALOGS", "bucket_name": "edo-catalogs" }],
+  // 60 barcode lookups and 60 artifact downloads per minute per client IP (IPv6 /64).
+  // Keep the period in sync with limitPeriodSeconds in worker.ts.
+  "ratelimits": [
+    { "name": "CATALOG_LIMITER", "namespace_id": "2001", "simple": { "limit": 60, "period": 60 } }
+  ],
   "env": {
     "staging": {
       "name": "edo-catalog-staging",
       "workers_dev": true,
       "routes": [],
-      "r2_buckets": [{ "binding": "CATALOGS", "bucket_name": "edo-catalogs" }]
+      "r2_buckets": [{ "binding": "CATALOGS", "bucket_name": "edo-catalogs" }],
+      "ratelimits": [
+        {
+          "name": "CATALOG_LIMITER",
+          "namespace_id": "2002",
+          "simple": { "limit": 60, "period": 60 }
+        }
+      ]
     }
   }
 }

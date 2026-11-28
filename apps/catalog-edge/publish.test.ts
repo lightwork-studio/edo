@@ -6,7 +6,11 @@ import { gzipSync } from "node:zlib";
 import { expect, test } from "vitest";
 import { publishOpenFoodFactsCatalog } from "../../packages/off-import/src/index.ts";
 import { publishCatalogToR2 } from "./publish.ts";
-import worker from "./worker.ts";
+import { type CatalogEnvironment, createCatalogWorker } from "./worker.ts";
+
+// Each request runs in a cold isolate without an edge cache, so it reads R2 again.
+const serve = (request: Request, env: CatalogEnvironment) =>
+  createCatalogWorker({ cache: () => null }).fetch(request, env);
 
 test("publishes and verifies catalog objects before the conditional active write", async () => {
   const root = await mkdtemp(join(tmpdir(), "edo-r2-publish-test-"));
@@ -76,7 +80,8 @@ test("publishes and verifies catalog objects before the conditional active write
     ).rejects.toThrow("PreconditionFailed");
     expect(writes.filter((key) => key === active)).toHaveLength(1);
 
-    const env: Parameters<typeof worker.fetch>[1] = {
+    const env: CatalogEnvironment = {
+      CATALOG_LIMITER: { limit: async () => ({ success: true }) },
       CATALOGS: {
         async get(key) {
           const object = objects.get(key);
@@ -92,21 +97,21 @@ test("publishes and verifies catalog objects before the conditional active write
     };
     const request = () =>
       new Request("https://edo.timweb.app/catalog-preview/open-food-facts/barcodes/10000000");
-    const response = await worker.fetch(request(), env);
+    const response = await serve(request(), env);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
       releaseManifestSha256: sha,
       products: [{ name: "Fixture", release: "full-fixture" }],
     });
     objects.set(indexKey, Buffer.from("{}"));
-    expect((await worker.fetch(request(), env)).status).toBe(503);
+    expect((await serve(request(), env)).status).toBe(503);
 
     objects.set(indexKey, index);
     objects.set(
       active,
       Buffer.from(JSON.stringify({ ...state, releases: { [sha]: "f".repeat(64) } })),
     );
-    expect((await worker.fetch(request(), env)).status).toBe(503);
+    expect((await serve(request(), env)).status).toBe(503);
 
     objects.set(active, activeObject);
     await writeFile(
