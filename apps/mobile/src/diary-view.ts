@@ -185,6 +185,25 @@ export function foodPreviewItems(
     : { items, index: index < 0 ? items.length : index };
 }
 
+export function nutritionBalance(used: number | null, goal: number | null) {
+  const remaining = used === null || goal === null ? null : goal - used;
+  return { amount: remaining === null ? used : Math.abs(remaining), remaining };
+}
+
+export function describeNutritionGoal(
+  used: number | null,
+  goal: number | null,
+  unit: "kcal" | "g",
+  locale: string,
+  t: Strings,
+): string | null {
+  if (goal === null) return null;
+  const target = `${nutrientValue(goal, locale, unit)} ${t.targetLabel}`;
+  return used === null
+    ? target
+    : `${nutrientValue(used, locale, unit)} ${t.targetEaten}, ${target}`;
+}
+
 export function nutritionTargetProgress(logged: number | null, target: number | null) {
   if (logged === null || target === null) return null;
   const ratio = target > 0 ? logged / target : Number(logged > 0);
