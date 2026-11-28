@@ -1,7 +1,16 @@
 import { roundEnergyKcal } from "@edo/core";
 import type { DiaryProgressStore, DiaryStore } from "@edo/storage";
-import { type ReactNode, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { type ReactNode, useEffect, useState } from "react";
+import {
+  AccessibilityInfo,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { calendarDate, nutritionTargetProgress } from "./diary-view";
 import { type ProgressRange, progressSummary, type WeightPoint } from "./progress-data";
 import type { Strings } from "./strings";
@@ -174,6 +183,12 @@ export function ProgressScreen({
   const weekdayNarrow = new Intl.DateTimeFormat(locale, { weekday: "narrow", timeZone: "UTC" });
   const date = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", timeZone: "UTC" });
   const dateText = (day: string) => date.format(calendarDate(day));
+  const savedNotice = savedDay ? t.weightSaved(dateText(savedDay)) : null;
+  useEffect(() => {
+    if (savedNotice && Platform.OS === "ios") {
+      AccessibilityInfo.announceForAccessibilityWithOptions(savedNotice, { queue: true });
+    }
+  }, [savedNotice]);
   const trend =
     trendStart && trendEnd && trendStart.day !== trendEnd.day
       ? t.weightTrendRange(
@@ -213,9 +228,9 @@ export function ProgressScreen({
         </Pressable>
       </View>
       {syncNotice && <View style={local.syncNotice}>{syncNotice}</View>}
-      {savedDay && (
+      {savedNotice && (
         <Text style={[styles.actionText, local.saveNotice]} accessibilityLiveRegion="polite">
-          {t.weightSaved(dateText(savedDay))}
+          {savedNotice}
         </Text>
       )}
       {summary ? (

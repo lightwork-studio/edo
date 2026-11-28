@@ -80,7 +80,7 @@ export function WeighInScreen({
   const submitted = useRef(false);
   const lastAttempt = useRef<WeighIn | null>(null);
   const { width, fontScale } = useWindowDimensions();
-  const compact = width < 360 || fontScale >= 1.5;
+  const compact = width < 390 || fontScale >= 1.1;
   const stackControls = fontScale >= 2 || (width < 360 && fontScale >= 1.5);
   const kg = readAmount(value);
   const recentEntries = latestWeightReadings(recent).slice(0, 6);
