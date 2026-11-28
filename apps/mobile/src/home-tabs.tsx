@@ -60,7 +60,7 @@ export function HomeTabs({
       {tab("my-foods")}
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={t.logMealAction}
+        accessibilityLabel={logCaption}
         accessibilityHint={t.addFood}
         accessibilityState={{ disabled: !onLog }}
         disabled={!onLog}
