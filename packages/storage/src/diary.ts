@@ -427,6 +427,7 @@ export async function openDiary({
             FROM main.diary_meals AS meal
             JOIN main.diary_items AS item ON item.meal_id = meal.id
             WHERE meal.local_day BETWEEN ? AND ?
+              AND meal.local_day = date(meal.local_day)
               AND json_extract(item.snapshot, '$.food.id.provider') = 'open-food-facts'
             ORDER BY source_id`,
             readDay(firstDay),
