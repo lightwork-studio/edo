@@ -26,6 +26,8 @@ const basisLabels = {
   "per-portion": "perPortion",
 } as const;
 
+export type BarcodeReadSource = "manual" | "camera" | "camera-upc-e";
+
 export function BarcodeScreen({
   t,
   locale,
@@ -45,7 +47,7 @@ export function BarcodeScreen({
   code: string;
   result: BarcodeResult | null;
   pending: boolean;
-  onSubmit: (code: string, cameraUpcE: boolean) => void;
+  onSubmit: (code: string, source: BarcodeReadSource) => void;
   onPick: (food: PackagedFood) => void;
   onBack: () => void;
   onSearch?: () => void;
@@ -121,14 +123,14 @@ export function BarcodeScreen({
     }
   }
 
-  function submit(value: string, compressedUpc = false) {
+  function submit(value: string, source: BarcodeReadSource = "manual") {
     const entered = value.trim();
     if (!entered || pending || submitting.current) return;
     submitting.current = true;
     closeCamera();
     setDigits(entered);
     Keyboard.dismiss();
-    onSubmit(entered, compressedUpc);
+    onSubmit(entered, source);
   }
 
   function back() {
@@ -157,7 +159,7 @@ export function BarcodeScreen({
               barcodeScannerSettings={productCodes}
               onBarcodeScanned={({ data, type }) => {
                 if (cameraSession.current === preview.session && foregroundRef.current)
-                  submit(data, type === "upc_e");
+                  submit(data, type === "upc_e" ? "camera-upc-e" : "camera");
               }}
               onMountError={() => {
                 if (cameraSession.current !== preview.session) return;

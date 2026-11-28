@@ -95,7 +95,7 @@ type SearchContext = EntryTime & {
   returnToTab?: HomeTab;
 };
 type FoodSelection = SearchContext & { food: Food; mealId: string; fromCustomFoods?: boolean };
-type BarcodeCapture = { state: BarcodeState; fromToday?: true };
+type BarcodeCapture = { state: BarcodeState; fromToday?: true; scanNext?: true };
 type DeviceContext = { today: string; language: Language; locale: string };
 type SettingsParent = "progress" | "profile";
 type Route =
@@ -413,6 +413,9 @@ function DiaryApp({
   function goBack() {
     if (route.kind === "diary") return false;
     Keyboard.dismiss();
+    if (route.kind === "barcode" && route.scanNext) {
+      setSelectedDay(route.day === localDay(new Date()) ? null : route.day);
+    }
     if (route.kind === "add" || route.kind === "revalidate-packaged") {
       const {
         day,
@@ -738,7 +741,7 @@ function DiaryApp({
     }
   }
   if (route.kind === "barcode") {
-    const { kind: _kind, state, fromToday, openCameraInitially, ...context } = route;
+    const { kind: _kind, state, fromToday, scanNext, openCameraInitially, ...context } = route;
     return (
       <BarcodeEntry
         t={t}
@@ -762,7 +765,7 @@ function DiaryApp({
           setRoute({
             ...newFoodSelection(context, foodForPackagedProduct(product)),
             kind: "add",
-            barcode: { state: result, fromToday },
+            barcode: { state: result, fromToday, scanNext },
           })
         }
       />
@@ -1042,13 +1045,47 @@ function DiaryApp({
           : undefined
       }
       originalItem={route.kind === "edit" ? route.item : undefined}
+      repeatBarcode={
+        route.kind === "add" && route.barcode ? (route.barcode.scanNext ?? false) : undefined
+      }
       onBack={goBack}
-      onSave={(portion: Portion) => {
+      onSave={(portion: Portion, scanNext) => {
         saveFood(diary, route, portion, connection.newId);
         setSelectedDay(route.day === localDay(new Date()) ? null : route.day);
         setFeedback({ day: route.day, kind: route.kind === "add" ? "saved" : "updated" });
         setRefresh((revision) => revision + 1);
-        setRoute({ kind: "diary" });
+        if (route.kind === "add" && route.barcode && scanNext) {
+          const {
+            day,
+            occurredAt,
+            utcOffsetMinutes,
+            query,
+            recentOnly,
+            fromFoodsTab,
+            returnToTab,
+          } = route;
+          const {
+            fromToday,
+            state: { source },
+          } = route.barcode;
+          setRoute({
+            kind: "barcode",
+            day,
+            occurredAt,
+            utcOffsetMinutes,
+            query,
+            recentOnly,
+            fromFoodsTab,
+            returnToTab,
+            fromToday,
+            scanNext: true,
+            state: { code: "", result: null },
+            openCameraInitially:
+              source === "camera" || source === "camera-upc-e" ? true : undefined,
+          });
+        } else {
+          setRoute({ kind: "diary" });
+        }
       }}
     />
   );

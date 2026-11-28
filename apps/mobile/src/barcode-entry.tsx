@@ -8,13 +8,14 @@ import {
   lookupPackagedFood,
   retainedProducts,
 } from "./barcode";
-import { BarcodeScreen } from "./barcode-screen";
+import { type BarcodeReadSource, BarcodeScreen } from "./barcode-screen";
 import { packagedCatalogOrigin } from "./catalog-origin";
 import type { Strings } from "./strings";
 
 export interface BarcodeState {
   code: string;
   result: BarcodeResult | null;
+  source?: BarcodeReadSource;
 }
 
 export function BarcodeEntry({
@@ -43,7 +44,9 @@ export function BarcodeEntry({
   onSearch?: () => void;
   openCameraInitially?: boolean;
 }) {
-  const [submitted, setSubmitted] = useState<{ code: string; cameraUpcE: boolean } | null>(null);
+  const [submitted, setSubmitted] = useState<{ code: string; source: BarcodeReadSource } | null>(
+    null,
+  );
   const [resolved, setResolved] = useState<{
     submit: NonNullable<typeof submitted>;
     result: BarcodeResult;
@@ -52,7 +55,7 @@ export function BarcodeEntry({
     if (!submitted || cache === undefined) return;
     const controller = new AbortController();
     void lookupPackagedFood({
-      ...barcodeLookupOrder(submitted.code, submitted.cameraUpcE),
+      ...barcodeLookupOrder(submitted.code, submitted.source === "camera-upc-e"),
       origin: packagedCatalogOrigin,
       cache,
       keep: () => retainedProducts(diary, today),
@@ -78,8 +81,8 @@ export function BarcodeEntry({
       code={code}
       result={result}
       pending={submitted !== null && result === null}
-      onSubmit={(code, cameraUpcE) => setSubmitted({ code, cameraUpcE })}
-      onPick={(food) => onPick(food, { code, result })}
+      onSubmit={(code, source) => setSubmitted({ code, source })}
+      onPick={(food) => onPick(food, { code, result, source: submitted?.source ?? initial.source })}
       onBack={onBack}
       onSearch={onSearch}
       openCameraInitially={openCameraInitially}
