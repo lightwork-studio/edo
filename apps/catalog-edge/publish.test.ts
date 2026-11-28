@@ -124,14 +124,40 @@ test("publishes and verifies catalog objects before the conditional active write
         }),
       ),
     );
-    await publishOpenFoodFactsCatalog({ root, release: "next-fixture", inputPath });
-    const next = await publishCatalogToR2(
-      fakeR2,
+    const candidate = await publishOpenFoodFactsCatalog({
       root,
-      "open-food-facts",
-      { etag: '"saved-object"', state },
-      root,
-    );
+      release: "next-fixture",
+      inputPath,
+    });
+    const candidateRaw = await readFile(join(root, "open-food-facts", "active.json"));
+    const candidateDigest = createHash("sha256").update(candidateRaw).digest("hex");
+    const candidateKey = `open-food-facts/releases/${candidateDigest}.json`;
+    const candidatePath = `artifacts/${candidate.artifact.sha256}.sqlite`;
+    const oldPublication = { etag: '"saved-object"', state };
+    const interruptedR2: typeof fakeR2 = async (operation, key, ...args) => {
+      if (operation === "get-object" && key === candidateKey) {
+        expect(objects.get(candidateKey)).toEqual(candidateRaw);
+        expect(objects.has(`open-food-facts/${candidatePath}`)).toBe(true);
+        throw new Error("Interrupted candidate manifest read-back");
+      }
+      return fakeR2(operation, key, ...args);
+    };
+    await expect(
+      publishCatalogToR2(interruptedR2, root, "open-food-facts", oldPublication, root),
+    ).rejects.toThrow("Interrupted candidate manifest read-back");
+    expect(objects.get(active)).toEqual(activeObject);
+    expect(writes.filter((key) => key === active)).toHaveLength(1);
+    const publicObject = (path: string) =>
+      serve(new Request(`https://edo.timweb.app/catalog-preview/open-food-facts/${path}`), env);
+    expect(await (await publicObject("active.json")).json()).toMatchObject({
+      source: { release: "full-fixture" },
+    });
+    expect((await serve(request(), env)).status).toBe(200);
+    expect((await publicObject(`releases/${candidateDigest}.json`)).status).toBe(404);
+    expect((await publicObject(candidatePath)).status).toBe(404);
+
+    const next = await publishCatalogToR2(fakeR2, root, "open-food-facts", oldPublication, root);
+    expect(next).toBe(candidateDigest);
     expect(next).not.toBe(sha);
     const nextState = objects.get(active);
     const nextIndex = objects.get(`open-food-facts/lookup/${next}.json`);
@@ -144,6 +170,12 @@ test("publishes and verifies catalog objects before the conditional active write
         [next]: createHash("sha256").update(nextIndex).digest("hex"),
       },
     });
+    expect(await (await publicObject("active.json")).json()).toMatchObject({
+      source: { release: "next-fixture" },
+    });
+    expect((await publicObject(`releases/${sha}.json`)).status).toBe(200);
+    expect((await publicObject(`releases/${next}.json`)).status).toBe(200);
+    expect((await publicObject(candidatePath)).status).toBe(200);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
