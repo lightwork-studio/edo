@@ -5,7 +5,7 @@ import {
   roundNutritionForDisplay,
 } from "@edo/core";
 import type { DiaryMeal } from "@edo/storage";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { BarcodeShortcut } from "./barcode-shortcut";
 import { DiaryDatePicker } from "./diary-date-picker";
@@ -102,134 +102,264 @@ export function TodayScreen({
           }}
         />
       )}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={local.weekScroller}
-        contentContainerStyle={[
-          local.week,
-          { width: Math.max(width, weekMinWidth), paddingHorizontal: weekPadding },
-        ]}
-      >
-        {weekdayColumns.map((column, index) => {
-          const entry = week[index];
-          if (!entry) {
-            // The first and last supported diary weeks can contain blank outer columns.
-            return <View key={column} style={local.day} />;
-          }
-          const selected = entry.day === day;
-          const isToday = entry.day === today;
-          const unavailable = entry.day > lastDay;
-          const date = calendarDate(entry.day);
-          const progress = nutritionTargetProgress(entry.kcal, entry.target?.kcal ?? null);
-          const color = selected || isToday ? colors.accent : colors.muted;
-          const logged = entry.kcal === null ? null : roundEnergyKcal(entry.kcal);
-          const goal = entry.target ? roundEnergyKcal(entry.target.kcal) : null;
-          const kcal = logged === null ? null : displayNumber(logged, locale, 0);
-          const excess =
-            logged !== null && goal !== null && logged > goal
-              ? displayNumber(logged - goal, locale, 0)
-              : null;
-          const dayLabel = showDay(entry.day, locale, today);
-          const energyLabel = kcal === null ? t.unavailable : `${kcal} kcal`;
-          return (
-            <Pressable
-              key={entry.day}
-              accessibilityRole="button"
-              accessibilityLabel={`${dayLabel}, ${energyLabel}${excess ? `, ${t.caloriesOverTarget(excess)}` : ""}`}
-              accessibilityState={{ selected, disabled: unavailable }}
-              disabled={unavailable}
-              onPress={() => onDay(entry.day)}
-              style={[local.day, selected && local.selectedDay, unavailable && styles.faded]}
-            >
-              <Text style={[styles.meta, isToday && styles.actionText]}>
-                {weekday.format(date)}
-              </Text>
-              <TargetRing size={34} color={color} fraction={progress?.fraction}>
-                <Text
-                  style={[styles.body, styles.numbers, selected && styles.actionText]}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                >
-                  {date.getUTCDate()}
-                </Text>
-              </TargetRing>
-              <Text
-                style={[
-                  local.dayTotal,
-                  isToday && local.activeCaption,
-                  !isToday && excess && local.number,
-                ]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-              >
-                {unavailable
-                  ? " "
-                  : excess
-                    ? `+${excess}`
-                    : isToday
-                      ? t.today.toLocaleLowerCase(locale)
-                      : (kcal ?? "—")}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-      <ScrollView contentContainerStyle={styles.content}>
-        {syncNotice}
-        {nutrition && <DayNutrition nutrition={nutrition} target={target} locale={locale} t={t} />}
-        {meals && !nutrition && <Notice text={t.totalsError} />}
-        {feedback && (
-          <Text accessibilityLiveRegion="polite" style={styles.actionText}>
-            {feedback}
-          </Text>
-        )}
-        {meals === null ? (
-          <Notice text={t.dayError} action={{ label: t.retry, onPress: onRetry }} />
-        ) : (
+      <DiaryTimeline
+        key={day}
+        summary={
+          nutrition && (
+            <CompactDayNutrition nutrition={nutrition} target={target} locale={locale} t={t} />
+          )
+        }
+        intro={
           <>
-            {meals.length === 0 && (
-              <View style={styles.card}>
-                <Text style={styles.meta}>{t.noEntries}</Text>
-              </View>
-            )}
-            {meals.map((meal) => (
-              <MealCard
-                key={meal.id}
-                meal={meal}
-                locale={locale}
-                t={t}
-                onEdit={onEdit}
-                onSaveMeal={onSaveMeal}
-              />
-            ))}
+            <ScrollView
+              horizontal
+              nestedScrollEnabled
+              showsHorizontalScrollIndicator={false}
+              style={local.weekScroller}
+              contentContainerStyle={[
+                local.week,
+                { width: Math.max(width, weekMinWidth), paddingHorizontal: weekPadding },
+              ]}
+            >
+              {weekdayColumns.map((column, index) => {
+                const entry = week[index];
+                if (!entry) {
+                  // The first and last supported diary weeks can contain blank outer columns.
+                  return <View key={column} style={local.day} />;
+                }
+                const selected = entry.day === day;
+                const isToday = entry.day === today;
+                const unavailable = entry.day > lastDay;
+                const date = calendarDate(entry.day);
+                const progress = nutritionTargetProgress(entry.kcal, entry.target?.kcal ?? null);
+                const color = selected || isToday ? colors.accent : colors.muted;
+                const logged = entry.kcal === null ? null : roundEnergyKcal(entry.kcal);
+                const goal = entry.target ? roundEnergyKcal(entry.target.kcal) : null;
+                const kcal = logged === null ? null : displayNumber(logged, locale, 0);
+                const excess =
+                  logged !== null && goal !== null && logged > goal
+                    ? displayNumber(logged - goal, locale, 0)
+                    : null;
+                const dayLabel = showDay(entry.day, locale, today);
+                const energyLabel = kcal === null ? t.unavailable : `${kcal} kcal`;
+                return (
+                  <Pressable
+                    key={entry.day}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${dayLabel}, ${energyLabel}${excess ? `, ${t.caloriesOverTarget(excess)}` : ""}`}
+                    accessibilityState={{ selected, disabled: unavailable }}
+                    disabled={unavailable}
+                    onPress={() => onDay(entry.day)}
+                    style={[local.day, selected && local.selectedDay, unavailable && styles.faded]}
+                  >
+                    <Text style={[styles.meta, isToday && styles.actionText]}>
+                      {weekday.format(date)}
+                    </Text>
+                    <TargetRing size={34} color={color} fraction={progress?.fraction}>
+                      <Text
+                        style={[styles.body, styles.numbers, selected && styles.actionText]}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                      >
+                        {date.getUTCDate()}
+                      </Text>
+                    </TargetRing>
+                    <Text
+                      style={[
+                        local.dayTotal,
+                        isToday && local.activeCaption,
+                        !isToday && excess && local.number,
+                      ]}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                    >
+                      {unavailable
+                        ? " "
+                        : excess
+                          ? `+${excess}`
+                          : isToday
+                            ? t.today.toLocaleLowerCase(locale)
+                            : (kcal ?? "—")}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+            <View style={[styles.content, local.timelineIntro]}>
+              {syncNotice}
+              {nutrition && (
+                <DayNutrition nutrition={nutrition} target={target} locale={locale} t={t} />
+              )}
+              {meals && !nutrition && <Notice text={t.totalsError} />}
+            </View>
           </>
-        )}
-      </ScrollView>
+        }
+      >
+        <View style={styles.content}>
+          {feedback && (
+            <Text accessibilityLiveRegion="polite" style={styles.actionText}>
+              {feedback}
+            </Text>
+          )}
+          {meals === null ? (
+            <Notice text={t.dayError} action={{ label: t.retry, onPress: onRetry }} />
+          ) : (
+            <>
+              {meals.length === 0 && (
+                <View style={styles.card}>
+                  <Text style={styles.meta}>{t.noEntries}</Text>
+                </View>
+              )}
+              {meals.map((meal) => (
+                <MealCard
+                  key={meal.id}
+                  meal={meal}
+                  locale={locale}
+                  t={t}
+                  onEdit={onEdit}
+                  onSaveMeal={onSaveMeal}
+                />
+              ))}
+            </>
+          )}
+        </View>
+      </DiaryTimeline>
     </>
   );
 }
 
-function DayNutrition({
-  nutrition,
-  target,
-  locale,
-  t,
+const compactStripHeight = 52;
+
+function DiaryTimeline({
+  intro,
+  summary,
+  children,
 }: {
+  intro: ReactNode;
+  summary: ReactNode;
+  children: ReactNode;
+}) {
+  const [compact, setCompact] = useState(false);
+  const layout = useRef({ introHeight: 0, scrollTop: 0, compact: false });
+
+  function updateSummary() {
+    const { introHeight, scrollTop } = layout.current;
+    const next = introHeight > 0 && scrollTop > 0 && scrollTop + compactStripHeight >= introHeight;
+    if (next !== layout.current.compact) {
+      layout.current.compact = next;
+      setCompact(next);
+    }
+  }
+
+  return (
+    <View style={local.timeline}>
+      <ScrollView
+        nestedScrollEnabled
+        scrollEventThrottle={32}
+        onScroll={({ nativeEvent }) => {
+          layout.current.scrollTop = nativeEvent.contentOffset.y;
+          updateSummary();
+        }}
+      >
+        <View
+          onLayout={({ nativeEvent }) => {
+            layout.current.introHeight = nativeEvent.layout.height;
+            updateSummary();
+          }}
+        >
+          {intro}
+        </View>
+        {children}
+      </ScrollView>
+      {compact && summary}
+    </View>
+  );
+}
+
+type DayNutritionProps = {
   nutrition: Nutrients;
   target: DailyNutritionTarget | null;
   locale: string;
   t: Strings;
-}) {
+};
+
+function dayAmount(used: number | null, goal: number | null) {
+  const remaining = used === null || goal === null ? null : goal - used;
+  return { amount: remaining === null ? used : Math.abs(remaining), remaining };
+}
+
+function energyDirection(remaining: number | null, t: Strings) {
+  return remaining === null ? t.kcalLogged : remaining < 0 ? t.kcalOver : t.kcalLeft;
+}
+
+function CompactDayNutrition({ nutrition, target, locale, t }: DayNutritionProps) {
+  const logged = roundNutritionForDisplay(nutrition);
+  const goals = target && roundNutritionForDisplay({ ...target, fiberG: null });
+  const energy = dayAmount(logged.kcal, goals?.kcal ?? null);
+  const energyAmount = energy.amount === null ? "—" : displayNumber(energy.amount, locale, 0);
+  const energyLabel = energyDirection(energy.remaining, t);
+  const macroAmounts = macros.map(({ label, nutrient, color }) => {
+    const { amount, remaining } = dayAmount(logged[nutrient], goals?.[nutrient] ?? null);
+    const value = amount === null ? null : nutrientValue(amount, locale, "g");
+    const direction = remaining === null ? "" : remaining < 0 ? t.targetOver : t.targetLeft;
+    return {
+      label,
+      color,
+      value: value !== null && remaining !== null && remaining < 0 ? `+${value}` : value,
+      spoken: [t[label], value ?? t.unavailable, direction].filter(Boolean).join(" "),
+      fraction: nutritionTargetProgress(nutrition[nutrient], target?.[nutrient] ?? null)?.fraction,
+    };
+  });
+  const spokenEnergy =
+    energy.amount === null ? `${t.energy}: ${t.unavailable}` : `${energyAmount} ${energyLabel}`;
+
+  return (
+    <View
+      accessible
+      accessibilityLabel={[spokenEnergy, ...macroAmounts.map(({ spoken }) => spoken)].join(", ")}
+      pointerEvents="none"
+      style={local.compactStrip}
+    >
+      <View style={local.compactEnergy}>
+        <TargetRing
+          size={28}
+          color={colors.accent}
+          fraction={nutritionTargetProgress(nutrition.kcal, target?.kcal ?? null)?.fraction}
+        >
+          {null}
+        </TargetRing>
+        <Text style={[styles.body, styles.numbers, local.compactAmount]}>
+          {energyAmount} <Text style={local.macroDirection}>{energyLabel}</Text>
+        </Text>
+      </View>
+      <View style={local.compactMacros}>
+        {macroAmounts.map(({ label, color, value, fraction }) => (
+          <View key={label} style={local.compactMacro}>
+            <TargetRing size={20} color={color} fraction={fraction}>
+              <Text
+                style={[styles.numbers, local.compactInitial, { color }]}
+                allowFontScaling={false}
+              >
+                {t[label][0]}
+              </Text>
+            </TargetRing>
+            <Text style={[styles.meta, styles.numbers, local.compactAmount]}>{value ?? "—"}</Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function DayNutrition({ nutrition, target, locale, t }: DayNutritionProps) {
   const { width, fontScale } = useWindowDimensions();
   const ringSize = Math.min(150, Math.round(width * 0.385));
   const stack = width < 345 || fontScale >= 1.35;
   const energy = nutritionTargetProgress(nutrition.kcal, target?.kcal ?? null);
   const logged = roundNutritionForDisplay(nutrition);
   const goals = target ? roundNutritionForDisplay({ ...target, fiberG: null }) : null;
-  const balance = logged.kcal === null || goals?.kcal == null ? null : goals.kcal - logged.kcal;
-  const energyAmount = balance === null ? logged.kcal : Math.abs(balance);
-  const energyLabel = balance === null ? t.kcalLogged : balance < 0 ? t.kcalOver : t.kcalLeft;
+  const { amount: energyAmount, remaining: balance } = dayAmount(logged.kcal, goals?.kcal ?? null);
+  const energyLabel = energyDirection(balance, t);
   return (
     <View style={[styles.card, local.hero]}>
       <View style={[local.heroContent, stack && local.heroStack]}>
@@ -258,8 +388,7 @@ function DayNutrition({
             );
             const used = logged[nutrient];
             const goal = goals?.[nutrient] ?? null;
-            const remaining = used === null || goal === null ? null : goal - used;
-            const amount = remaining === null ? used : Math.abs(remaining);
+            const { amount, remaining } = dayAmount(used, goal);
             const direction = remaining === null ? "" : remaining < 0 ? t.targetOver : t.targetLeft;
             return (
               <View key={label} style={[styles.row, local.macro]}>
@@ -389,6 +518,31 @@ const local = StyleSheet.create({
   },
   weekScroller: { flexGrow: 0, flexShrink: 0 },
   week: { flexDirection: "row", paddingTop: 8, paddingBottom: 4 },
+  timeline: { flex: 1 },
+  timelineIntro: { paddingBottom: 0 },
+  compactStrip: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 1,
+    minHeight: compactStripHeight,
+    backgroundColor: colors.background,
+    borderBottomColor: colors.border,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  compactEnergy: { flexDirection: "row", alignItems: "center", flexShrink: 1, gap: 8 },
+  compactMacros: { flexDirection: "row", flexWrap: "wrap", flexShrink: 1, gap: 8 },
+  compactMacro: { maxWidth: "100%", flexDirection: "row", alignItems: "center", gap: 4 },
+  compactAmount: { color: colors.text, flexShrink: 1 },
+  compactInitial: { fontSize: 9, lineHeight: 10 },
   day: {
     flex: 1,
     minWidth: 0,
