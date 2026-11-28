@@ -73,6 +73,10 @@ export function SearchScreen({
 }) {
   const [credit, setCredit] = useState(false);
   const [focused, setFocused] = useState(false);
+  const [probe, setProbe] = useState(0);
+  const [printedTrace, setPrintedTrace] = useState<string | null>(null);
+  const eventTrace = useRef<string[]>([]);
+  const nativeOnly = probe >= 5;
   const { width, fontScale } = useWindowDimensions();
   // Leave enough room for the longest localized word alongside the icon.
   const stackFoodActions = width < Math.max(304, 296 * fontScale);
@@ -126,6 +130,31 @@ export function SearchScreen({
         <View style={local.headerSpacer} />
       </View>
       <View style={local.controls}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+          {[0, 1, 2, 3, 4, 5, 6].map((mode) => (
+            <Pressable
+              key={mode}
+              accessibilityRole="button"
+              onPress={() => {
+                searchInput.current?.blur();
+                onQuery("");
+                setFocused(false);
+                setPrintedTrace(null);
+                eventTrace.current = [];
+                setProbe(mode);
+              }}
+            >
+              <Text style={styles.body}>Probe {mode}</Text>
+            </Pressable>
+          ))}
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setPrintedTrace(eventTrace.current.join("|") || "no events")}
+          >
+            <Text style={styles.body}>Read trace</Text>
+          </Pressable>
+        </View>
+        {printedTrace !== null && <Text style={styles.meta}>Event trace: {printedTrace}</Text>}
         <View style={local.searchRow}>
           <View style={[local.searchField, focused && local.searchFocused]}>
             <View style={local.lens} importantForAccessibility="no">
@@ -133,17 +162,22 @@ export function SearchScreen({
               <View style={local.lensHandle} />
             </View>
             <TextInput
+              key={probe}
               ref={searchInput}
               accessibilityLabel={t.search}
               placeholder={t.searchPlaceholder}
               placeholderTextColor={colors.muted}
-              value={query}
-              onChangeText={onQuery}
-              onFocus={() => setFocused(true)}
-              onBlur={() => setFocused(false)}
-              maxLength={120}
-              autoCorrect={false}
-              returnKeyType="search"
+              value={nativeOnly ? undefined : query}
+              onChange={({ nativeEvent }) =>
+                eventTrace.current.push(`change ${nativeEvent.eventCount} ${nativeEvent.text}`)
+              }
+              onKeyPress={({ nativeEvent }) => eventTrace.current.push(`key ${nativeEvent.key}`)}
+              onChangeText={nativeOnly ? undefined : onQuery}
+              onFocus={nativeOnly ? undefined : () => setFocused(true)}
+              onBlur={nativeOnly ? undefined : () => setFocused(false)}
+              maxLength={[0, 1, 2, 6].includes(probe) ? 120 : undefined}
+              autoCorrect={[0, 1, 3, 6].includes(probe) ? false : undefined}
+              returnKeyType={[0, 2, 3, 6].includes(probe) ? "search" : undefined}
               style={local.search}
             />
             {query !== "" && (
