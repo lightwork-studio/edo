@@ -1049,36 +1049,38 @@ function DiaryApp({
         personalFoods={personalMatches.foods}
         personalFoodError={personalMatches.error}
         onPersonalFoodRetry={() => setRefresh((revision) => revision + 1)}
-        onRecentChange={(recentOnly) =>
+        onRecentChange={(recentOnly, query) =>
           setRoute((current) =>
             current.kind === "search" && current.occurredAt === route.occurredAt
-              ? { ...current, recentOnly }
+              ? { ...current, recentOnly, query }
               : current,
           )
         }
         onRecentRetry={() => setRefresh((revision) => revision + 1)}
-        onBarcode={() => {
+        onBarcode={(query) => {
           Keyboard.dismiss();
-          setRoute({ ...route, kind: "barcode", state: { code: "", result: null } });
+          setRoute({ ...route, query, kind: "barcode", state: { code: "", result: null } });
         }}
-        onMyFoods={() => {
+        onMyFoods={(query) => {
           Keyboard.dismiss();
-          setRoute({ ...route, kind: "my-foods" });
+          setRoute({ ...route, query, kind: "my-foods" });
         }}
-        onCreateFood={() => {
+        onCreateFood={(query) => {
           Keyboard.dismiss();
           setRoute({
             ...route,
+            query,
             kind: "custom-food",
             fromSearch: true,
             current: null,
             sourceId: randomUUID(),
           });
         }}
-        onQuickKcal={() => {
+        onQuickKcal={(query) => {
           Keyboard.dismiss();
           setRoute({
             ...route,
+            query,
             ...foodLibraryEntryTime(route, route.fromFoodsTab === true, new Date()),
             kind: "quick-kcal",
             mealId: randomUUID().replaceAll("-", ""),
@@ -1086,10 +1088,10 @@ function DiaryApp({
         }}
         onCatalogRetry={catalog.retry}
         onBack={goBack}
-        onPick={(food) => pickFood(route, food)}
-        onPickRecent={(food) => {
+        onPick={(food, query) => pickFood({ ...route, query }, food)}
+        onPickRecent={(food, query) => {
           Keyboard.dismiss();
-          setRoute({ ...newFoodSelection(route, food), kind: "add" });
+          setRoute({ ...newFoodSelection({ ...route, query }, food), kind: "add" });
         }}
       />
     );
