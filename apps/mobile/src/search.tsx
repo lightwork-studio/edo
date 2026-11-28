@@ -22,6 +22,8 @@ import { searchCachedPackagedFoods } from "./packaged-food-search";
 import type { Language, Strings } from "./strings";
 import { colors, displayNumber, fontFace, IconButton, Notice, styles } from "./ui";
 
+const searchDelayMs = 220;
+
 export function SearchScreen({
   t,
   locale,
@@ -59,16 +61,16 @@ export function SearchScreen({
   personalFoods: readonly Food[];
   personalFoodError: boolean;
   onPersonalFoodRetry: () => void;
-  onRecentChange: (recentOnly: boolean) => void;
+  onRecentChange: (recentOnly: boolean, query: string) => void;
   onRecentRetry: () => void;
   packagedCache: PackagedFoodCache | null;
-  onBarcode: () => void;
-  onMyFoods: () => void;
-  onCreateFood: () => void;
-  onQuickKcal: () => void;
+  onBarcode: (query: string) => void;
+  onMyFoods: (query: string) => void;
+  onCreateFood: (query: string) => void;
+  onQuickKcal: (query: string) => void;
   onCatalogRetry: () => void;
-  onPick: (food: Food) => void;
-  onPickRecent: (food: Food) => void;
+  onPick: (food: Food, query: string) => void;
+  onPickRecent: (food: Food, query: string) => void;
   onBack: () => void;
 }) {
   const [credit, setCredit] = useState(false);
@@ -78,6 +80,30 @@ export function SearchScreen({
   const stackFoodActions = width < Math.max(304, 296 * fontScale);
   const actionStyle = [local.createAction, !stackFoodActions && local.sideAction];
   const searchInput = useRef<ComponentRef<typeof TextInput>>(null);
+  // Keep native keystrokes while results update. Seed only when Search mounts or reopens.
+  const initialQuery = useRef(query).current;
+  const latestQuery = useRef(query);
+  const queryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(queryTimer.current), []);
+
+  function captureQuery() {
+    clearTimeout(queryTimer.current);
+    return latestQuery.current;
+  }
+
+  function scheduleSearch(value: string) {
+    latestQuery.current = value;
+    clearTimeout(queryTimer.current);
+    // Group a burst of native keystrokes before reading SQLite and changing the result layout.
+    queryTimer.current = setTimeout(() => onQuery(value), searchDelayMs);
+  }
+
+  function submitSearch(value: string) {
+    latestQuery.current = value;
+    onQuery(captureQuery());
+  }
+
+  const pickFood = (food: Food) => onPick(food, captureQuery());
   const matchRecent = recentOnly ? matchLibraryName(query, locale) : undefined;
   const showOpenFoodFactsCredit =
     packagedCache !== null ||
@@ -87,7 +113,7 @@ export function SearchScreen({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={t.createCustomFood}
-        onPress={onCreateFood}
+        onPress={() => onCreateFood(captureQuery())}
         style={({ pressed }) => [actionStyle, pressed && styles.pressed]}
       >
         <Text allowFontScaling={false} style={local.createIcon}>
@@ -98,7 +124,7 @@ export function SearchScreen({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={t.quickKcal}
-        onPress={onQuickKcal}
+        onPress={() => onQuickKcal(captureQuery())}
         style={({ pressed }) => [actionStyle, pressed && styles.pressed]}
       >
         <Image
@@ -137,8 +163,9 @@ export function SearchScreen({
               accessibilityLabel={t.search}
               placeholder={t.searchPlaceholder}
               placeholderTextColor={colors.muted}
-              value={query}
-              onChangeText={onQuery}
+              defaultValue={initialQuery}
+              onChangeText={scheduleSearch}
+              onSubmitEditing={(event) => submitSearch(event.nativeEvent.text)}
               onFocus={() => setFocused(true)}
               onBlur={() => setFocused(false)}
               maxLength={120}
@@ -151,7 +178,8 @@ export function SearchScreen({
                 accessibilityLabel={t.clearSearch}
                 accessibilityRole="button"
                 onPress={() => {
-                  onQuery("");
+                  searchInput.current?.clear();
+                  submitSearch("");
                   searchInput.current?.focus();
                 }}
                 style={local.clear}
@@ -160,7 +188,7 @@ export function SearchScreen({
               </Pressable>
             )}
           </View>
-          <BarcodeShortcut label={t.scanBarcode} onPress={onBarcode} />
+          <BarcodeShortcut label={t.scanBarcode} onPress={() => onBarcode(captureQuery())} />
         </View>
         <View style={[styles.row, local.actions]}>
           <View accessibilityRole="tablist" style={[styles.row, local.scopes]}>
@@ -169,7 +197,7 @@ export function SearchScreen({
                 key={recent ? "recent" : "database"}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: recentOnly === recent }}
-                onPress={() => onRecentChange(recent)}
+                onPress={() => onRecentChange(recent, captureQuery())}
                 style={[local.source, recentOnly === recent && local.selectedScope]}
               >
                 <Text style={[local.actionLabel, recentOnly === recent && local.selectedLabel]}>
@@ -178,7 +206,11 @@ export function SearchScreen({
               </Pressable>
             ))}
           </View>
-          <Pressable accessibilityRole="button" style={local.source} onPress={onMyFoods}>
+          <Pressable
+            accessibilityRole="button"
+            style={local.source}
+            onPress={() => onMyFoods(captureQuery())}
+          >
             <Text style={local.actionLabel}>{t.myFoods}</Text>
           </Pressable>
           <Pressable
@@ -225,7 +257,7 @@ export function SearchScreen({
             empty={matchRecent ? t.noResults : t.searchRecentEmpty}
             t={t}
             locale={locale}
-            onPick={onPickRecent}
+            onPick={(food) => onPickRecent(food, captureQuery())}
             footer={foodActions}
           />
         )
@@ -250,7 +282,7 @@ export function SearchScreen({
               language={language}
               query={query.trim()}
               personalFoods={personalFoods}
-              onPick={onPick}
+              onPick={pickFood}
               footer={foodActions}
             />
           ) : personalFoods.length > 0 ? (
@@ -261,7 +293,7 @@ export function SearchScreen({
               heading={t.databaseFoods}
               t={t}
               locale={locale}
-              onPick={onPick}
+              onPick={pickFood}
               footer={foodActions}
             />
           ) : (

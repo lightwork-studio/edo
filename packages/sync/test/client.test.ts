@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { createServer } from "node:http";
 import { decodeSubmission, type HelloResponse } from "@edo/contract";
 import { expect, it } from "vitest";
 import { applyRecordContent } from "../../../apps/sync-node/src/record-projection.ts";
@@ -14,6 +15,151 @@ const hello = {
   revision: 0,
   restoredFrom: null,
 };
+
+it.each(["before headers", "during the body"])(
+  "times out a real sync peer that stalls %s",
+  async (stage) => {
+    let requests = 0;
+    await using server = createServer((request, response) => {
+      if (request.url === "/ready") {
+        response.end();
+        return;
+      }
+      requests++;
+      request.resume();
+      if (stage === "during the body") {
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.write('{"release":');
+      }
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing loopback address");
+    const origin = `http://127.0.0.1:${address.port}`;
+    const client = createSyncClient({
+      origin,
+      authorization: () => "Bearer synthetic",
+      allowLoopbackHttp: true,
+      requestTimeoutMs: 1000,
+    });
+    try {
+      const ready = await fetch(`${origin}/ready`);
+      await ready.arrayBuffer();
+      await expect(client.connect()).rejects.toMatchObject({
+        code: "unavailable",
+        message: "The sync request timed out",
+      });
+      expect(requests).toBe(1);
+    } finally {
+      server.closeAllConnections();
+    }
+  },
+);
+
+it("preserves caller cancellation and sends it to an adapter that never settles", async () => {
+  const reason = new Error("Synthetic caller cancellation");
+  const caller = new AbortController();
+  let started: (signal?: AbortSignal | null) => void = () => {};
+  const sent = new Promise<AbortSignal | null | undefined>((resolve) => {
+    started = resolve;
+  });
+  const client = createSyncClient({
+    origin: "https://example.test",
+    authorization: () => "Bearer synthetic",
+    fetch: (_input, init) => {
+      started(init?.signal);
+      return new Promise(() => {});
+    },
+  });
+  const result = expect(client.connect(undefined, caller.signal)).rejects.toBe(reason);
+  const transportSignal = await sent;
+  caller.abort(reason);
+  await result;
+  expect(transportSignal?.aborted).toBe(true);
+  await expect(client.connect(undefined, caller.signal)).rejects.toBe(reason);
+});
+
+it("cancels and releases a stalled response body so the adapter can serve a retry", async () => {
+  let slotOccupied = false;
+  let pulls = 0;
+  let cancellation: unknown;
+  const body = new ReadableStream({
+    start(stream) {
+      stream.enqueue(new TextEncoder().encode('{"changes":'));
+    },
+    cancel(reason) {
+      cancellation = reason;
+      slotOccupied = false;
+      return new Promise(() => {});
+    },
+  });
+  const client = createSyncClient({
+    origin: "https://example.test",
+    authorization: () => "Bearer synthetic",
+    requestTimeoutMs: 50,
+    fetch: async (input, init) => {
+      if (new URL(String(input)).pathname.endsWith("/sync/hello")) return Response.json(hello);
+      if (slotOccupied) return new Promise(() => {});
+      if (++pulls === 1) {
+        slotOccupied = true;
+        return new Response(body);
+      }
+      const { accountBinding, lineage, release, cursor } = JSON.parse(String(init?.body));
+      return Response.json({
+        accountBinding,
+        lineage,
+        release,
+        cursor,
+        changes: [],
+        hasMore: false,
+      });
+    },
+  });
+  const session = await client.connect();
+  await expect(client.pull(session, 0)).rejects.toMatchObject({ code: "unavailable" });
+  expect(cancellation).toMatchObject({
+    code: "unavailable",
+    message: "The sync request timed out",
+  });
+  expect(body.locked).toBe(false);
+  await expect(client.pull(session, 0)).resolves.toMatchObject({ changes: [], cursor: 0 });
+});
+
+it("keeps a newer connection active when the previous one times out", async () => {
+  let requests = 0;
+  let started: () => void = () => {};
+  const firstRequest = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const client = createSyncClient({
+    origin: "https://example.test",
+    authorization: () => "Bearer synthetic",
+    requestTimeoutMs: 250,
+    fetch: async (_url, init) => {
+      requests++;
+      if (requests === 1) {
+        started();
+        return new Promise(() => {});
+      }
+      if (requests === 2) return Response.json(hello);
+      const { accountBinding, lineage, release, cursor } = JSON.parse(String(init?.body));
+      return Response.json({
+        accountBinding,
+        lineage,
+        release,
+        cursor,
+        hasMore: false,
+        changes: [],
+      });
+    },
+  });
+  const old = expect(client.connect()).rejects.toMatchObject({ code: "account-changed" });
+  await firstRequest;
+  const current = await client.connect();
+  await old;
+  expect(await client.pull(current, 0)).toMatchObject({ changes: [], cursor: 0 });
+});
 
 it("reviews a same-account restore without reviving the old upload session", async () => {
   const saved = {
