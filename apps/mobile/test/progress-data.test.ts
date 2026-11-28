@@ -1,7 +1,10 @@
 import { createDiaryItem, type Food, type WeighIn } from "@edo/core";
 import { expect, it } from "vitest";
+import { readAmount } from "../src/diary-view.ts";
 import {
+  displayWeightDelta,
   latestWeightReadings,
+  prepareWeighIn,
   progressSummary,
   validWeighInDay,
   weightPoints,
@@ -21,6 +24,36 @@ const food: Food = {
     nutrients: { kcal: 80, proteinG: 10, availableCarbohydratesG: 12, fatG: 2, fiberG: null },
   },
 };
+
+it("shows the sign of a measured weight change at its displayed precision", () => {
+  expect(displayWeightDelta(78.7, 78.5, "en-US")).toBe("+0.2");
+  expect(displayWeightDelta(78.4, 78.5, "de-DE")).toBe("−0,1");
+  expect(displayWeightDelta(78.51, 78.5, "en-US")).toBe("±0.0");
+  expect(displayWeightDelta(78.49, 78.5, "de-DE")).toBe("±0,0");
+});
+
+it("prepares the exact localized entry and keeps its identity during a retry", () => {
+  const recordedAt = new Date(2026, 10, 28, 23, 59);
+  const retriedAt = new Date(2026, 10, 29, 0, 1);
+  const kg = readAmount("78,46");
+  const { entry } = prepareWeighIn("draft", "2026-11-28", kg, recordedAt);
+
+  expect(entry).toEqual({
+    id: "draft",
+    localDay: "2026-11-28",
+    occurredAt: recordedAt.getTime(),
+    kg: 78.46,
+  });
+  expect(prepareWeighIn("draft", "2026-11-28", kg, retriedAt, entry).entry).toBe(entry);
+  expect(prepareWeighIn("draft", "2026-11-29", kg, recordedAt)).toEqual({
+    entry: null,
+    error: "day",
+  });
+  expect(prepareWeighIn("draft", "2026-11-28", readAmount("0"), recordedAt)).toEqual({
+    entry: null,
+    error: "weight",
+  });
+});
 
 it("plots the latest measurement per day and leaves gaps in the moving average", () => {
   const weights: WeighIn[] = [

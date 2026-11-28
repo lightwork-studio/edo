@@ -213,13 +213,13 @@ export function ProgressScreen({
         </Pressable>
       </View>
       {syncNotice && <View style={local.syncNotice}>{syncNotice}</View>}
+      {savedDay && (
+        <Text style={[styles.actionText, local.saveNotice]} accessibilityLiveRegion="polite">
+          {t.weightSaved(dateText(savedDay))}
+        </Text>
+      )}
       {summary ? (
         <ScrollView contentContainerStyle={styles.content}>
-          {savedDay && (
-            <Text style={styles.actionText} accessibilityLiveRegion="polite">
-              {t.weightSaved(dateText(savedDay))}
-            </Text>
-          )}
           <View style={local.rangeRow}>
             {ranges.map(({ days, label }) => (
               <Pressable
@@ -422,6 +422,7 @@ export function ProgressScreen({
 }
 
 const local = StyleSheet.create({
+  saveNotice: { marginHorizontal: 16, marginVertical: 4 },
   axis: { height: 130, maxWidth: 60, justifyContent: "space-between" },
   averagePoint: {
     position: "absolute",
