@@ -96,6 +96,32 @@ def keyboard_shown():
     return bool(re.search(r"(?:mInputShown|mIsInputViewShown)=true", adb("shell", "dumpsys", "input_method")))
 
 
+def scroll_results(viewport, toward_start=False):
+    left, top, right, bottom = viewport
+    x = str((left + right) // 2)
+    upper, lower = str(top + 12), str(bottom - 12)
+    start, end = (upper, lower) if toward_start else (lower, upper)
+    adb("shell", "input", "swipe", x, start, x, end, "400")
+    if not keyboard_shown():
+        raise AssertionError("Scrolling compact results dismissed the keyboard")
+
+
+def visible_result(label, viewport, fragments=False):
+    left, top, right, bottom = viewport
+    for _ in range(5):
+        try:
+            row = bounds(find(label, fragments=fragments, timeout=4))
+        except AssertionError:
+            scroll_results(viewport)
+            continue
+        visible_left, visible_top = max(left, row[0]), max(top, row[1])
+        visible_right, visible_bottom = min(right, row[2]), min(bottom, row[3])
+        if visible_right > visible_left and visible_bottom - visible_top >= 18:
+            return str((visible_left + visible_right) // 2), str((visible_top + visible_bottom) // 2)
+        scroll_results(viewport)
+    raise AssertionError(f"{label!r} was not reachable in the viewport above the keyboard")
+
+
 warning = "Couldn’t load the packaged-food cache."
 adb("shell", "wm", "size", "780x1688")
 adb("shell", "wm", "density", "320")
@@ -137,15 +163,19 @@ search("Lebensmittel suchen", "apfelkorn")
 if not keyboard_shown():
     raise AssertionError("Expected the software keyboard to remain visible during the narrow layout check")
 list_view = find("", resource="edo-add-food-results", timeout=15)
-left, top, right, bottom = bounds(list_view)
+viewport = bounds(list_view)
+left, top, right, bottom = viewport
 if right <= left or bottom - top < 80:
     raise AssertionError(f"No scrollable result viewport above the keyboard: {list_view.attrib['bounds']}")
 capture("german-320dp-large-text-cache-error-keyboard")
-if keyboard_shown():
-    adb("shell", "input", "keyevent", "66")
+scroll_results(viewport)
 find("apfelkorn", widget="android.widget.EditText")
-tap("Erneut versuchen")
-find("Fixture Apfelkorn drink", fragments=True)
+adb("shell", "input", "tap", *visible_result("Erneut versuchen", viewport))
+if not keyboard_shown():
+    raise AssertionError("Tapping cache Retry dismissed the keyboard")
+scroll_results(viewport, toward_start=True)
+visible_result("Fixture Apfelkorn drink", viewport, fragments=True)
 find("apfelkorn", widget="android.widget.EditText")
 absence("Der Produktcache konnte nicht geladen werden.")
-print(f"German at 320 dp and 200% kept a {right-left}×{bottom-top} px results viewport while the keyboard was open. Retry retained the query and loaded the cached food after closing the keyboard.")
+capture("german-320dp-cache-retry-keyboard")
+print(f"German at 320 dp and 200% kept a {right-left}×{bottom-top} px results viewport. Scrolling and tapping Retry retained the keyboard and query and loaded the cached food.")
