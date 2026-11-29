@@ -1,6 +1,7 @@
 import {
   type DailyNutritionTarget,
   type Nutrients,
+  roundEnergyKcal,
   sevenDayWeightAverage,
   type WeighIn,
 } from "@edo/core";
@@ -122,14 +123,20 @@ export function progressSummary(
     const day = addDays(today, index - 6);
     const meals = diary.listMeals(day);
     const hasMeals = meals.some((meal) => meal.items.length > 0);
-    return {
-      day,
-      nutrition: hasMeals ? totalNutrition(meals) : null,
-      hasMeals,
-      target: diary.nutritionTargetAt(day),
-    };
+    const nutrition = hasMeals ? totalNutrition(meals) : null;
+    const target = diary.nutritionTargetAt(day);
+    const kcal = nutrition?.kcal ?? null;
+    const targetKcal = target?.target.kcal ?? null;
+    const overTargetKcal =
+      day !== today && kcal !== null && targetKcal !== null
+        ? Math.max(0, roundEnergyKcal(kcal) - roundEnergyKcal(targetKcal))
+        : null;
+    return { day, nutrition, hasMeals, target, overTargetKcal };
   });
   const completed = days.filter((entry) => entry.day !== today && entry.hasMeals);
+  const calorieChecks = completed.flatMap(({ overTargetKcal }) =>
+    overTargetKcal === null ? [] : [overTargetKcal > 0],
+  );
   const mean = (key: keyof Nutrients) =>
     measuredMean(completed.map((entry) => entry.nutrition?.[key] ?? null));
   const meanTarget = (key: keyof DailyNutritionTarget) =>
@@ -143,6 +150,7 @@ export function progressSummary(
     points: weightPoints(today, range, weights),
     latestWeight: latestWeightReadings(weights)[0] ?? null,
     completedDays: completed.length,
+    calorieOverTargetDays: calorieChecks.length ? calorieChecks.filter(Boolean).length : null,
     averageCalories: mean("kcal"),
     averageMacros: {
       proteinG: mean("proteinG"),

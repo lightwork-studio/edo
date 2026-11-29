@@ -1,26 +1,13 @@
-export function isRecordId(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    Boolean(value.trim()) &&
-    !value.includes("\0") &&
-    !/[\uD800-\uDFFF]/u.test(value)
-  );
-}
+import { check, type Description } from "@edo/contract";
 
-export function isPositiveNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0;
-}
+// The same rules the frozen record descriptions use, so stored reads and writes cannot diverge.
+const valid = (description: Description) => (value: unknown) => !check(description, value).length;
 
-export function isOccurredAt(value: unknown): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isSafeInteger(value) &&
-    Number.isFinite(new Date(value).valueOf())
-  );
-}
-
-export function isLocalDay(value: unknown): value is string {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const date = new Date(`${value}T00:00:00Z`);
-  return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value;
-}
+export const isRecordId = valid({ type: "id" }) as (value: unknown) => value is string;
+export const isPositiveNumber = valid({
+  type: "number",
+  minimum: 0,
+  exclusiveMinimum: true,
+}) as (value: unknown) => value is number;
+export const isOccurredAt = valid({ type: "instant" }) as (value: unknown) => value is number;
+export const isLocalDay = valid({ type: "local-day" }) as (value: unknown) => value is string;
