@@ -660,3 +660,19 @@ test("uses a local language choice and preserves a regional locale when availabl
     });
   }
 });
+
+test("uses explicit regions ahead of regionless language tags for a manual preference", () => {
+  const device = [
+    { languageCode: "en", languageTag: "en" },
+    { languageCode: "de", languageTag: "de" },
+    { languageCode: "en", languageTag: "en-Latn-AU" },
+    { languageCode: "de", languageTag: "de-CH" },
+    { languageCode: "en", languageTag: "en-US" },
+    { languageCode: "de", languageTag: "de-DE" },
+  ];
+  expect(appLocale(device, "en")).toEqual({ language: "en", locale: "en-Latn-AU" });
+  expect(appLocale(device, "de")).toEqual({ language: "de", locale: "de-CH" });
+  expect(appLocale(device.slice(0, 2), "en")).toEqual({ language: "en", locale: "en-GB" });
+  expect(appLocale(device.slice(0, 2), "de")).toEqual({ language: "de", locale: "de-DE" });
+  expect(appLocale(device, "system")).toEqual({ language: "en", locale: "en" });
+});

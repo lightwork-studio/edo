@@ -1,40 +1,48 @@
 import type { DailyNutritionTarget } from "@edo/core";
 import { type ReactNode, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  AccessibilityInfo,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import type { LanguagePreference, Strings } from "./strings";
 import { colors, macros, nutrientValue, styles } from "./ui";
 
 function ProfileRow({
   label,
   value,
-  expanded,
+  disclosure,
   icon,
   children,
   onPress,
-  onExpandedChange,
 }: {
   label: string;
   value?: string;
-  expanded?: boolean;
+  disclosure?: { open: boolean; actionLabel: string; onChange: (open: boolean) => void };
   icon: ReactNode;
   children: ReactNode;
   onPress: () => void;
-  onExpandedChange?: (expanded: boolean) => void;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityValue={value ? { text: value } : undefined}
-      accessibilityState={expanded === undefined ? undefined : { expanded }}
+      accessibilityState={disclosure && { expanded: disclosure.open }}
       accessibilityActions={
-        expanded === undefined ? undefined : [{ name: expanded ? "collapse" : "expand" }]
+        disclosure && [
+          { name: disclosure.open ? "collapse" : "expand", label: disclosure.actionLabel },
+        ]
       }
       onAccessibilityAction={
-        onExpandedChange
+        disclosure
           ? ({ nativeEvent: { actionName } }) => {
-              if (actionName === "expand") onExpandedChange(true);
-              if (actionName === "collapse") onExpandedChange(false);
+              if (actionName === "expand") disclosure.onChange(true);
+              if (actionName === "collapse") disclosure.onChange(false);
             }
           : undefined
       }
@@ -79,6 +87,17 @@ export function ProfileScreen({
   function setLanguagePicker(open: boolean) {
     setLanguageFailed(false);
     setLanguageOpen(open);
+  }
+
+  function chooseLanguage(choice: LanguagePreference) {
+    const saved = onLanguageChange(choice);
+    setLanguageFailed(!saved);
+    if (saved) setLanguageOpen(false);
+    else if (Platform.OS === "ios") {
+      AccessibilityInfo.announceForAccessibilityWithOptions(t.profileLanguageError, {
+        queue: true,
+      });
+    }
   }
   const energy = target ? nutrientValue(target.kcal, locale, "kcal") : null;
   const amounts =
@@ -148,10 +167,13 @@ export function ProfileScreen({
         <ProfileRow
           label={t.profileLanguage}
           value={languageLabels[languagePreference]}
-          expanded={languageOpen}
+          disclosure={{
+            open: languageOpen,
+            actionLabel: languageOpen ? t.profileLanguageCollapse : t.profileLanguageExpand,
+            onChange: setLanguagePicker,
+          }}
           icon={<Text style={local.languageIcon}>A</Text>}
           onPress={() => setLanguagePicker(!languageOpen)}
-          onExpandedChange={setLanguagePicker}
         >
           <View style={local.languageSummary}>
             <Text style={styles.body}>{t.profileLanguage}</Text>
@@ -165,11 +187,7 @@ export function ProfileScreen({
                 key={choice}
                 accessibilityRole="radio"
                 accessibilityState={{ checked: choice === languagePreference }}
-                onPress={() => {
-                  const saved = onLanguageChange(choice);
-                  setLanguageFailed(!saved);
-                  if (saved) setLanguageOpen(false);
-                }}
+                onPress={() => chooseLanguage(choice)}
                 style={({ pressed }) => [
                   local.languageOption,
                   choice === languagePreference && local.selectedLanguage,
@@ -189,7 +207,11 @@ export function ProfileScreen({
               </Pressable>
             ))}
             {languageFailed && (
-              <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
+              <Text
+                accessibilityRole={Platform.OS === "android" ? "alert" : undefined}
+                accessibilityLiveRegion="polite"
+                style={styles.error}
+              >
                 {t.profileLanguageError}
               </Text>
             )}
