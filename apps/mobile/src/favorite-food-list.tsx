@@ -4,11 +4,13 @@ import type { DiaryStore, PackagedFoodCache } from "@edo/storage";
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { foodKey, resolveFavoriteFoods } from "./favorite-foods";
+import { libraryFoodReferenceDisplay, libraryFoodSource } from "./food-library";
 import type { Language, Strings } from "./strings";
-import { Notice, styles } from "./ui";
+import { Notice, nutrientValue, styles } from "./ui";
 
 export function FavoriteFoodList({
   t,
+  locale,
   ids,
   localFoods,
   recipeFoods,
@@ -23,6 +25,7 @@ export function FavoriteFoodList({
   onRetry,
 }: {
   t: Strings;
+  locale: string;
   ids: readonly FoodId[];
   localFoods: readonly Food[] | null;
   recipeFoods: readonly Food[] | null;
@@ -147,6 +150,7 @@ export function FavoriteFoodList({
             );
           }
           const name = food?.name ?? t.unavailableFavorite(id.sourceId);
+          const reference = food ? libraryFoodReferenceDisplay(food.nutrition, locale, t) : null;
           return (
             <View key={key} style={[styles.card, styles.row]}>
               {food ? (
@@ -161,6 +165,14 @@ export function FavoriteFoodList({
                   onPress={() => onPick(food)}
                 >
                   <Text style={styles.title}>{name}</Text>
+                  {reference && (
+                    <Text style={styles.meta}>
+                      {libraryFoodSource(food, t)} · {reference.quantity} ·{" "}
+                      {reference.kcal === null
+                        ? t.unavailable
+                        : nutrientValue(reference.kcal, locale, "kcal")}
+                    </Text>
+                  )}
                   {result.resolved.fromDiary.has(key) && (
                     <Text style={styles.meta}>{t.favoriteFromDiary}</Text>
                   )}
