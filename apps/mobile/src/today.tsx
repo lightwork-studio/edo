@@ -1,5 +1,6 @@
 import {
   type DailyNutritionTarget,
+  type Food,
   type Nutrients,
   roundEnergyKcal,
   roundNutritionForDisplay,
@@ -18,6 +19,7 @@ import {
   showTime,
   totalNutrition,
 } from "./diary-view";
+import { foodKey } from "./favorite-foods";
 import { describeFiber, fiberIntake, foodsWithoutFiber } from "./fiber";
 import { isQuickKcalItem } from "./quick-kcal";
 import type { Strings } from "./strings";
@@ -48,6 +50,8 @@ export function TodayScreen({
   fiberGoal,
   feedback,
   syncNotice,
+  recentFoods,
+  onRecentFood,
   onDay,
   onScan,
   onEdit,
@@ -65,6 +69,8 @@ export function TodayScreen({
   fiberGoal: number | null;
   feedback: string | null;
   syncNotice: ReactNode;
+  recentFoods?: readonly Food[];
+  onRecentFood: (food: Food) => void;
   onDay: (day: string) => void;
   onScan?: () => void;
   onEdit: (mealId: string, itemId: string) => void;
@@ -86,6 +92,14 @@ export function TodayScreen({
   const { width } = useWindowDimensions();
   const weekMinWidth = week.length * 44;
   const weekPadding = Math.min(12, Math.max(0, (width - weekMinWidth) / 2));
+  const duplicateRecentNames =
+    recentFoods?.length === 2 && recentFoods[0]?.name === recentFoods[1]?.name;
+  const recentSources = {
+    bls: t.bls,
+    "open-food-facts": t.openFoodFactsCredit,
+    local: t.myFoods,
+    usda: "USDA",
+  };
   return (
     <>
       <View style={[styles.header, local.dateHeader]}>
@@ -243,6 +257,46 @@ export function TodayScreen({
           )}
         </View>
       </DiaryTimeline>
+      {recentFoods?.length ? (
+        <ScrollView
+          accessibilityLabel={t.searchRecent}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={local.recentScroller}
+          contentContainerStyle={local.recentFoods}
+        >
+          {recentFoods.map((food) => {
+            const label = duplicateRecentNames
+              ? `${food.name} · ${recentSources[food.id.provider]}`
+              : food.name;
+            return (
+              <Pressable
+                key={foodKey(food.id)}
+                accessibilityRole="button"
+                accessibilityLabel={label}
+                accessibilityHint={t.addFood}
+                onPress={() => onRecentFood(food)}
+                style={({ pressed }) => [
+                  local.recentFood,
+                  { maxWidth: Math.max(44, width - 32) },
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text
+                  importantForAccessibility="no"
+                  accessibilityElementsHidden
+                  style={local.recentPlus}
+                >
+                  +
+                </Text>
+                <Text numberOfLines={2} style={local.recentName}>
+                  {label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      ) : null}
     </>
   );
 }
@@ -603,6 +657,22 @@ const local = StyleSheet.create({
   },
   weekScroller: { flexGrow: 0, flexShrink: 0 },
   week: { flexDirection: "row", paddingTop: 8, paddingBottom: 4 },
+  recentScroller: { flexGrow: 0, flexShrink: 0 },
+  recentFoods: { alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 6 },
+  recentFood: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    backgroundColor: colors.field,
+  },
+  recentPlus: { ...fontFace("600"), color: colors.accent, fontSize: 17 },
+  recentName: { ...fontFace("600"), flexShrink: 1, color: colors.text, fontSize: 14 },
   timeline: { flex: 1 },
   timelineIntro: { paddingBottom: 0 },
   compactStrip: {
