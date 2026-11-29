@@ -88,6 +88,7 @@ import { RecipeEditor } from "./src/recipe-editor";
 import { RecipeList } from "./src/recipe-list";
 import { SavedMealEditor, SavedMealList } from "./src/saved-meals";
 import { SearchScreen } from "./src/search";
+import { searchEnergyCaption } from "./src/search-energy";
 import { appLocale, type Language, strings } from "./src/strings";
 import { SyncBlockerNotice, SyncBlockerScreen } from "./src/sync-blocker-screen";
 import { syncBlockerNotice } from "./src/sync-blockers";
@@ -284,6 +285,7 @@ function DiaryApp({
     }
   }, [diary, libraryUsageOpen, today, refresh]);
   const searchScope = route.kind === "search" ? (route.searchScope ?? "all") : null;
+  const searchDay = route.kind === "search" ? (route.fromFoodsTab ? today : route.day) : null;
   const personalQuery = route.kind === "search" ? route.query.trim() : "";
   const searchHasQuery = searchScope === "all" && personalQuery !== "";
   // biome-ignore lint/correctness/useExhaustiveDependencies: Local writes and retry invalidate the saved names.
@@ -346,6 +348,17 @@ function DiaryApp({
   }, [diary, weekStart, lastDay, refresh]);
   const selectedWeekDay = week.find((entry) => entry?.day === day);
   const meals = selectedWeekDay?.meals ?? null;
+  const searchEnergy = useMemo(() => {
+    if (searchDay !== today) return null;
+    const entry = week.find((entry) => entry?.day === today);
+    if (entry) return searchEnergyCaption(entry.kcal, entry.target?.kcal ?? null, locale, t);
+
+    const goal = readTarget(diary, today)?.target.kcal ?? null;
+    if (goal === null) return null;
+    const todayMeals = readMeals(diary, today);
+    const logged = todayMeals ? (totalNutrition(todayMeals)?.kcal ?? null) : null;
+    return searchEnergyCaption(logged, goal, locale, t);
+  }, [diary, locale, searchDay, t, today, week]);
   const todayRecentDay = recentShortcutDay(route.kind, day, today, meals !== null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Template writes and archive updates invalidate the presence check.
   const canRepeatMeal = useMemo(() => {
@@ -817,7 +830,8 @@ function DiaryApp({
     );
   }
 
-  const displayDay = route.kind === "my-foods" && route.fromFoodsTab ? today : route.day;
+  const displayDay =
+    route.kind === "my-foods" && route.fromFoodsTab ? today : (searchDay ?? route.day);
   const date = showDay(displayDay, locale, today);
   if (route.kind === "save-meal-template") {
     return (
@@ -1126,7 +1140,7 @@ function DiaryApp({
         t={t}
         locale={locale}
         language={language}
-        date={date}
+        subtitle={searchEnergy ?? date}
         catalog={catalog.value === "error" ? "error" : (catalog.value?.db ?? null)}
         packagedCache={cachedProducts ?? null}
         onPackagedCacheRetry={packagedCache.value === "error" ? packagedCache.retry : undefined}
