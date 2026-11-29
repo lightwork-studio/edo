@@ -25,13 +25,9 @@ final class OfflineSmokeUITests: XCTestCase {
         launch()
         requireButton("Banana raw, 100 g, 79 kcal")
         tapButton("Log")
-        waitForFixture("Full immutable retry finished") { state in
-            state["completed"] as? Bool == true
+        waitForFixture("The pinned SQLite bytes were committed to the simulator cache") { state in
+            state["completed"] as? Bool == true && state["installed"] as? Bool == true
         }
-        search("fix")
-        requireButton("Fixture pinned banana")
-        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] %@", "Fixture newer banana")).firstMatch.exists)
-        capture("Immutable result after the active public pointer rotated")
 
         app.terminate()
         XCTAssertEqual(request("/fixture-disconnect", method: "POST")?.status, 200)
@@ -45,6 +41,9 @@ final class OfflineSmokeUITests: XCTestCase {
         requireButton("Banana raw, 100 g, 79 kcal")
         tapButton("Log")
         search("fix")
+        requireButton("Fixture pinned banana")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] %@", "Fixture newer banana")).firstMatch.exists)
+        capture("Pinned result after cold reopen with the fixture origin offline")
         tapButton("Fixture pinned banana")
         tapButton("Add 100 g · 81 kcal")
         requireButton("Fixture pinned banana, 100 g, 81 kcal")

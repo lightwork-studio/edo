@@ -103,7 +103,10 @@ jobs:
           xcrun simctl install "$EDO_SIMULATOR" "$app"
           fixture="$RUNNER_TEMP/edo-bls-pin-fixture"
           xcrun simctl keychain "$EDO_SIMULATOR" add-root-cert "$fixture/root.pem"
-          node .github/scripts/bls-pin/bls-release-native-fixture.mjs serve "$fixture" > "$RUNNER_TEMP/edo-fixture.log" 2>&1 &
+          container=$(xcrun simctl get_app_container "$EDO_SIMULATOR" studio.lightwork.edo data)
+          test -d "$container"
+          node .github/scripts/bls-pin/bls-release-native-fixture.mjs serve "$fixture" \
+            "$container/Library/Caches/edo-bls-preview" > "$RUNNER_TEMP/edo-fixture.log" 2>&1 &
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT
           curl -fsS --max-time 2 --retry 5 --retry-connrefused --retry-delay 1 \
@@ -116,10 +119,11 @@ jobs:
             -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/edo-offline.xcresult" \
             test-without-building
           jq -s -e '
-            (map(.outcome) - ["pinned-manifest","interrupted-and-rotated","deferred-retry","complete-pinned-asset"] | length == 0) and
+            (map(.outcome) - ["pinned-manifest","interrupted-and-rotated","deferred-retry","complete-pinned-asset","verified-cache"] | length == 0) and
             ([.[] | select(.outcome=="pinned-manifest")] | length >= 2) and
             ([.[] | select(.outcome=="interrupted-and-rotated")] | length == 1) and
-            ([.[] | select(.outcome=="complete-pinned-asset")] | length >= 1)
+            ([.[] | select(.outcome=="complete-pinned-asset")] | length >= 1) and
+            ([.[] | select(.outcome=="verified-cache")] | length == 1)
           ' "$fixture/requests.jsonl"
       - name: Keep the UI test report
         if: always()

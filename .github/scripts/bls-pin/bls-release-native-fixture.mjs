@@ -70,6 +70,9 @@ if (command === "prepare") {
   let active = previous;
   let received = 0;
   let completed = false;
+  let installed = false;
+  assert(seed, "The simulator cache directory is required");
+  const installedPath = join(seed, `${previous.manifestDigest}-${previous.artifactDigest}.sqlite`);
   function write(response, bytes, type) {
     response.writeHead(200, { "Content-Type": type, "Content-Length": bytes.length });
     response.end(bytes);
@@ -87,7 +90,11 @@ if (command === "prepare") {
       return;
     }
     if (path === "/fixture-status") {
-      write(response, Buffer.from(JSON.stringify({ received, completed })), "application/json");
+      if (completed && !installed && existsSync(installedPath)) {
+        installed = sha256(readFileSync(installedPath)) === previous.artifactDigest;
+        if (installed) log("verified-cache", path);
+      }
+      write(response, Buffer.from(JSON.stringify({ received, completed, installed })), "application/json");
       return;
     }
     if (request.method === "POST" && path === "/fixture-allow-retry") {
