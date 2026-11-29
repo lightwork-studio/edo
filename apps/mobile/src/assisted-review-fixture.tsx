@@ -8,6 +8,10 @@ import {
 } from "@edo/core";
 import { useEffect, useRef, useState } from "react";
 import {
+  Keyboard,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -16,6 +20,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { displayAmount, displayNumber, readAmount } from "./diary-view";
 import { targetOverflow } from "./food-detail-impact";
 import { type Language, strings } from "./strings";
@@ -34,6 +39,9 @@ const copy = {
     and: " and ",
     items: "2 items",
     withThis: "Your day with this",
+    leftAfter: (kcal: string) => `${kcal} kcal left after`,
+    overAfter: (kcal: string) => `${kcal} kcal over after`,
+    editAmount: "Check amount",
     reviewAmount: (name: string) => `Change amount for ${name}`,
     guessedAmount: (name: string, amount: string) =>
       `Check estimated amount for ${name}, ${amount}`,
@@ -49,6 +57,9 @@ const copy = {
     and: " und ",
     items: "2 Zutaten",
     withThis: "Dein Tag mit dieser Mahlzeit",
+    leftAfter: (kcal: string) => `Danach noch ${kcal} kcal`,
+    overAfter: (kcal: string) => `Danach ${kcal} kcal darüber`,
+    editAmount: "Menge prüfen",
     reviewAmount: (name: string) => `Menge ändern für ${name}`,
     guessedAmount: (name: string, amount: string) =>
       `Geschätzte Menge prüfen für ${name}, ${amount}`,
@@ -98,8 +109,10 @@ export function AssistedReviewFixture({
 }) {
   const t = strings[language];
   const labels = copy[language];
-  const { width, fontScale } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const { width, height, fontScale } = useWindowDimensions();
   const compact = width < 350 || fontScale > 1.2;
+  const projectionInScroll = compact || height < 690;
   const [loaded, setLoaded] = useState<{
     language: Language;
     catalog: CatalogDatabase;
@@ -154,6 +167,21 @@ export function AssistedReviewFixture({
   const before = existing;
   const projected = ready && before ? sumNutrition([before, meal]) : null;
   const failed = catalog === "error" || failedLoad;
+  const amountItem = editing ? items[editing.index] : undefined;
+  const projectedEnergy = projected?.kcal ?? null;
+  const remaining = projectedEnergy === null ? null : targets[0].value - projectedEnergy;
+  const balanceCaption =
+    remaining === null
+      ? null
+      : (remaining < 0 ? labels.overAfter : labels.leftAfter)(
+          displayNumber(roundEnergyKcal(Math.abs(remaining)), locale, 0),
+        );
+
+  function closeAmount() {
+    Keyboard.dismiss();
+    setEditing(null);
+    setError(null);
+  }
 
   function chooseAmount() {
     if (!editing) return;
@@ -169,8 +197,7 @@ export function AssistedReviewFixture({
         values.map((value, index) => (index === editing.index ? amount : value)),
       );
       if (editing.index === 1) setReviewed(true);
-      setEditing(null);
-      setError(null);
+      closeAmount();
     } catch {
       setError("amount");
     }
@@ -186,6 +213,50 @@ export function AssistedReviewFixture({
       setError("save");
     }
   }
+
+  const projection = projected && (
+    <View style={[local.projection, projectionInScroll && styles.card]}>
+      <View style={[styles.row, compact && local.projectionCaptionCompact]}>
+        <Text accessibilityRole="header" style={[styles.meta, styles.stretch]}>
+          {labels.withThis}
+        </Text>
+        {balanceCaption && <Text style={[styles.meta, styles.numbers]}>{balanceCaption}</Text>}
+      </View>
+      <View style={local.rings}>
+        {targets.map(({ nutrient, label, value, color, unit }) => {
+          const initial = before?.[nutrient] ?? null;
+          const after = projected[nutrient];
+          const added = meal[nutrient];
+          const afterDisplay = after === null ? "—" : displayNumber(after, locale, 0);
+          const targetDisplay = displayNumber(value, locale, 0);
+          return (
+            <View
+              key={nutrient}
+              style={[local.ring, compact && local.compactRing]}
+              accessible
+              accessibilityLabel={`${t[label]}, ${after === null ? t.unavailable : afterDisplay} / ${targetDisplay} ${unit}`}
+            >
+              <TargetRing
+                size={44}
+                color={color}
+                fraction={after === null ? undefined : Math.min(after / value, 1)}
+                baseline={initial === null ? 0 : Math.min(initial / value, 1)}
+                overflow={targetOverflow(initial, after, value)}
+              >
+                <Text style={[local.ringValue, { color }]}>
+                  {added === null ? "—" : `+${displayNumber(added, locale, 0)}`}
+                </Text>
+              </TargetRing>
+              <Text style={[styles.meta, styles.numbers, local.ringCaption]}>
+                {afterDisplay} / {targetDisplay}
+                {unit === "g" ? " g" : ""}
+              </Text>
+            </View>
+          );
+        })}
+      </View>
+    </View>
+  );
 
   return (
     <>
@@ -250,70 +321,16 @@ export function AssistedReviewFixture({
                       {quantity}
                     </Text>
                   </Pressable>
-                  {editing?.index === index && (
-                    <View style={local.edit}>
-                      <TextInput
-                        accessibilityLabel={labels.reviewAmount(name)}
-                        keyboardType="decimal-pad"
-                        selectTextOnFocus
-                        value={editing.text}
-                        onChangeText={(text) => setEditing({ index, text })}
-                        style={[styles.body, local.field]}
-                      />
-                      <PrimaryButton title={t.save} onPress={chooseAmount} />
-                    </View>
-                  )}
                 </View>
               );
             })}
-            {error === "amount" && (
-              <Text accessibilityRole="alert" style={styles.error}>
-                {labels.invalidAmount}
-              </Text>
-            )}
-            {projected && (
-              <View style={styles.card}>
-                <Text accessibilityRole="header" style={styles.title}>
-                  {labels.withThis}
-                </Text>
-                <View style={local.rings}>
-                  {targets.map(({ nutrient, label, value, color, unit }) => {
-                    const initial = before?.[nutrient] ?? null;
-                    const after = projected[nutrient];
-                    const added = meal[nutrient];
-                    const labelText = after === null ? t.unavailable : displayNumber(after, locale);
-                    return (
-                      <View
-                        key={nutrient}
-                        style={local.ring}
-                        accessible
-                        accessibilityLabel={`${t[label]}, ${labelText} / ${value} ${unit}`}
-                      >
-                        <TargetRing
-                          size={compact ? 50 : 44}
-                          color={color}
-                          fraction={after === null ? undefined : Math.min(after / value, 1)}
-                          baseline={initial === null ? 0 : Math.min(initial / value, 1)}
-                          overflow={targetOverflow(initial, after, value)}
-                        >
-                          <Text style={local.ringValue}>
-                            {added === null ? "—" : `+${displayNumber(added, locale, 0)}`}
-                          </Text>
-                        </TargetRing>
-                        <Text style={styles.meta}>
-                          {labelText} / {value} {unit}
-                        </Text>
-                      </View>
-                    );
-                  })}
-                </View>
-              </View>
-            )}
+            {projectionInScroll && projection}
           </>
         )}
       </ScrollView>
       {ready && (
         <View style={styles.footer}>
+          {!projectionInScroll && projection}
           {error === "save" && (
             <Text accessibilityRole="alert" style={styles.error}>
               {labels.failed}
@@ -325,6 +342,43 @@ export function AssistedReviewFixture({
             disabled={editing !== null}
           />
         </View>
+      )}
+      {editing && amountItem && (
+        <Modal
+          transparent
+          animationType="slide"
+          visible
+          onRequestClose={closeAmount}
+          accessibilityViewIsModal
+        >
+          <KeyboardAvoidingView
+            behavior={Platform.OS === "ios" ? "padding" : "height"}
+            style={local.sheetBackdrop}
+          >
+            <View style={[local.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+              <DetailHeader
+                title={labels.editAmount}
+                subtitle={amountItem.food.name}
+                back={t.back}
+                onBack={closeAmount}
+              />
+              <TextInput
+                accessibilityLabel={labels.reviewAmount(amountItem.food.name)}
+                keyboardType="decimal-pad"
+                selectTextOnFocus
+                value={editing.text}
+                onChangeText={(text) => setEditing({ index: editing.index, text })}
+                style={[styles.body, local.field]}
+              />
+              {error === "amount" && (
+                <Text accessibilityRole="alert" style={styles.error}>
+                  {labels.invalidAmount}
+                </Text>
+              )}
+              <PrimaryButton title={t.save} onPress={chooseAmount} />
+            </View>
+          </KeyboardAvoidingView>
+        </Modal>
       )}
     </>
   );
@@ -347,14 +401,26 @@ const local = StyleSheet.create({
   },
   estimate: { backgroundColor: colors.accentSoft },
   estimateText: { ...fontFace("700"), color: colors.accent },
-  edit: { gap: 6, paddingTop: 4 },
+  sheetBackdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "#0008" },
+  sheet: {
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    gap: 12,
+  },
   field: {
     minHeight: 44,
     paddingHorizontal: 12,
     backgroundColor: colors.field,
     borderRadius: 14,
   },
+  projection: { gap: 8 },
+  projectionCaptionCompact: { alignItems: "flex-start", flexDirection: "column", gap: 4 },
   rings: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   ring: { alignItems: "center", gap: 4, flexBasis: 55, flexGrow: 1 },
-  ringValue: { ...fontFace("700"), color: colors.text, fontSize: 11 },
+  compactRing: { flexBasis: "42%" },
+  ringCaption: { fontSize: 11, textAlign: "center" },
+  ringValue: { ...fontFace("700"), fontSize: 11 },
 });
