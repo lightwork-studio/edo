@@ -98,6 +98,7 @@ it("uses historical targets and excludes incomplete today from completed-day sum
       ];
     },
     listWeighIns: () => [],
+    listDailyNutrition: () => [],
     nutritionTargetAt(day) {
       const earlier = day < changedDay;
       return {
@@ -118,6 +119,7 @@ it("uses historical targets and excludes incomplete today from completed-day sum
   expect(summary.days.at(-1)?.nutrition?.kcal).toBe(160);
   expect(summary.completedDays).toBe(2);
   expect(summary.averageCalories).toBe(80);
+  expect(summary.calorieOverTargetDays).toBe(0);
   expect(summary.averageMacros).toEqual({ proteinG: null, availableCarbohydratesG: 12, fatG: 2 });
   expect(summary.averageTargets).toEqual({
     kcal: 110,
@@ -139,6 +141,141 @@ it("uses historical targets and excludes incomplete today from completed-day sum
   expect(missingTarget.averageCalories).toBe(80);
   expect(missingTarget.averageTargets).toEqual({
     kcal: null,
+    proteinG: null,
+    availableCarbohydratesG: null,
+    fatG: null,
+  });
+});
+
+it("counts only completed calorie days that exceed their displayed historical target", () => {
+  const entries: Record<string, { kcal: number | null; target: number | null } | undefined> = {
+    "2026-11-21": { kcal: null, target: 100 },
+    "2026-11-22": { kcal: 119.4, target: 100.4 },
+    "2026-11-23": { kcal: 80.4, target: 80.2 },
+    "2026-11-24": { kcal: 150, target: null },
+    "2026-11-25": { kcal: 100.6, target: 100.2 },
+    "2026-11-27": { kcal: 200, target: 1 },
+  };
+  const diary: Parameters<typeof progressSummary>[0] = {
+    listMeals(day) {
+      const entry = entries[day];
+      if (!entry) return [];
+      const item = createDiaryItem(
+        day,
+        {
+          ...food,
+          nutrition: {
+            ...food.nutrition,
+            nutrients: { ...food.nutrition.nutrients, kcal: entry.kcal },
+          },
+        },
+        { amount: 100, unit: "g" },
+      );
+      return [{ id: day, localDay: day, occurredAt: 0, items: [item] }];
+    },
+    listWeighIns: () => [],
+    listDailyNutrition: () => [],
+    nutritionTargetAt(day) {
+      const kcal = entries[day]?.target ?? null;
+      if (kcal === null) return null;
+      return {
+        id: day,
+        effectiveDay: day,
+        configuredAt: 0,
+        mode: "manual",
+        target: { kcal, proteinG: 0, availableCarbohydratesG: 0, fatG: 0 },
+      };
+    },
+  };
+
+  const summary = progressSummary(diary, today, 7);
+  expect(summary.days.map(({ overTargetKcal }) => overTargetKcal)).toEqual([
+    null,
+    19,
+    0,
+    null,
+    1,
+    null,
+    null,
+  ]);
+  expect(summary.calorieOverTargetDays).toBe(2);
+
+  const unavailable = progressSummary({ ...diary, nutritionTargetAt: () => null }, today, 7);
+  expect(unavailable.calorieOverTargetDays).toBeNull();
+});
+
+it("uses the previous 28 calendar days for macros without moving the calorie week", () => {
+  const oldest = "2026-10-30";
+  const requested: [string, string][] = [];
+  const diary: Parameters<typeof progressSummary>[0] = {
+    listMeals(day) {
+      if (![changedDay, today].includes(day)) return [];
+      const amount = day === today ? 200 : 100;
+      return [
+        {
+          id: day,
+          localDay: day,
+          occurredAt: 0,
+          items: [createDiaryItem(day, food, { amount, unit: "g" })],
+        },
+      ];
+    },
+    listWeighIns: () => [],
+    listDailyNutrition(from, through) {
+      requested.push([from, through]);
+      return [
+        {
+          day: oldest,
+          nutrition: { kcal: 180, proteinG: 30, availableCarbohydratesG: 20, fatG: 6, fiberG: 0 },
+        },
+      ];
+    },
+    nutritionTargetAt(day) {
+      return {
+        id: day,
+        effectiveDay: day,
+        configuredAt: 0,
+        mode: "manual",
+        target: {
+          kcal: day === oldest ? 130 : 100,
+          proteinG: day === oldest ? 25 : 15,
+          availableCarbohydratesG: 10,
+          fatG: 5,
+        },
+      };
+    },
+  };
+
+  const summary = progressSummary(diary, today, 90);
+  expect(requested).toEqual([[oldest, "2026-11-20"]]);
+  expect(summary.completedDays).toBe(1);
+  expect(summary.averageCalories).toBe(80);
+  expect(summary.calorieOverTargetDays).toBe(0);
+  expect(summary.averageTargets).toEqual({
+    kcal: 100,
+    proteinG: 20,
+    availableCarbohydratesG: 10,
+    fatG: 5,
+  });
+  expect(summary.averageMacros).toEqual({ proteinG: 20, availableCarbohydratesG: 16, fatG: 4 });
+  expect(summary.proteinHits).toBe(1);
+  expect(summary.proteinTargetDays).toBe(2);
+  expect(summary.macroHistoryUnavailable).toBe(false);
+
+  const unavailable = progressSummary(
+    {
+      ...diary,
+      listDailyNutrition() {
+        throw new Error("Older recorded nutrition cannot be read");
+      },
+    },
+    today,
+    7,
+  );
+  expect(unavailable.macroHistoryUnavailable).toBe(true);
+  expect(unavailable.averageCalories).toBe(80);
+  expect(unavailable.averageTargets.kcal).toBe(100);
+  expect(unavailable.averageMacros).toEqual({
     proteinG: null,
     availableCarbohydratesG: null,
     fatG: null,
@@ -175,6 +312,7 @@ it("keeps a reading visible after crossing the date line without moving today's 
   const summary = progressSummary(
     {
       listMeals: () => [],
+      listDailyNutrition: () => [],
       listWeighIns: (from, through) =>
         [earlier, prior, afterTravel].filter(
           (record) => record.localDay >= from && record.localDay <= through,

@@ -247,6 +247,8 @@ export const strings = {
     progressAverage: "avg",
     progressLoggedDays: (count: string, days: number) =>
       days === 1 ? `${count} logged day` : `${count} logged days`,
+    progressDaysOverTarget: (count: string, days: number) =>
+      days === 1 ? `${count} day over target` : `${count} days over target`,
     progressMacroGoal: (grams: string) => `of ${grams} g`,
     caloriesOverTarget: (kcal: string) => `${kcal} kcal over target`,
     caloriesUnderTarget: (kcal: string) => `${kcal} kcal under target`,
@@ -254,6 +256,8 @@ export const strings = {
     weekDayEnergyUnavailable: "Calorie total unavailable",
     weekDayUnavailable: "Future day",
     progressMacros: "Macros · daily average",
+    progressMacroWindow: (days: string) => `Previous ${days} days`,
+    progressMacroError: "Couldn’t read macro history.",
     nutritionTargets: "Targets",
     profileNutrition: "Calories and macros",
     profileData: "Data",
@@ -525,6 +529,8 @@ export const strings = {
     progressAverage: "Ø",
     progressLoggedDays: (count: string, days: number) =>
       days === 1 ? `${count} erfasster Tag` : `${count} erfasste Tage`,
+    progressDaysOverTarget: (count: string, days: number) =>
+      days === 1 ? `${count} Tag über dem Ziel` : `${count} Tage über dem Ziel`,
     progressMacroGoal: (grams: string) => `von ${grams} g`,
     caloriesOverTarget: (kcal: string) => `${kcal} kcal über dem Ziel`,
     caloriesUnderTarget: (kcal: string) => `${kcal} kcal unter dem Ziel`,
@@ -532,6 +538,8 @@ export const strings = {
     weekDayEnergyUnavailable: "Kaloriensumme nicht verfügbar",
     weekDayUnavailable: "Zukünftiger Tag",
     progressMacros: "Makros · Tagesdurchschnitt",
+    progressMacroWindow: (days: string) => `Vorherige ${days} Tage`,
+    progressMacroError: "Der Makroverlauf konnte nicht geladen werden.",
     nutritionTargets: "Ziele",
     profileNutrition: "Kalorien und Makros",
     profileData: "Daten",

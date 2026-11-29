@@ -11,8 +11,14 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { calendarDate, nutritionTargetProgress } from "./diary-view";
-import { type ProgressRange, progressSummary, type WeightPoint } from "./progress-data";
+import {
+  macroWindowDays,
+  type ProgressRange,
+  progressSummary,
+  type WeightPoint,
+} from "./progress-data";
 import type { Strings } from "./strings";
 import {
   colors,
@@ -160,7 +166,12 @@ export function ProgressScreen({
 }) {
   const [, retry] = useState(0);
   const { width, fontScale } = useWindowDimensions();
+  const { left, right } = useSafeAreaInsets();
   const compact = width < 390 && fontScale > 1.2;
+  const macroLabelWidth = Math.ceil(106 * Math.max(1, fontScale));
+  // The scroll content and the card each have 16 points of padding on both sides.
+  const macroContentWidth = width - left - right - 64;
+  const compactMacros = macroContentWidth < 3 * macroLabelWidth + 2 * dayGap;
   const dayWidth = Math.ceil(42 * Math.max(1, fontScale));
   const dayRing = Math.ceil(34 * Math.max(1, fontScale));
   const summary = loadProgress(diary, today, range);
@@ -199,6 +210,11 @@ export function ProgressScreen({
         )
       : trendEnd &&
         t.weightTrendLast(dateText(trendEnd.day), displayNumber(trendEnd.kg, locale, 1));
+  const diaryFiles = (
+    <Pressable accessibilityRole="button" style={styles.action} onPress={onArchive}>
+      <Text style={styles.actionText}>{t.diaryFiles}</Text>
+    </Pressable>
+  );
   return (
     <>
       <View style={styles.header}>
@@ -300,7 +316,7 @@ export function ProgressScreen({
               ]}
               style={local.weekScroller}
             >
-              {summary.days.map(({ day, nutrition, target }) => {
+              {summary.days.map(({ day, nutrition, target, overTargetKcal }) => {
                 const rawKcal = nutrition?.kcal ?? null;
                 const kcal = rawKcal === null ? null : roundEnergyKcal(rawKcal);
                 const targetKcal = target?.target.kcal ?? null;
@@ -308,9 +324,7 @@ export function ProgressScreen({
                 const dayDate = calendarDate(day);
                 const current = day === today;
                 const progress = nutritionTargetProgress(rawKcal, targetKcal);
-                const deviation =
-                  kcal !== null && roundedTarget !== null && !current ? kcal - roundedTarget : 0;
-                const difference = deviation > 0 ? displayNumber(deviation, locale, 0) : null;
+                const difference = overTargetKcal ? displayNumber(overTargetKcal, locale, 0) : null;
                 const accessibility = [`${weekday.format(dayDate)}, ${dateText(day)}`];
                 if (current) accessibility.push(t.today);
                 accessibility.push(
@@ -365,19 +379,35 @@ export function ProgressScreen({
                   displayNumber(summary.completedDays, locale, 0),
                   summary.completedDays,
                 )}
+                {summary.calorieOverTargetDays !== null &&
+                  ` · ${t.progressDaysOverTarget(
+                    displayNumber(summary.calorieOverTargetDays, locale, 0),
+                    summary.calorieOverTargetDays,
+                  )}`}
               </Text>
             )}
           </View>
           <View style={styles.card}>
             <View style={[local.spread, compact && local.stacked]}>
-              <Text accessibilityRole="header" style={[styles.meta, !compact && styles.stretch]}>
-                {t.progressMacros}
-              </Text>
+              <View style={!compact && styles.stretch}>
+                <Text accessibilityRole="header" style={styles.meta}>
+                  {t.progressMacros}
+                </Text>
+                <Text style={styles.meta}>
+                  {t.progressMacroWindow(displayNumber(macroWindowDays, locale, 0))}
+                </Text>
+              </View>
               <Pressable accessibilityRole="button" style={styles.action} onPress={onTargets}>
                 <Text style={styles.actionText}>{t.nutritionTargets}</Text>
               </Pressable>
             </View>
-            <View style={local.days}>
+            {summary.macroHistoryUnavailable && (
+              <Notice
+                text={t.progressMacroError}
+                action={{ label: t.retry, onPress: () => retry((value) => value + 1) }}
+              />
+            )}
+            <View style={compactMacros ? local.macroList : local.days}>
               {macros.map(({ label, nutrient, color }) => {
                 const value = summary.averageMacros[nutrient];
                 const goal = summary.averageTargets[nutrient];
@@ -393,7 +423,7 @@ export function ProgressScreen({
                     key={nutrient}
                     accessible
                     accessibilityLabel={description.join(", ")}
-                    style={[local.day, styles.stretch]}
+                    style={compactMacros ? local.macroRow : [local.day, styles.stretch]}
                   >
                     <TargetRing size={60} color={color} fraction={progress?.fraction}>
                       <Text
@@ -404,12 +434,23 @@ export function ProgressScreen({
                         {value === null ? "—" : displayNumber(value, locale, 1)}
                       </Text>
                     </TargetRing>
-                    <Text style={local.macroLabel}>{t[label]}</Text>
-                    {(goal !== null || value !== null) && (
-                      <Text style={styles.meta}>
-                        {goal === null ? "g" : t.progressMacroGoal(displayNumber(goal, locale, 1))}
+                    <View
+                      style={[
+                        local.macroDetails,
+                        compactMacros && [local.macroRowDetails, { flexBasis: macroLabelWidth }],
+                      ]}
+                    >
+                      <Text style={[styles.body, !compactMacros && local.centered]}>
+                        {t[label]}
                       </Text>
-                    )}
+                      {(goal !== null || value !== null) && (
+                        <Text style={[styles.meta, !compactMacros && local.centered]}>
+                          {goal === null
+                            ? "g"
+                            : t.progressMacroGoal(displayNumber(goal, locale, 1))}
+                        </Text>
+                      )}
+                    </View>
                   </View>
                 );
               })}
@@ -420,18 +461,17 @@ export function ProgressScreen({
               </Text>
             )}
           </View>
+          {diaryFiles}
         </ScrollView>
       ) : (
-        <Notice
-          text={t.progressError}
-          action={{ label: t.retry, onPress: () => retry((value) => value + 1) }}
-        />
+        <ScrollView contentContainerStyle={styles.content}>
+          <Notice
+            text={t.progressError}
+            action={{ label: t.retry, onPress: () => retry((value) => value + 1) }}
+          />
+          {diaryFiles}
+        </ScrollView>
       )}
-      <View style={styles.footer}>
-        <Pressable accessibilityRole="button" style={styles.action} onPress={onArchive}>
-          <Text style={styles.actionText}>{t.diaryFiles}</Text>
-        </Pressable>
-      </View>
     </>
   );
 }
@@ -507,7 +547,11 @@ const local = StyleSheet.create({
   },
   large: { fontSize: 34 },
   line: { position: "absolute", borderRadius: 1, backgroundColor: colors.accent, height: 2 },
-  macroLabel: { ...styles.body, textAlign: "center" },
+  centered: { textAlign: "center" },
+  macroList: { gap: 12 },
+  macroRow: { ...styles.row, flexWrap: "wrap" },
+  macroDetails: { alignItems: "center", gap: 6, maxWidth: "100%" },
+  macroRowDetails: { alignItems: "flex-start", flexGrow: 1, flexShrink: 1 },
   rangeRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   selected: { backgroundColor: colors.text },
   selectedText: { ...fontFace("700"), color: colors.background },
