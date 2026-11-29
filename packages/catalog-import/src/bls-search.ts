@@ -47,16 +47,27 @@ export async function searchBls(
   // Quote individual words so typed input cannot become FTS syntax.
   const words = query.normalize("NFC").match(/[\p{L}\p{N}\p{M}]+/gu);
   if (!words) return [];
-  const match = words.map((word) => `"${word}"*`).join(" AND ");
+  const quoted = words.map((word) => `"${word}"`);
+  const terms = JSON.stringify({
+    prefix: quoted.map((word) => `${word}*`).join(" AND "),
+    complete: quoted.join(" AND "),
+  });
+  // A single letter or digit is usually a prefix. Multiword queries can contain abbreviations.
+  const shortPrefix = words.length === 1 && !/[\p{L}\p{N}].*[\p{L}\p{N}]/u.test(words[0] ?? "");
+  const completeWordRank = shortPrefix
+    ? ""
+    : `food_search.rowid NOT IN (
+        SELECT rowid FROM food_search WHERE food_search MATCH json_extract(?1, '$.complete')
+      ),`;
   const rows = await db.getAllAsync<CatalogFood>(
     `SELECT food.*, catalog_metadata.release
      FROM food_search
      JOIN food ON food.rowid = food_search.rowid
      JOIN catalog_metadata ON catalog_metadata.singleton = 1
-     WHERE food_search MATCH ?
-     ORDER BY rank, food.source_id
+     WHERE food_search MATCH json_extract(?1, '$.prefix')
+     ORDER BY ${completeWordRank} rank, food.source_id
      LIMIT 50`,
-    match,
+    terms,
   );
   return rows.map((row) => catalogFood(row, language));
 }

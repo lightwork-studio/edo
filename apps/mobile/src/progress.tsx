@@ -11,8 +11,8 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { calendarDate, nutritionTargetProgress } from "./diary-view";
+import { describeFiberAverage, type FiberIntake } from "./fiber";
 import {
   macroWindowDays,
   type ProgressRange,
@@ -143,6 +143,7 @@ export function ProgressScreen({
   locale,
   t,
   range,
+  fiberGoal,
   savedDay,
   syncNotice,
   onRange,
@@ -156,6 +157,7 @@ export function ProgressScreen({
   locale: string;
   t: Strings;
   range: ProgressRange;
+  fiberGoal: number | null;
   savedDay: string | null;
   syncNotice: ReactNode;
   onRange: (range: ProgressRange) => void;
@@ -166,12 +168,7 @@ export function ProgressScreen({
 }) {
   const [, retry] = useState(0);
   const { width, fontScale } = useWindowDimensions();
-  const { left, right } = useSafeAreaInsets();
   const compact = width < 390 && fontScale > 1.2;
-  const macroLabelWidth = Math.ceil(106 * Math.max(1, fontScale));
-  // The scroll content and the card each have 16 points of padding on both sides.
-  const macroContentWidth = width - left - right - 64;
-  const compactMacros = macroContentWidth < 3 * macroLabelWidth + 2 * dayGap;
   const dayWidth = Math.ceil(42 * Math.max(1, fontScale));
   const dayRing = Math.ceil(34 * Math.max(1, fontScale));
   const summary = loadProgress(diary, today, range);
@@ -407,7 +404,7 @@ export function ProgressScreen({
                 action={{ label: t.retry, onPress: () => retry((value) => value + 1) }}
               />
             )}
-            <View style={compactMacros ? local.macroList : local.days}>
+            <View style={local.days}>
               {macros.map(({ label, nutrient, color }) => {
                 const value = summary.averageMacros[nutrient];
                 const goal = summary.averageTargets[nutrient];
@@ -423,7 +420,7 @@ export function ProgressScreen({
                     key={nutrient}
                     accessible
                     accessibilityLabel={description.join(", ")}
-                    style={compactMacros ? local.macroRow : [local.day, styles.stretch]}
+                    style={[local.day, styles.stretch]}
                   >
                     <TargetRing size={60} color={color} fraction={progress?.fraction}>
                       <Text
@@ -434,26 +431,25 @@ export function ProgressScreen({
                         {value === null ? "—" : displayNumber(value, locale, 1)}
                       </Text>
                     </TargetRing>
-                    <View
-                      style={[
-                        local.macroDetails,
-                        compactMacros && [local.macroRowDetails, { flexBasis: macroLabelWidth }],
-                      ]}
-                    >
-                      <Text style={[styles.body, !compactMacros && local.centered]}>
-                        {t[label]}
+                    <Text style={local.macroLabel} numberOfLines={1} adjustsFontSizeToFit>
+                      {t[label]}
+                    </Text>
+                    {(goal !== null || value !== null) && (
+                      <Text style={styles.meta}>
+                        {goal === null ? "g" : t.progressMacroGoal(displayNumber(goal, locale, 1))}
                       </Text>
-                      {(goal !== null || value !== null) && (
-                        <Text style={[styles.meta, !compactMacros && local.centered]}>
-                          {goal === null
-                            ? "g"
-                            : t.progressMacroGoal(displayNumber(goal, locale, 1))}
-                        </Text>
-                      )}
-                    </View>
+                    )}
                   </View>
                 );
               })}
+              {fiberGoal !== null && (
+                <FiberAverage
+                  average={summary.averageFiber}
+                  goal={fiberGoal}
+                  locale={locale}
+                  t={t}
+                />
+              )}
             </View>
             {summary.proteinTargetDays > 0 && (
               <Text style={styles.meta}>
@@ -547,11 +543,7 @@ const local = StyleSheet.create({
   },
   large: { fontSize: 34 },
   line: { position: "absolute", borderRadius: 1, backgroundColor: colors.accent, height: 2 },
-  centered: { textAlign: "center" },
-  macroList: { gap: 12 },
-  macroRow: { ...styles.row, flexWrap: "wrap" },
-  macroDetails: { alignItems: "center", gap: 6, maxWidth: "100%" },
-  macroRowDetails: { alignItems: "flex-start", flexGrow: 1, flexShrink: 1 },
+  macroLabel: { ...styles.body, textAlign: "center" },
   rangeRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   selected: { backgroundColor: colors.text },
   selectedText: { ...fontFace("700"), color: colors.background },
@@ -559,3 +551,43 @@ const local = StyleSheet.create({
   stacked: { flexDirection: "column", alignItems: "flex-start", gap: 4 },
   syncNotice: { marginHorizontal: 16 },
 });
+
+function FiberAverage({
+  average,
+  goal,
+  locale,
+  t,
+}: {
+  average: FiberIntake | null;
+  goal: number;
+  locale: string;
+  t: Strings;
+}) {
+  const { amount, spoken } = describeFiberAverage(average, locale, t);
+  const description = [t.fibre, spoken, `${t.targetLabel} ${nutrientValue(goal, locale, "g")}`];
+  return (
+    <View
+      accessible
+      accessibilityLabel={description.join(", ")}
+      style={[local.day, styles.stretch]}
+    >
+      <TargetRing
+        size={60}
+        color={colors.fibre}
+        fraction={average === null ? undefined : Math.min(average.grams / goal, 1)}
+      >
+        <Text
+          style={[styles.body, styles.numbers, { color: colors.fibre }]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+        >
+          {amount ?? "—"}
+        </Text>
+      </TargetRing>
+      <Text style={local.macroLabel} numberOfLines={1} adjustsFontSizeToFit>
+        {t.fibre}
+      </Text>
+      <Text style={styles.meta}>{t.progressMacroGoal(displayNumber(goal, locale, 1))}</Text>
+    </View>
+  );
+}
