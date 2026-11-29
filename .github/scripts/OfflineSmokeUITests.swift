@@ -39,8 +39,9 @@ final class OfflineSmokeUITests: XCTestCase {
             moveScroll(scroll, from: 0.75, to: 0.55)
         }
         XCTAssertTrue(first.isHittable && second.isHittable, app.debugDescription)
+        let start = first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let end = second.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.86))
-        first.press(forDuration: 0.15, thenDragTo: end)
+        start.press(forDuration: 0.15, thenDragTo: end)
         let updated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             self.amounts() == ["100", "50", "125.5"]
         }, object: app)
