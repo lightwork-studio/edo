@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { Change, JsonValue, SubmissionResult } from "@edo/contract";
+import { type Change, type JsonValue, type SubmissionResult, syncCandidate } from "@edo/contract";
 import { expect, test, vi } from "vitest";
 import { applyRecordContent } from "../../../apps/sync-node/src/record-projection.ts";
 import { createHealthServer } from "../../../apps/sync-node/src/server.ts";
@@ -1506,6 +1506,133 @@ test("a reconnect invalidates the previous journal session", async () => {
   );
   local.journal.bind(current);
   expect(local.journal.prepare(current)).toMatchObject([{ submissionId: "local" }]);
+});
+
+test("replays a lost receipt on its original release after the HTTP service starts preferring a newer one", async () => {
+  const root = await mkdtemp(join(tmpdir(), "edo-pinned-release-"));
+  const file = join(root, "phone.sqlite");
+  const accountFile = join(root, "account.sqlite");
+  try {
+    // This unpublished newer offer exercises negotiation only.
+    const nextRelease = { ...syncCandidate, release: "0.2" };
+    const offered = [nextRelease, syncCandidate];
+    const authorize = (request: { headers: { authorization?: string } }) =>
+      request.headers.authorization === "Bearer synthetic"
+        ? { accountBinding: "account", sessionKey: "same-phone" }
+        : null;
+    async function listen(
+      store: ReturnType<typeof openSyncStore>,
+      releases: typeof offered,
+      port = 0,
+    ) {
+      const server = createHealthServer({ sync: { store, authorize, releases } });
+      // The restarted server uses the same origin. Avoid reusing a pooled HTTP connection.
+      server.maxRequestsPerSocket = 1;
+      server.listen(port, "127.0.0.1");
+      await once(server, "listening");
+      return server;
+    }
+    const credentials = {
+      authorization: () => "Bearer synthetic",
+      allowLoopbackHttp: true,
+    };
+    const lost = { request: "", receipt: new Uint8Array() };
+    let port: number;
+    {
+      using store = openSyncStore(accountFile, { applyContent: applyRecordContent });
+      store.createAccount("account", "fixture");
+      await using older = await listen(store, [syncCandidate]);
+      const address = older.address();
+      if (!address || typeof address === "string") throw new Error("Missing loopback address");
+      port = address.port;
+      const origin = `http://127.0.0.1:${port}`;
+      const client = createSyncClient({
+        ...credentials,
+        origin,
+        fetch: async (input, init) => {
+          const response = await fetch(input, init);
+          if (!new URL(String(input)).pathname.endsWith("/sync/push")) return response;
+          expect(response.ok).toBe(true);
+          if (typeof init?.body !== "string") throw new Error("Expected the encoded push body");
+          lost.request = init.body;
+          lost.receipt = new Uint8Array(await response.arrayBuffer());
+          throw new TypeError("The fixture lost the committed reply");
+        },
+      });
+      using local = diary(file);
+      const session = await client.connect();
+      local.journal.bind(session);
+      local.journal.commitLocal(key, edit("before-upgrade", 74), () => local.set(74));
+      await expect(client.push(session, local.journal.prepare(session))).rejects.toMatchObject({
+        code: "unavailable",
+      });
+      expect(store.history("account")?.revision).toBe(1);
+      expect(JSON.parse(new TextDecoder().decode(lost.receipt)).results).toEqual([
+        { status: "accepted", submissionId: "before-upgrade", revision: 1 },
+      ]);
+      local.journal.commitLocal(key, edit("during-upgrade", 75), () => local.set(75));
+    }
+
+    const projectReopenedRecord = vi.fn(applyRecordContent);
+    using store = openSyncStore(accountFile, { applyContent: projectReopenedRecord });
+    expect(store.history("account")?.revision).toBe(1);
+    await using upgraded = await listen(store, offered, port);
+    expect(upgraded.address()).toMatchObject({ port });
+    using reopened = diary(file, false);
+    const origin = `http://127.0.0.1:${port}`;
+    const modern = createSyncClient({
+      ...credentials,
+      origin,
+      releases: [syncCandidate, nextRelease],
+    });
+    const next = await modern.connect(reopened.journal.history() ?? undefined);
+    expect(next.release).toBe("0.2");
+    reopened.journal.bind(next);
+    expect(() => reopened.journal.prepare(next)).toThrow(
+      expect.objectContaining({ code: "update-required" }),
+    );
+    expect(reopened.get()).toBe(75);
+    expect(reopened.journal.queued()).toMatchObject([
+      { attempt: { submissionId: "before-upgrade" }, pending: { submissionId: "during-upgrade" } },
+    ]);
+    const required = reopened.journal.requiredRelease();
+    expect(required).toBe(syncCandidate.release);
+    const replay = { request: "", receipt: new Uint8Array() };
+    const pinned = createSyncClient({
+      ...credentials,
+      origin,
+      releases: offered.filter(({ release }) => release === required),
+      fetch: async (input, init) => {
+        const response = await fetch(input, init);
+        if (new URL(String(input)).pathname.endsWith("/sync/push")) {
+          if (typeof init?.body !== "string") throw new Error("Expected the encoded replay body");
+          replay.request = init.body;
+          replay.receipt = new Uint8Array(await response.clone().arrayBuffer());
+        }
+        return response;
+      },
+    });
+    const resumed = await pinned.connect(reopened.journal.history() ?? undefined);
+    expect(resumed.release).toBe(required);
+    reopened.journal.bind(resumed);
+    const receipt = await pinned.push(resumed, reopened.journal.prepare(resumed));
+    expect(replay).toEqual(lost);
+    expect(projectReopenedRecord).not.toHaveBeenCalled();
+    reopened.journal.applyResults(resumed, receipt, reopened.receive);
+    expect(store.history("account")?.revision).toBe(1);
+    expect(reopened.journal.history()).toMatchObject({ revision: 1, cursor: 0 });
+    expect(reopened.get()).toBe(75);
+    expect(reopened.journal.requiredRelease()).toBeNull();
+
+    const upgradedSession = await modern.connect(reopened.journal.history() ?? undefined);
+    expect(upgradedSession.release).toBe("0.2");
+    reopened.journal.bind(upgradedSession);
+    expect(reopened.journal.prepare(upgradedSession)).toMatchObject([
+      { submissionId: "during-upgrade", baseRevision: 1, content: { kg: 75 } },
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("in-flight records retain their protocol and reject invalid persisted targets and server moves", async () => {
