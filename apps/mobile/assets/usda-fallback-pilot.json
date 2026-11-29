@@ -1,0 +1,620 @@
+{
+  "foods": {
+    "167558": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "167558"
+      },
+      "release": "2018-04",
+      "name": "Snacks, tortilla chips, plain, white corn, salted",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 472,
+          "proteinG": 7.1,
+          "availableCarbohydratesG": null,
+          "fatG": 20.68,
+          "fiberG": 5.4
+        }
+      }
+    },
+    "168566": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "168566"
+      },
+      "release": "2018-04",
+      "name": "Tomatillos, raw",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 32,
+          "proteinG": 0.96,
+          "availableCarbohydratesG": null,
+          "fatG": 1.02,
+          "fiberG": 1.9
+        }
+      }
+    },
+    "168871": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "168871"
+      },
+      "release": "2018-04",
+      "name": "Millet, cooked",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 119,
+          "proteinG": 3.51,
+          "availableCarbohydratesG": null,
+          "fatG": 1,
+          "fiberG": 1.3
+        }
+      }
+    },
+    "168918": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "168918"
+      },
+      "release": "2018-04",
+      "name": "Teff, cooked",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 101,
+          "proteinG": 3.87,
+          "availableCarbohydratesG": null,
+          "fatG": 0.65,
+          "fiberG": 2.8
+        }
+      }
+    },
+    "169701": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "169701"
+      },
+      "release": "2018-04",
+      "name": "Hominy, canned, white",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 72,
+          "proteinG": 1.48,
+          "availableCarbohydratesG": null,
+          "fatG": 0.88,
+          "fiberG": 2.5
+        }
+      }
+    },
+    "169747": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "169747"
+      },
+      "release": "2018-04",
+      "name": "Teff, uncooked",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 367,
+          "proteinG": 13.3,
+          "availableCarbohydratesG": null,
+          "fatG": 2.38,
+          "fiberG": 8
+        }
+      }
+    },
+    "169752": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "169752"
+      },
+      "release": "2018-04",
+      "name": "Hominy, canned, yellow",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 72,
+          "proteinG": 1.48,
+          "availableCarbohydratesG": null,
+          "fatG": 0.88,
+          "fiberG": 2.5
+        }
+      }
+    },
+    "170073": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "170073"
+      },
+      "release": "2018-04",
+      "name": "Yambean (jicama), raw",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 38,
+          "proteinG": 0.72,
+          "availableCarbohydratesG": null,
+          "fatG": 0.09,
+          "fiberG": 4.9
+        }
+      }
+    },
+    "170074": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "170074"
+      },
+      "release": "2018-04",
+      "name": "Yambean (jicama), cooked, boiled, drained, without salt",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 38,
+          "proteinG": 0.72,
+          "availableCarbohydratesG": null,
+          "fatG": 0.09,
+          "fiberG": null
+        }
+      }
+    },
+    "171959": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "171959"
+      },
+      "release": "2018-04",
+      "name": "Fish, mahimahi, raw",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 85,
+          "proteinG": 18.5,
+          "availableCarbohydratesG": null,
+          "fatG": 0.7,
+          "fiberG": 0
+        }
+      }
+    },
+    "171992": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "171992"
+      },
+      "release": "2018-04",
+      "name": "Fish, mahimahi, cooked, dry heat",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 109,
+          "proteinG": 23.72,
+          "availableCarbohydratesG": null,
+          "fatG": 0.9,
+          "fiberG": 0
+        }
+      }
+    },
+    "173241": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "173241"
+      },
+      "release": "2018-04",
+      "name": "Tortillas, ready-to-bake or -fry, corn, without added salt",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 222,
+          "proteinG": 5.7,
+          "availableCarbohydratesG": null,
+          "fatG": 2.5,
+          "fiberG": 5.2
+        }
+      }
+    },
+    "174422": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "174422"
+      },
+      "release": "2018-04",
+      "name": "Game meat, bison, ground, cooked, pan-broiled",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 238,
+          "proteinG": 23.77,
+          "availableCarbohydratesG": null,
+          "fatG": 15.13,
+          "fiberG": 0
+        }
+      }
+    },
+    "2512373": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "2512373"
+      },
+      "release": "2026-10",
+      "name": "Flour, sorghum",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 364,
+          "proteinG": 8.27,
+          "availableCarbohydratesG": null,
+          "fatG": 3.59,
+          "fiberG": 6.02
+        }
+      }
+    },
+    "2512379": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "2512379"
+      },
+      "release": "2026-10",
+      "name": "Millet, whole grain",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 381,
+          "proteinG": 10,
+          "availableCarbohydratesG": null,
+          "fatG": 4.19,
+          "fiberG": 2.62
+        }
+      }
+    },
+    "2644282": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "2644282"
+      },
+      "release": "2026-10",
+      "name": "Chickpeas, (garbanzo beans, bengal gram), dry",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 372,
+          "proteinG": 21.3,
+          "availableCarbohydratesG": null,
+          "fatG": 6.27,
+          "fiberG": null
+        }
+      }
+    },
+    "2644288": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "2644288"
+      },
+      "release": "2026-10",
+      "name": "Chickpeas (garbanzo beans, bengal gram), canned, sodium added, drained and rinsed",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 133,
+          "proteinG": 7.02,
+          "availableCarbohydratesG": null,
+          "fatG": 3.1,
+          "fiberG": null
+        }
+      }
+    },
+    "2710842": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "2710842"
+      },
+      "release": "2026-10",
+      "name": "Sorghum, whole grain, white, dry, raw",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 341,
+          "proteinG": 10.1,
+          "availableCarbohydratesG": null,
+          "fatG": 4.22,
+          "fiberG": 8.27
+        }
+      }
+    },
+    "2727571": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "2727571"
+      },
+      "release": "2026-10",
+      "name": "Bison, ground, raw",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 164,
+          "proteinG": 19.9,
+          "availableCarbohydratesG": null,
+          "fatG": 8.88,
+          "fiberG": null
+        }
+      }
+    },
+    "2727582": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "2727582"
+      },
+      "release": "2026-10",
+      "name": "Tomatillos, dehusked, raw",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": null,
+          "proteinG": 1.06,
+          "availableCarbohydratesG": null,
+          "fatG": null,
+          "fiberG": 1.7
+        }
+      }
+    },
+    "2747658": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "2747658"
+      },
+      "release": "2026-10",
+      "name": "Mahi mahi, frozen, wild caught",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 83.7,
+          "proteinG": 19.8,
+          "availableCarbohydratesG": null,
+          "fatG": 0.377,
+          "fiberG": null
+        }
+      }
+    },
+    "2747662": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "2747662"
+      },
+      "release": "2026-10",
+      "name": "Peppers, poblano, seeded, raw",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 28,
+          "proteinG": 1.43,
+          "availableCarbohydratesG": null,
+          "fatG": 0.191,
+          "fiberG": 2.07
+        }
+      }
+    },
+    "2758996": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "2758996"
+      },
+      "release": "2026-10",
+      "name": "Tortilla, wheat flour, shelf stable",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 299,
+          "proteinG": 7.88,
+          "availableCarbohydratesG": null,
+          "fatG": 7.39,
+          "fiberG": 2.6
+        }
+      }
+    },
+    "2758997": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "2758997"
+      },
+      "release": "2026-10",
+      "name": "Tortilla, corn, shelf stable",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 215,
+          "proteinG": 4.31,
+          "availableCarbohydratesG": null,
+          "fatG": 2.31,
+          "fiberG": 4.5
+        }
+      }
+    },
+    "2779251": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "2779251"
+      },
+      "release": "2026-10",
+      "name": "Sorghum, puffed",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 377,
+          "proteinG": 9.38,
+          "availableCarbohydratesG": null,
+          "fatG": 2.9,
+          "fiberG": 6.22
+        }
+      }
+    },
+    "2779255": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "2779255"
+      },
+      "release": "2026-10",
+      "name": "Chickpeas, puffed",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 402,
+          "proteinG": 23.4,
+          "availableCarbohydratesG": null,
+          "fatG": 6.92,
+          "fiberG": 9.01
+        }
+      }
+    },
+    "2779257": {
+      "id": {
+        "provider": "usda",
+        "sourceId": "2779257"
+      },
+      "release": "2026-10",
+      "name": "Millet, puffed",
+      "preparation": "unknown",
+      "nutrition": {
+        "basis": "per-100-g",
+        "nutrients": {
+          "kcal": 387,
+          "proteinG": 10.6,
+          "availableCarbohydratesG": null,
+          "fatG": 4.35,
+          "fiberG": 2.99
+        }
+      }
+    }
+  },
+  "aliases": {
+    "de": {
+      "bison hackfleisch gegart": ["174422"],
+      "bison hackfleisch roh": ["2727571"],
+      "gegarte goldmakrele": ["171992"],
+      "gekochte yambohne": ["170074"],
+      "gelber hominy mais": ["169752"],
+      "gepuffte hirse": ["2779257"],
+      "gepuffte kichererbsen": ["2779255"],
+      "goldmakrele gegart": ["171992"],
+      "goldmakrele roh": ["2747658", "171959"],
+      "hirse gekocht": ["168871"],
+      "hirse gepufft": ["2779257"],
+      "hirse roh": ["2512379"],
+      "kichererbsen aus der dose": ["2644288"],
+      "kichererbsen gepufft": ["2779255"],
+      "kichererbsen konserve": ["2644288"],
+      "kichererbsen trocken": ["2644282"],
+      "mais-tortilla": ["2758997", "173241"],
+      "maistortilla": ["2758997", "173241"],
+      "poblano paprika": ["2747662"],
+      "rohe goldmakrele": ["2747658", "171959"],
+      "rohe tomatillos": ["168566", "2727582"],
+      "rohe yambohne": ["170073"],
+      "sorghum ganz roh": ["2710842"],
+      "sorghum gepufft": ["2779251"],
+      "sorghum-mehl": ["2512373"],
+      "sorghummehl": ["2512373"],
+      "teff gegart": ["168918"],
+      "teff gekocht": ["168918"],
+      "teff roh": ["169747"],
+      "tomatillo roh": ["168566", "2727582"],
+      "tortillachips mais": ["167558"],
+      "vollkorn-sorghum roh": ["2710842"],
+      "weisser hominy mais": ["169701"],
+      "weizentortilla": ["2758996"],
+      "yambohne gekocht": ["170074"],
+      "yambohne roh": ["170073"]
+    },
+    "en": {
+      "boiled jicama": ["170074"],
+      "canned garbanzo beans": ["2644288"],
+      "chickpeas canned": ["2644288"],
+      "chickpeas dry": ["2644282"],
+      "chickpeas puffed": ["2779255"],
+      "cooked ground bison": ["174422"],
+      "cooked millet": ["168871"],
+      "corn tortilla": ["2758997", "173241"],
+      "corn tortilla chips": ["167558"],
+      "ground bison cooked": ["174422"],
+      "ground bison raw": ["2727571"],
+      "jicama boiled": ["170074"],
+      "jicama raw": ["170073"],
+      "mahi mahi": ["2747658", "171959"],
+      "mahi mahi cooked": ["171992"],
+      "millet cooked": ["168871"],
+      "millet puffed": ["2779257"],
+      "millet raw": ["2512379"],
+      "poblano pepper": ["2747662"],
+      "puffed chickpeas": ["2779255"],
+      "puffed sorghum": ["2779251"],
+      "raw jicama": ["170073"],
+      "raw tomatillos": ["168566", "2727582"],
+      "sorghum flour": ["2512373"],
+      "teff cooked": ["168918"],
+      "teff uncooked": ["169747"],
+      "tomatillo raw": ["168566", "2727582"],
+      "uncooked ground bison": ["2727571"],
+      "uncooked teff": ["169747"],
+      "wheat tortilla": ["2758996"],
+      "white hominy": ["169701"],
+      "whole grain sorghum": ["2710842"],
+      "whole-grain sorghum": ["2710842"],
+      "yellow hominy": ["169752"],
+      "yellow hominy corn": ["169752"]
+    }
+  },
+  "releases": {
+    "2018-04": {
+      "archiveBytes": 6074592,
+      "archiveSha256": "b80817294b8850530aaedf2e515c02593b1824f763a0ff356e5c2081643e6fd0",
+      "attribution": "USDA FoodData Central",
+      "dataset": "SR Legacy",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "previewSha256": "3576e4ab726ee9c10d261e0dff948895d44cdf5fab245dbcb715efeb9f3a3668",
+      "provider": "usda",
+      "release": "2018-04",
+      "url": "https://fdc.nal.usda.gov/download-datasets/"
+    },
+    "2026-10": {
+      "archiveBytes": 696866,
+      "archiveSha256": "dd414cc9f1a132626bad354ef6655972c78b44aff14f16114dc899708663c579",
+      "attribution": "USDA FoodData Central",
+      "dataset": "Foundation Foods",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "previewSha256": "8e865fe8de90ab6ae7ced572cd2008924d7fcca8266510e899539ff55c5e0b7d",
+      "provider": "usda",
+      "release": "2026-10",
+      "url": "https://fdc.nal.usda.gov/download-datasets/"
+    }
+  }
+}

@@ -20,6 +20,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { SourceLink } from "./catalog-source-link";
 import {
   defaultFoodPortion,
   foodDetailActionLabel,
@@ -45,6 +46,7 @@ import {
   styles,
   TargetRing,
 } from "./ui";
+import { usdaReleaseInfo } from "./usda-fallback";
 
 const reference = {
   "per-100-g": "per100g",
@@ -134,8 +136,9 @@ export function FoodDetail({
     bls: t.bls,
     "open-food-facts": t.openFoodFactsCredit,
     local: t.myFoods,
-    usda: null,
+    usda: t.usdaFallback,
   }[food.id.provider];
+  const usdaRelease = food.id.provider === "usda" ? usdaReleaseInfo(food.release) : undefined;
   const noPackagedNutrition =
     food.id.provider === "open-food-facts" &&
     Object.values(food.nutrition.nutrients).every((value) => value === null);
@@ -239,6 +242,12 @@ export function FoodDetail({
                 <Text style={styles.meta}>{t[reference[food.nutrition.basis]]}</Text>
               )}
             </View>
+          )}
+          {usdaRelease && (
+            <SourceLink
+              uri={usdaRelease.url}
+              title={`${usdaRelease.dataset} · ${usdaRelease.release} · ${usdaRelease.license}`}
+            />
           )}
         </View>
         <View style={styles.card}>
