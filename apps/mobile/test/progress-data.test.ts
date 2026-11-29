@@ -206,6 +206,10 @@ it("counts only completed calorie days that exceed their displayed historical ta
 
 it("uses the previous 28 calendar days for macros without moving the calorie week", () => {
   const oldest = "2026-10-30";
+  const fiberFood: Food = {
+    ...food,
+    nutrition: { ...food.nutrition, nutrients: { ...food.nutrition.nutrients, fiberG: 8 } },
+  };
   const requested: [string, string][] = [];
   const diary: Parameters<typeof progressSummary>[0] = {
     listMeals(day) {
@@ -216,7 +220,7 @@ it("uses the previous 28 calendar days for macros without moving the calorie wee
           id: day,
           localDay: day,
           occurredAt: 0,
-          items: [createDiaryItem(day, food, { amount, unit: "g" })],
+          items: [createDiaryItem(day, fiberFood, { amount, unit: "g" })],
         },
       ];
     },
@@ -226,7 +230,14 @@ it("uses the previous 28 calendar days for macros without moving the calorie wee
       return [
         {
           day: oldest,
-          nutrition: { kcal: 180, proteinG: 30, availableCarbohydratesG: 20, fatG: 6, fiberG: 0 },
+          nutrition: {
+            kcal: 180,
+            proteinG: 20,
+            availableCarbohydratesG: 20,
+            fatG: 6,
+            fiberG: null,
+          },
+          fiber: { total: 16, unknown: 1 },
         },
       ];
     },
@@ -257,8 +268,9 @@ it("uses the previous 28 calendar days for macros without moving the calorie wee
     availableCarbohydratesG: 10,
     fatG: 5,
   });
-  expect(summary.averageMacros).toEqual({ proteinG: 20, availableCarbohydratesG: 16, fatG: 4 });
-  expect(summary.proteinHits).toBe(1);
+  expect(summary.averageMacros).toEqual({ proteinG: 15, availableCarbohydratesG: 16, fatG: 4 });
+  expect(summary.averageFiber).toEqual({ grams: 12, unknown: 1 });
+  expect(summary.proteinHits).toBe(0);
   expect(summary.proteinTargetDays).toBe(2);
   expect(summary.macroHistoryUnavailable).toBe(false);
 
@@ -275,6 +287,7 @@ it("uses the previous 28 calendar days for macros without moving the calorie wee
   expect(unavailable.macroHistoryUnavailable).toBe(true);
   expect(unavailable.averageCalories).toBe(80);
   expect(unavailable.averageTargets.kcal).toBe(100);
+  expect(unavailable.averageFiber).toBeNull();
   expect(unavailable.averageMacros).toEqual({
     proteinG: null,
     availableCarbohydratesG: null,

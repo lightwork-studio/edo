@@ -6,7 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!!docs/design"]
+    "includes": ["**", "!!docs/design", "!!packages/contract/frozen", "!!packages/contract/history"]
   },
   "formatter": {
     "indentStyle": "space",

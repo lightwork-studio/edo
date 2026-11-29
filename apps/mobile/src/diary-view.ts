@@ -73,6 +73,11 @@ export function foodLibraryEntryTime(prepared: EntryTime, fromTab: boolean, now:
   return fromTab ? entryTime(null, now) : prepared;
 }
 
+export function currentDayEntryTime(displayedDay: string, now: Date): EntryTime | null {
+  const current = entryTime(null, now);
+  return current.day === displayedDay ? current : null;
+}
+
 export function showTime(
   { occurredAt, utcOffsetMinutes }: Pick<DiaryMeal, "occurredAt" | "utcOffsetMinutes">,
   locale: string,

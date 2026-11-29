@@ -13,6 +13,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { calendarDate, nutritionTargetProgress } from "./diary-view";
+import { describeFiberAverage, type FiberIntake } from "./fiber";
 import {
   macroWindowDays,
   type ProgressRange,
@@ -143,6 +144,7 @@ export function ProgressScreen({
   locale,
   t,
   range,
+  fiberGoal,
   savedDay,
   syncNotice,
   onRange,
@@ -156,6 +158,7 @@ export function ProgressScreen({
   locale: string;
   t: Strings;
   range: ProgressRange;
+  fiberGoal: number | null;
   savedDay: string | null;
   syncNotice: ReactNode;
   onRange: (range: ProgressRange) => void;
@@ -171,10 +174,22 @@ export function ProgressScreen({
   const macroLabelWidth = Math.ceil(106 * Math.max(1, fontScale));
   // The scroll content and the card each have 16 points of padding on both sides.
   const macroContentWidth = width - left - right - 64;
-  const compactMacros = macroContentWidth < 3 * macroLabelWidth + 2 * dayGap;
+  const macroColumns = Math.floor((macroContentWidth + dayGap) / (macroLabelWidth + dayGap));
+  const compactMacros = macroColumns < macros.length;
+  const separateFiber = macroColumns === macros.length;
+  const rowLabelWidth = compactMacros ? macroLabelWidth : undefined;
   const dayWidth = Math.ceil(42 * Math.max(1, fontScale));
   const dayRing = Math.ceil(34 * Math.max(1, fontScale));
   const summary = loadProgress(diary, today, range);
+  const fiberAverage = summary && fiberGoal !== null && (
+    <FiberAverage
+      average={summary.averageFiber}
+      goal={fiberGoal}
+      locale={locale}
+      t={t}
+      rowLabelWidth={separateFiber ? macroLabelWidth : rowLabelWidth}
+    />
+  );
   const ranges = [
     { days: 7, label: t.week },
     { days: 30, label: t.month },
@@ -414,42 +429,27 @@ export function ProgressScreen({
                 if (goal !== null)
                   description.push(`${t.targetLabel} ${nutrientValue(goal, locale, "g")}`);
                 return (
-                  <View
+                  <MacroReading
                     key={nutrient}
-                    accessible
-                    accessibilityLabel={description.join(", ")}
-                    style={compactMacros ? local.macroRow : [local.day, styles.stretch]}
-                  >
-                    <TargetRing size={60} color={color} fraction={progress?.fraction}>
-                      <Text
-                        style={[styles.body, styles.numbers, { color }]}
-                        numberOfLines={1}
-                        adjustsFontSizeToFit
-                      >
-                        {value === null ? "—" : displayNumber(value, locale, 1)}
-                      </Text>
-                    </TargetRing>
-                    <View
-                      style={[
-                        local.macroDetails,
-                        compactMacros && [local.macroRowDetails, { flexBasis: macroLabelWidth }],
-                      ]}
-                    >
-                      <Text style={[styles.body, !compactMacros && local.centered]}>
-                        {t[label]}
-                      </Text>
-                      {(goal !== null || value !== null) && (
-                        <Text style={[styles.meta, !compactMacros && local.centered]}>
-                          {goal === null
-                            ? "g"
-                            : t.progressMacroGoal(displayNumber(goal, locale, 1))}
-                        </Text>
-                      )}
-                    </View>
-                  </View>
+                    label={t[label]}
+                    detail={
+                      goal === null
+                        ? value === null
+                          ? null
+                          : "g"
+                        : t.progressMacroGoal(displayNumber(goal, locale, 1))
+                    }
+                    amount={value === null ? null : displayNumber(value, locale, 1)}
+                    description={description.join(", ")}
+                    color={color}
+                    fraction={progress?.fraction}
+                    rowLabelWidth={rowLabelWidth}
+                  />
                 );
               })}
+              {!separateFiber && fiberAverage}
             </View>
+            {separateFiber && fiberAverage}
             {summary.proteinTargetDays > 0 && (
               <Text style={styles.meta}>
                 {t.proteinTargetDays(summary.proteinHits, summary.proteinTargetDays)}
@@ -555,3 +555,74 @@ const local = StyleSheet.create({
   stacked: { flexDirection: "column", alignItems: "flex-start", gap: 4 },
   syncNotice: { marginHorizontal: 16 },
 });
+
+function FiberAverage({
+  average,
+  goal,
+  locale,
+  t,
+  rowLabelWidth,
+}: {
+  average: FiberIntake | null;
+  goal: number;
+  locale: string;
+  t: Strings;
+  rowLabelWidth: number | undefined;
+}) {
+  const { amount, spoken } = describeFiberAverage(average, locale, t);
+  const description = [t.fibre, spoken, `${t.targetLabel} ${nutrientValue(goal, locale, "g")}`];
+  return (
+    <MacroReading
+      label={t.fibre}
+      detail={t.progressMacroGoal(displayNumber(goal, locale, 1))}
+      amount={amount}
+      description={description.join(", ")}
+      color={colors.fibre}
+      fraction={average === null ? undefined : Math.min(average.grams / goal, 1)}
+      rowLabelWidth={rowLabelWidth}
+    />
+  );
+}
+
+function MacroReading({
+  label,
+  detail,
+  amount,
+  description,
+  color,
+  fraction,
+  rowLabelWidth,
+}: {
+  label: string;
+  detail: string | null;
+  amount: string | null;
+  description: string;
+  color: string;
+  fraction: number | undefined;
+  rowLabelWidth: number | undefined;
+}) {
+  const row = rowLabelWidth !== undefined;
+  return (
+    <View
+      accessible
+      accessibilityLabel={description}
+      style={row ? local.macroRow : [local.day, styles.stretch]}
+    >
+      <TargetRing size={60} color={color} fraction={fraction}>
+        <Text
+          style={[styles.body, styles.numbers, { color }]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+        >
+          {amount ?? "—"}
+        </Text>
+      </TargetRing>
+      <View
+        style={[local.macroDetails, row && [local.macroRowDetails, { flexBasis: rowLabelWidth }]]}
+      >
+        <Text style={[styles.body, !row && local.centered]}>{label}</Text>
+        {detail !== null && <Text style={[styles.meta, !row && local.centered]}>{detail}</Text>}
+      </View>
+    </View>
+  );
+}
