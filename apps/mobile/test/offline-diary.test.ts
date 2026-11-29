@@ -293,6 +293,32 @@ test("searches both BLS name columns offline and localizes the displayed food na
   await expect(searchBls(catalog, '"*-!', "de")).resolves.toEqual([]);
 });
 
+test("places complete words before prefixes in bilingual BLS searches", async () => {
+  using db = syntheticCatalog();
+  db.exec(`
+    INSERT INTO food VALUES
+      ('test-cordial', 'Apfelkorn', 'Apple cordial', 'prepared', 'per-100-g', 40, 0, 4, 0, 0),
+      ('test-crisp', 'Vitamin Crisp', 'Vitamin crisp', 'prepared', 'per-100-g', 90, 1, 9, 0, 0),
+      ('test-vitamin-c', 'Fruchtsaft mit Vitamin C', 'Fruit juice with vitamin C', 'prepared', 'per-100-g', 40, 0, 4, 0, 0),
+      ('test-pasta', 'Nudeln a la casa', 'Pasta a la casa', 'prepared', 'per-100-g', 70, 2, 6, 1, 0);
+    INSERT INTO food_search(food_search) VALUES ('rebuild');
+  `);
+  const catalog = catalogConnection(db);
+
+  const german = await searchBls(catalog, "Äpfel", "de");
+  const english = await searchBls(catalog, "Apfel", "en");
+  expect(german.map(({ name }) => name)).toEqual(["Apfel-Kräutertrunk", "Apfelkorn"]);
+  expect(english.map(({ name }) => name)).toEqual(["Apple herb drink", "Apple cordial"]);
+  expect((await searchBls(catalog, "Vitamin C", "de")).map(({ name }) => name)).toEqual([
+    "Fruchtsaft mit Vitamin C",
+    "Vitamin Crisp",
+  ]);
+  expect(await searchBls(catalog, "apfelk", "de")).toContainEqual(
+    expect.objectContaining({ name: "Apfelkorn" }),
+  );
+  expect(await searchBls(catalog, "a\u0305", "en")).toEqual(await searchBls(catalog, "a", "en"));
+});
+
 test("restores a favorite by ID from the shipped BLS catalog in the selected language", async () => {
   const path = fileURLToPath(new URL("../assets/bls.sqlite", import.meta.url));
   using seed = new DatabaseSync(path, { readOnly: true });
