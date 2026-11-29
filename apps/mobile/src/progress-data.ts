@@ -5,7 +5,7 @@ import {
   sevenDayWeightAverage,
   type WeighIn,
 } from "@edo/core";
-import type { DiaryProgressStore, DiaryStore } from "@edo/storage";
+import type { DiaryProgressStore, DiaryStore, NutritionTargetRecord } from "@edo/storage";
 import {
   addDays,
   calendarDate,
@@ -17,6 +17,14 @@ import {
 import { type FiberIntake, fiberIntake } from "./fiber.ts";
 
 export type ProgressRange = 7 | 30 | 90;
+
+export const macroWindowDays = 28;
+
+interface NutritionDay {
+  readonly nutrition: Nutrients | null;
+  readonly fiber: FiberIntake | null;
+  readonly target: NutritionTargetRecord | null;
+}
 
 export interface WeightPoint {
   readonly day: string;
@@ -122,7 +130,7 @@ function averageFiber(days: readonly (FiberIntake | null)[]): FiberIntake | null
 
 export function progressSummary(
   diary: Pick<DiaryStore, "listMeals"> &
-    Pick<DiaryProgressStore, "listWeighIns" | "nutritionTargetAt">,
+    Pick<DiaryProgressStore, "listWeighIns" | "nutritionTargetAt" | "listDailyNutrition">,
   today: string,
   range: ProgressRange,
 ) {
@@ -148,11 +156,30 @@ export function progressSummary(
   const calorieChecks = completed.flatMap(({ overTargetKcal }) =>
     overTargetKcal === null ? [] : [overTargetKcal > 0],
   );
-  const mean = (key: keyof Nutrients) =>
-    measuredMean(completed.map((entry) => entry.nutrition?.[key] ?? null));
-  const meanTarget = (key: keyof DailyNutritionTarget) =>
-    measuredMean(completed.map((entry) => entry.target?.target[key] ?? null));
-  const proteinChecks = completed.flatMap(({ nutrition, target }) => {
+  const oldestMacroDay = addDays(today, -macroWindowDays);
+  const macroStart = oldestMacroDay < "0000-01-01" ? "0000-01-01" : oldestMacroDay;
+  const lastOlderDay = addDays(today, -days.length);
+  let macroDays: NutritionDay[] | null;
+  try {
+    const earlier =
+      lastOlderDay < macroStart ? [] : diary.listDailyNutrition(macroStart, lastOlderDay);
+    macroDays = [
+      ...earlier.map(({ day, nutrition, fiber }) => ({
+        nutrition,
+        fiber: fiber === null ? null : { grams: fiber.total, unknown: fiber.unknown },
+        target: diary.nutritionTargetAt(day),
+      })),
+      ...completed,
+    ];
+  } catch {
+    macroDays = null;
+  }
+  const macroSamples = macroDays ?? [];
+  const mean = (entries: readonly NutritionDay[], key: keyof Nutrients) =>
+    measuredMean(entries.map((entry) => entry.nutrition?.[key] ?? null));
+  const meanTarget = (entries: readonly NutritionDay[], key: keyof DailyNutritionTarget) =>
+    measuredMean(entries.map((entry) => entry.target?.target[key] ?? null));
+  const proteinChecks = macroSamples.flatMap(({ nutrition, target }) => {
     const grams = nutrition?.proteinG;
     return grams != null && target ? [grams >= target.target.proteinG] : [];
   });
@@ -162,19 +189,20 @@ export function progressSummary(
     latestWeight: latestWeightReadings(weights)[0] ?? null,
     completedDays: completed.length,
     calorieOverTargetDays: calorieChecks.length ? calorieChecks.filter(Boolean).length : null,
-    averageCalories: mean("kcal"),
+    averageCalories: mean(completed, "kcal"),
+    macroHistoryUnavailable: macroDays === null,
     averageMacros: {
-      proteinG: mean("proteinG"),
-      availableCarbohydratesG: mean("availableCarbohydratesG"),
-      fatG: mean("fatG"),
+      proteinG: mean(macroSamples, "proteinG"),
+      availableCarbohydratesG: mean(macroSamples, "availableCarbohydratesG"),
+      fatG: mean(macroSamples, "fatG"),
     },
     averageTargets: {
-      kcal: meanTarget("kcal"),
-      proteinG: meanTarget("proteinG"),
-      availableCarbohydratesG: meanTarget("availableCarbohydratesG"),
-      fatG: meanTarget("fatG"),
+      kcal: meanTarget(completed, "kcal"),
+      proteinG: meanTarget(macroSamples, "proteinG"),
+      availableCarbohydratesG: meanTarget(macroSamples, "availableCarbohydratesG"),
+      fatG: meanTarget(macroSamples, "fatG"),
     },
-    averageFiber: averageFiber(completed.map((entry) => entry.fiber)),
+    averageFiber: averageFiber(macroSamples.map((entry) => entry.fiber)),
     proteinTargetDays: proteinChecks.length,
     proteinHits: proteinChecks.filter(Boolean).length,
   };

@@ -54,6 +54,22 @@ export function fiberIntake(items: readonly Nutrients[]): FiberIntake | null {
   }
 }
 
+export function describeFiberAverage(intake: FiberIntake | null, locale: string, t: Strings) {
+  if (intake === null) return { amount: null, spoken: t.unavailable };
+  const incomplete = intake.unknown > 0;
+  let grams = intake.grams;
+  if (incomplete) {
+    // Truncate at the displayed precision so the label remains a lower bound.
+    grams = grams < 0.1 ? 0 : Number(String(grams).replace(/^(\d+\.\d)\d+$/, "$1"));
+  }
+  const amount = displayNumber(grams, locale, 1);
+  const measured = `${amount} g`;
+  return {
+    amount: incomplete ? `≥${amount}` : amount,
+    spoken: incomplete ? t.fibreAtLeast(measured) : measured,
+  };
+}
+
 function roundGrams(grams: number): number {
   return (
     roundNutritionForDisplay({

@@ -2,6 +2,7 @@ import { createDiaryItem, type Food, type Nutrients } from "@edo/core";
 import { expect, test } from "vitest";
 import {
   describeFiber,
+  describeFiberAverage,
   fiberIntake,
   fiberProgress,
   foodsWithoutFiber,
@@ -124,6 +125,19 @@ test("shows unknown totals as unavailable and names foods without fiber data onc
   );
 });
 
+test("reports incomplete fibre averages conservatively at display precision", () => {
+  expect(describeFiberAverage({ grams: 1.25, unknown: 1 }, "de-DE", de)).toEqual({
+    amount: "≥1,2",
+    spoken: "mindestens 1,2 g",
+  });
+  expect(describeFiberAverage({ grams: 1.25, unknown: 0 }, "en-GB", en)).toEqual({
+    amount: "1.3",
+    spoken: "1.3 g",
+  });
+  expect(describeFiberAverage({ grams: 1.2e-7, unknown: 1 }, "en-GB", en).amount).toBe("≥0");
+  expect(describeFiberAverage({ grams: 1.2, unknown: 1 }, "en-GB", en).amount).toBe("≥1.2");
+});
+
 test("averages the reported fiber of completed days and keeps today out", () => {
   const today = "2026-11-27";
   const fiberByDay: Record<string, (number | null)[]> = {
@@ -151,6 +165,7 @@ test("averages the reported fiber of completed days and keeps today out", () => 
         ];
       },
       listWeighIns: () => [],
+      listDailyNutrition: () => [],
       nutritionTargetAt: () => null,
     },
     today,
