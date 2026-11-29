@@ -40,7 +40,7 @@ export function SearchScreen({
   t,
   locale,
   language,
-  date,
+  subtitle,
   catalog,
   query,
   onQuery,
@@ -67,7 +67,7 @@ export function SearchScreen({
   t: Strings;
   locale: string;
   language: Language;
-  date: string;
+  subtitle: string;
   catalog: SQLiteDatabase | "error" | null;
   query: string;
   onQuery: (query: string) => void;
@@ -240,7 +240,7 @@ export function SearchScreen({
           <Text accessibilityRole="header" style={styles.title}>
             {t.addFood}
           </Text>
-          <Text style={styles.meta}>{date}</Text>
+          <Text style={[styles.meta, !largeText && local.centeredSubtitle]}>{subtitle}</Text>
         </View>
         {!largeText && <View style={local.headerSpacer} />}
       </View>
@@ -607,6 +607,7 @@ function FoodResults({
 
 const local = StyleSheet.create({
   title: { flex: 1, alignItems: "center", gap: 3 },
+  centeredSubtitle: { textAlign: "center" },
   largeTextTitle: { alignItems: "flex-start" },
   headerSpacer: { width: 44 },
   controls: { paddingHorizontal: 16, paddingTop: 12, gap: 12 },
