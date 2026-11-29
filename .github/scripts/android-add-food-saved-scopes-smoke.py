@@ -183,4 +183,17 @@ tap("Meine Lebensmittel")
 find(food, fragments=True)
 absence(recipe)
 capture("my-foods-320dp-de-200")
-print("320dp German 200% controls wrap within the screen. Both saved filters remain tappable after offline restart.")
+tap("Datenquellen")
+for attempt in range(5):
+    try:
+        find("CC BY 4.0", timeout=6)
+        break
+    except AssertionError:
+        if attempt == 4:
+            raise
+        adb("shell", "input", "swipe", "320", "1340", "320", "920", "350")
+capture("licenses-320dp-de-200")
+tap("Datenquelle ausblenden")
+find(food, fragments=True)
+absence(recipe)
+print("320dp German 200% controls wrap within the screen. Both saved filters remain tappable after offline restart. The final attribution link is reachable by scrolling, and closing Data sources restores My Foods.")
