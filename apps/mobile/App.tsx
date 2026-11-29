@@ -1,4 +1,5 @@
 import {
+  createDiaryItem,
   type DiaryItem,
   type Food,
   type FoodId,
@@ -33,6 +34,7 @@ import {
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { pruneArchiveExports } from "./src/archive-files";
 import { ArchiveScreen } from "./src/archive-screen";
+import { AssistedReviewFixture, fixtureUndoLabel } from "./src/assisted-review-fixture";
 import {
   foodForPackagedProduct,
   retainedProducts,
@@ -85,7 +87,7 @@ import { SyncBlockerNotice, SyncBlockerScreen } from "./src/sync-blocker-screen"
 import { syncBlockerNotice } from "./src/sync-blockers";
 import { TargetsScreen } from "./src/targets-screen";
 import { TodayScreen } from "./src/today";
-import { DetailHeader, Notice, showDay, styles } from "./src/ui";
+import { DetailHeader, Notice, PrimaryButton, showDay, styles } from "./src/ui";
 import { useDatabase } from "./src/use-database";
 import { WeighInScreen } from "./src/weigh-in";
 
@@ -110,6 +112,7 @@ type Route =
   | { kind: "save-meal-template"; day: string; templateId: string; options: MealTemplateOption[] }
   | { kind: "archive"; returnTo: SettingsParent }
   | { kind: "fddb-import"; returnTo: SettingsParent }
+  | ({ kind: "assisted-review-fixture"; mealId: string } & EntryTime)
   | ({ kind: "search" } & SearchContext)
   | ({ kind: "quick-kcal"; mealId: string } & SearchContext)
   | ({ kind: "barcode"; openCameraInitially?: true } & SearchContext & BarcodeCapture)
@@ -219,6 +222,7 @@ function DiaryApp({
   const [librarySort, setLibrarySort] = useState<FoodLibrarySort>("usage");
   const [savedWeightDay, setSavedWeightDay] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const [assistedUndo, setAssistedUndo] = useState<DiaryMeal | null>(null);
   const [feedback, setFeedback] = useState<{
     day: string;
     kind: "saved" | "updated" | "loggedMealTemplateSaved";
@@ -532,7 +536,19 @@ function DiaryApp({
           onLog={
             route.kind === "diary" && day > today
               ? undefined
-              : () => startFoodFlow("search", active)
+              : () => {
+                  if (active === "diary") {
+                    catalog.start();
+                    setFeedback(null);
+                    setRoute({
+                      ...entryTime(selectedDay, new Date()),
+                      kind: "assisted-review-fixture",
+                      mealId: connection.newId(),
+                    });
+                  } else {
+                    startFoodFlow("search", active);
+                  }
+                }
           }
           onTab={(tab) => {
             if (tab === active) return;
@@ -551,53 +567,98 @@ function DiaryApp({
   if (route.kind === "diary") {
     return homeTabs(
       "diary",
-      <TodayScreen
-        t={t}
-        locale={locale}
-        today={today}
-        lastDay={lastDay}
-        day={day}
-        week={week}
-        meals={meals}
-        target={selectedWeekDay?.target ?? null}
-        feedback={feedback?.day === day ? t[feedback.kind] : null}
-        syncNotice={syncNotice}
-        onDay={chooseDay}
-        onScan={
-          day <= today
-            ? () => {
-                packagedCache.start();
-                setFeedback(null);
-                setRoute({
-                  ...entryTime(selectedDay, new Date()),
-                  kind: "barcode",
-                  query: "",
-                  returnToTab: "diary",
-                  fromToday: true,
-                  openCameraInitially: true,
-                  state: { code: "", result: null },
-                });
-              }
-            : undefined
-        }
-        onEdit={(mealId, itemId) => {
-          const meal = meals?.find((entry) => entry.id === mealId);
-          const item = meal?.items.find((entry) => entry.id === itemId);
-          if (meal && item) {
-            setFeedback(null);
-            setRoute({ kind: "edit", day: meal.localDay, mealId, itemId, item });
+      <>
+        <TodayScreen
+          t={t}
+          locale={locale}
+          today={today}
+          lastDay={lastDay}
+          day={day}
+          week={week}
+          meals={meals}
+          target={selectedWeekDay?.target ?? null}
+          feedback={feedback?.day === day ? t[feedback.kind] : null}
+          syncNotice={syncNotice}
+          onDay={chooseDay}
+          onScan={
+            day <= today
+              ? () => {
+                  packagedCache.start();
+                  setFeedback(null);
+                  setRoute({
+                    ...entryTime(selectedDay, new Date()),
+                    kind: "barcode",
+                    query: "",
+                    returnToTab: "diary",
+                    fromToday: true,
+                    openCameraInitially: true,
+                    state: { code: "", result: null },
+                  });
+                }
+              : undefined
           }
+          onEdit={(mealId, itemId) => {
+            const meal = meals?.find((entry) => entry.id === mealId);
+            const item = meal?.items.find((entry) => entry.id === itemId);
+            if (meal && item) {
+              setFeedback(null);
+              setRoute({ kind: "edit", day: meal.localDay, mealId, itemId, item });
+            }
+          }}
+          onSaveMeal={(meal) =>
+            setRoute({
+              kind: "save-meal-template",
+              day: meal.localDay,
+              templateId: randomUUID(),
+              options: mealTemplateOptions(meal, meals ?? []),
+            })
+          }
+          onRetry={() => setRefresh((revision) => revision + 1)}
+        />
+        {assistedUndo?.localDay === day && (
+          <View style={styles.footer}>
+            <PrimaryButton
+              title={fixtureUndoLabel(language)}
+              onPress={() => {
+                const saved = diary.getMeal(assistedUndo.id);
+                if (JSON.stringify(saved) === JSON.stringify(assistedUndo)) {
+                  diary.deleteMeal(assistedUndo.id);
+                  setRefresh((value) => value + 1);
+                  setFeedback(null);
+                }
+                setAssistedUndo(null);
+              }}
+            />
+          </View>
+        )}
+      </>,
+    );
+  }
+
+  if (route.kind === "assisted-review-fixture") {
+    const selectedMeals = readMeals(diary, route.day);
+    return (
+      <AssistedReviewFixture
+        catalog={catalog.value === "error" ? "error" : (catalog.value?.db ?? null)}
+        language={language}
+        locale={locale}
+        date={showDay(route.day, locale, today)}
+        existing={selectedMeals ? totalNutrition(selectedMeals) : null}
+        onBack={goBack}
+        onSave={(items) => {
+          diary.saveMeal({
+            id: route.mealId,
+            localDay: route.day,
+            occurredAt: route.occurredAt,
+            utcOffsetMinutes: route.utcOffsetMinutes,
+            items: items.map(({ food, grams }, index) =>
+              createDiaryItem(`${route.mealId}-${index}`, food, { amount: grams, unit: "g" }),
+            ),
+          });
+          setAssistedUndo(diary.getMeal(route.mealId));
+          finishFoodEntry(route.day, "saved");
         }}
-        onSaveMeal={(meal) =>
-          setRoute({
-            kind: "save-meal-template",
-            day: meal.localDay,
-            templateId: randomUUID(),
-            options: mealTemplateOptions(meal, meals ?? []),
-          })
-        }
-        onRetry={() => setRefresh((revision) => revision + 1)}
-      />,
+      />
     );
   }
 
