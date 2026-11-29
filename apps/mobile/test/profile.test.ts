@@ -36,6 +36,7 @@ test("offers direct FDDB import only when the file picker is available", () => {
     t: strings.en,
     locale: "en-GB",
     target: null,
+    fiberGoal: null,
     onTargets: vi.fn(),
     onDiaryFiles: exportData,
   };
