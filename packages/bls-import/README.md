@@ -37,6 +37,13 @@ SQLite digest from the reviewed published manifest. The development server itsel
 on loopback. A physical device needs an HTTPS route that preserves the uncompressed
 response body and its `Content-Length`.
 
+Set `EXPO_PUBLIC_EDO_BLS_PREVIEW_MANIFEST_SHA256` to the SHA-256 of the exact reviewed
+published manifest bytes when the build must keep using that release as the active catalog
+changes. The phone verifies the immutable manifest and artifact before caching the catalog
+for that exact pair of digests. A previous preview installed with only the artifact pin is
+downloaded again if the build now pins its manifest. The preview server must still serve the
+manifest as a published release.
+
 Search opens the bundled catalog immediately when the approved preview is absent or damaged.
 The refresh runs in the background. Restart the app to use a successfully downloaded copy.
 The preview cache holds public catalog data and can be reclaimed by the device.
