@@ -1,8 +1,8 @@
-name: Android full-screen barcode camera verification
+name: Android compact scanner at large text verification
 
 on:
   push:
-    branches: [verify/native-barcode-camera-design]
+    branches: [verify/native-barcode-short-camera]
 
 permissions:
   contents: read
@@ -16,6 +16,16 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          fetch-depth: 8
+      - name: Check the exact scanner source
+        run: |
+          source=6095c5d48d1353de8ddfc8b8d585ab3708f580a4
+          echo "Scanner source: $source"
+          git diff --name-only "$source" HEAD
+          test "$(git diff --name-only "$source" HEAD)" = "$(printf '%s\n' \
+            .github/scripts/android-barcode-camera-design-smoke.py \
+            .github/workflows/barcode-camera-design-verification.yml \
+            apps/mobile/src/local-packaged-cache.ts)"
       - name: Prepare the Android emulator
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"

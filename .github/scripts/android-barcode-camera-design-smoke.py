@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import time
 from xml.etree import ElementTree
@@ -153,3 +154,36 @@ capture("scanner-immersive-de-320dp-150")
 tap("Nummer eingeben")
 wait_state("Produktbarcode", "focused", "true", widget=field)
 print("Verified the full-screen camera, torch reset, focused manual entry, offline cached barcode and German large text.")
+
+
+# Use actual landscape bounds at 2× density and the largest tested font scale.
+adb("shell", "am", "force-stop", APP)
+adb("shell", "wm", "size", "640x1280")
+adb("shell", "settings", "put", "system", "font_scale", "2.0")
+adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
+adb("shell", "wm", "user-rotation", "lock", "1")
+start()
+assert_offline()
+tap("Barcode scannen")
+find("Richte die Kamera auf den Barcode")
+wait_state("Taschenlampe", "enabled", "true")
+capture("scanner-landscape-de-320dp-200")
+screenshot = Path(os.environ["RUNNER_TEMP"], "edo-barcode-camera-design", "scanner-landscape-de-320dp-200.png")
+with screenshot.open("rb") as image:
+    image.seek(16)
+    width, height = struct.unpack(">II", image.read(8))
+assert width > height and height == 640, (width, height)
+guide = find("Richte die Kamera auf den Barcode")
+manual = find("Nummer eingeben", timeout=8)
+guide_box = tuple(map(int, re.findall(r"\d+", guide.attrib["bounds"])))
+manual_box = tuple(map(int, re.findall(r"\d+", manual.attrib["bounds"])))
+print(f"Compact scanner {width}×{height}px guide={guide_box} manual={manual_box}.")
+assert manual_box[2] - manual_box[0] >= 88 and manual_box[3] - manual_box[1] >= 88, manual_box
+assert guide_box[3] <= manual_box[1] and manual_box[3] < height, (guide_box, manual_box)
+tap("Taschenlampe")
+wait_state("Taschenlampe", "checked", "true")
+capture("scanner-landscape-de-torch-active")
+tap("Nummer eingeben")
+wait_state("Produktbarcode", "focused", "true", widget=field)
+capture("scanner-landscape-de-focused-manual")
+print("The 320dp-high German landscape scanner kept the aiming directions and 44dp manual fallback usable.")
