@@ -6,6 +6,8 @@ import { type ComponentRef, type ReactElement, useEffect, useRef, useState } fro
 import {
   Image,
   Keyboard,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   SectionList,
@@ -15,6 +17,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { openFoodFactsLicenseUrl } from "./barcode";
 import { BarcodeShortcut } from "./barcode-shortcut";
 import { SourceLink } from "./catalog-source-link";
@@ -101,6 +104,7 @@ export function SearchScreen({
     };
   }, []);
   const { width, fontScale } = useWindowDimensions();
+  const { top } = useSafeAreaInsets();
   const largeText = stackSearchContent(width, fontScale);
   const compactControls = largeText && keyboardVisible;
   // Leave enough room for the longest localized word alongside the icon.
@@ -228,7 +232,7 @@ export function SearchScreen({
     </ScrollView>
   );
 
-  return (
+  const content = (
     <>
       <View style={styles.header}>
         <IconButton label={t.back} glyph="×" onPress={onBack} />
@@ -382,6 +386,13 @@ export function SearchScreen({
         standaloneActions
       )}
     </>
+  );
+  return Platform.OS === "android" && largeText ? (
+    <KeyboardAvoidingView behavior="height" keyboardVerticalOffset={top} style={styles.stretch}>
+      {content}
+    </KeyboardAvoidingView>
+  ) : (
+    content
   );
 }
 
