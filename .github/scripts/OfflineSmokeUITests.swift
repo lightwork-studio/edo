@@ -104,15 +104,16 @@ final class OfflineSmokeUITests: XCTestCase {
 
     private func waitForFixture(_ reason: String, _ condition: ([String: Any]) -> Bool) {
         let deadline = Date().addingTimeInterval(timeout)
+        var lastStatus = "(no fixture response)"
         while Date() < deadline {
             if let response = request("/fixture-status"),
-               let state = try? JSONSerialization.jsonObject(with: response.data) as? [String: Any],
-               condition(state) {
-                return
+               let state = try? JSONSerialization.jsonObject(with: response.data) as? [String: Any] {
+                lastStatus = String(decoding: response.data, as: UTF8.self)
+                if condition(state) { return }
             }
             Thread.sleep(forTimeInterval: 0.3)
         }
-        XCTFail(reason)
+        XCTFail("\(reason). Last fixture status \(lastStatus)")
     }
 
     private func request(_ path: String, method: String = "GET") -> (status: Int, data: Data)? {

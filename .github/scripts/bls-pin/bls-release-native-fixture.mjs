@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:https";
@@ -71,8 +72,30 @@ if (command === "prepare") {
   let received = 0;
   let completed = false;
   let installed = false;
-  assert(seed, "The simulator cache directory is required");
-  const installedPath = join(seed, `${previous.manifestDigest}-${previous.artifactDigest}.sqlite`);
+  assert(seed, "The simulator device ID is required");
+
+  function cacheState() {
+    try {
+      const container = execFileSync(
+        "xcrun",
+        ["simctl", "get_app_container", seed, "studio.lightwork.edo", "data"],
+        { encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"] },
+      ).trim();
+      if (!container.startsWith("/")) throw new Error("Simulator container is unavailable");
+      const cache = join(container, "Library", "Caches");
+      const expected = `${previous.manifestDigest}-${previous.artifactDigest}.sqlite`;
+      const installedPath = join(cache, "edo-bls-preview", expected);
+      const phasePath = join(cache, "edo-bls-native-stage.json");
+      return {
+        committed: existsSync(installedPath) &&
+          sha256(readFileSync(installedPath)) === previous.artifactDigest,
+        native: existsSync(phasePath) ? JSON.parse(readFileSync(phasePath, "utf8")) : null,
+      };
+    } catch {
+      return { committed: false, native: null };
+    }
+  }
+
   function write(response, bytes, type) {
     response.writeHead(200, { "Content-Type": type, "Content-Length": bytes.length });
     response.end(bytes);
@@ -90,11 +113,12 @@ if (command === "prepare") {
       return;
     }
     if (path === "/fixture-status") {
-      if (completed && !installed && existsSync(installedPath)) {
-        installed = sha256(readFileSync(installedPath)) === previous.artifactDigest;
-        if (installed) log("verified-cache", path);
+      const { committed, native } = cacheState();
+      if (completed && !installed && committed) {
+        installed = true;
+        log("verified-cache", path);
       }
-      write(response, Buffer.from(JSON.stringify({ received, completed, installed })), "application/json");
+      write(response, Buffer.from(JSON.stringify({ received, completed, installed, native })), "application/json");
       return;
     }
     if (request.method === "POST" && path === "/fixture-allow-retry") {

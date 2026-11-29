@@ -22,7 +22,10 @@ jobs:
         run: |
           expected=3f313c740aee602e863ce199a43e88374e5a03b1
           git merge-base --is-ancestor "$expected" HEAD
-          git diff --exit-code "$expected" HEAD -- apps packages pnpm-lock.yaml .node-version
+          diagnostic=apps/mobile/src/bls-preview-update.ts
+          changed=$(git diff --name-only "$expected" HEAD -- apps packages pnpm-lock.yaml .node-version)
+          test "$changed" = "$diagnostic"
+          test "$(git rev-parse "HEAD:$diagnostic")" = fa4cc3bde328f0650b26a8cec586b8d59152da2b
           git log -1 --format='Verification checkout %H'
           echo "Integrated app source $expected"
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
@@ -89,6 +92,7 @@ jobs:
       - name: Compile the simulator app with the immutable preview pins
         env:
           EXPO_PUBLIC_EDO_CATALOG_ORIGIN: ''
+          EXPO_PUBLIC_EDO_BLS_INSTALL_TEST_PROBE: enabled
           EXPO_NO_DOTENV: "1"
         working-directory: apps/mobile/ios
         run: |
@@ -103,10 +107,8 @@ jobs:
           xcrun simctl install "$EDO_SIMULATOR" "$app"
           fixture="$RUNNER_TEMP/edo-bls-pin-fixture"
           xcrun simctl keychain "$EDO_SIMULATOR" add-root-cert "$fixture/root.pem"
-          container=$(xcrun simctl get_app_container "$EDO_SIMULATOR" studio.lightwork.edo data)
-          test -d "$container"
           node .github/scripts/bls-pin/bls-release-native-fixture.mjs serve "$fixture" \
-            "$container/Library/Caches/edo-bls-preview" > "$RUNNER_TEMP/edo-fixture.log" 2>&1 &
+            "$EDO_SIMULATOR" > "$RUNNER_TEMP/edo-fixture.log" 2>&1 &
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT
           curl -fsS --max-time 2 --retry 5 --retry-connrefused --retry-delay 1 \
@@ -125,6 +127,13 @@ jobs:
             ([.[] | select(.outcome=="complete-pinned-asset")] | length >= 1) and
             ([.[] | select(.outcome=="verified-cache")] | length == 1)
           ' "$fixture/requests.jsonl"
+      - name: Read the latest native phase from the simulator
+        if: always()
+        run: |
+          if [[ -z "${EDO_SIMULATOR:-}" ]]; then exit 0; fi
+          container=$(xcrun simctl get_app_container "$EDO_SIMULATOR" studio.lightwork.edo data) || exit 0
+          marker="$container/Library/Caches/edo-bls-native-stage.json"
+          if [[ -f "$marker" ]]; then jq . "$marker" > "$RUNNER_TEMP/edo-bls-native-stage.json"; fi
       - name: Keep the UI test report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -134,5 +143,6 @@ jobs:
             ${{ runner.temp }}/edo-offline.xcresult
             ${{ runner.temp }}/edo-bls-pin-fixture/requests.jsonl
             ${{ runner.temp }}/edo-fixture.log
+            ${{ runner.temp }}/edo-bls-native-stage.json
           if-no-files-found: ignore
           retention-days: 3

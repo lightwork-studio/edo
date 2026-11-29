@@ -19,6 +19,27 @@ const maxArtifactBytes = 8 * 1024 * 1024;
 const requestTimeoutMs = 15_000;
 const cacheDirectoryName = "edo-bls-preview";
 const stagedName = "pending.sqlite";
+let fixturePhase = "idle";
+
+// This marker is read by the test runner in its disposable simulator container.
+async function recordFixturePhase(phase: string, error?: unknown) {
+  if (process.env.EXPO_PUBLIC_EDO_BLS_INSTALL_TEST_PROBE !== "enabled") return;
+  const previous = fixturePhase;
+  fixturePhase = phase;
+  try {
+    const marker = new File(Paths.cache, "edo-bls-native-stage.json");
+    if (!marker.exists) marker.create();
+    await marker.write(
+      JSON.stringify({
+        phase,
+        previous,
+        error: typeof error === "undefined" ? null : String(error).slice(0, 200),
+      }),
+    );
+  } catch {
+    // The diagnostic marker must never affect catalog behavior.
+  }
+}
 
 interface PreviewConfig {
   origin: string;
@@ -178,6 +199,7 @@ export async function openBlsPreview(config: PreviewConfig) {
 
 async function installPreview(config: PreviewConfig) {
   const { origin, digest, manifestDigest } = config;
+  await recordFixturePhase("install-start");
   if (digest === bundleSha256 && !manifestDigest) return;
   const directory = new Directory(Paths.cache, cacheDirectoryName);
   const installedName = cacheFileName(config);
@@ -193,9 +215,17 @@ async function installPreview(config: PreviewConfig) {
     "application/json",
     maxManifestBytes,
   );
-  if (manifestDigest && (await sha256(manifestBytes)) !== manifestDigest) return;
+  await recordFixturePhase("manifest-download");
+  if (manifestDigest && (await sha256(manifestBytes)) !== manifestDigest) {
+    await recordFixturePhase("manifest-digest-mismatch");
+    return;
+  }
   const manifest = eligibleManifest(JSON.parse(new TextDecoder().decode(manifestBytes)), digest);
-  if (!manifest) return;
+  if (!manifest) {
+    await recordFixturePhase("manifest-ineligible");
+    return;
+  }
+  await recordFixturePhase("manifest-eligible");
 
   const artifact = await readBounded(
     `${endpoint}/artifacts/${digest}.sqlite`,
@@ -203,18 +233,22 @@ async function installPreview(config: PreviewConfig) {
     manifest.artifact.bytes,
     true,
   );
+  await recordFixturePhase("artifact-download");
   directory.create({ idempotent: true, intermediates: true });
   try {
     staged.create({ overwrite: false });
     await staged.write(artifact);
+    await recordFixturePhase("staged-write");
     const checked = await openCheckedCatalog(
       staged,
       digest,
       manifestDigest ? manifest.attribution.changes : undefined,
     );
     await checked.close();
+    await recordFixturePhase("staged-validated");
     if (installed.exists) installed.delete();
     await staged.move(installed, { overwrite: false });
+    await recordFixturePhase("cache-committed");
     for (const entry of directory.list()) {
       if (
         entry instanceof File &&
@@ -235,7 +269,8 @@ let currentRefresh: Promise<void> | undefined;
 
 export function refreshBlsPreview(config: PreviewConfig) {
   currentRefresh ??= installPreview(config)
-    .catch(() => {
+    .catch(async (error: unknown) => {
+      await recordFixturePhase("install-error", error);
       // Preview failure leaves the bundled catalog available in this session and on reopen.
     })
     .finally(() => {
