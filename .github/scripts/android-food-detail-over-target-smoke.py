@@ -92,12 +92,18 @@ def open_food(query, name, log="Log"):
 
 
 def reveal(label):
-    for _ in range(3):
+    for _ in range(5):
         try:
-            return find(label, fragments=True, timeout=6)
+            node = find(label, fragments=True, timeout=5)
         except AssertionError:
-            adb("shell", "input", "swipe", "385", "1080", "385", "680", "270")
-    return find(label, fragments=True, timeout=10)
+            pass
+        else:
+            left, top, right, bottom = map(int, re.findall(r"\d+", node.attrib["bounds"]))
+            if right > left and bottom > top + 8:
+                return node
+        adb("shell", "input", "swipe", "385", "1150", "385", "620", "300")
+    capture("target-not-in-visible-viewport")
+    raise AssertionError(f"Could not scroll {label!r} into visible bounds")
 
 
 adb("shell", "wm", "size", "780x1688")
@@ -134,6 +140,14 @@ unknown = find("Target 230 g.", fragments=True)
 if any(word in label for label in labels(unknown) for word in (" left.", " over.")):
     raise AssertionError("Unknown carbohydrates must not claim a remaining target balance")
 capture("food-detail-unknown-en")
+
+adb("shell", "am", "force-stop", APP)
+adb("shell", "settings", "put", "system", "font_scale", "1.18")
+start()
+assert_offline()
+tap_node(reveal("Edoproof Pizza, 100 g, 864 kcal"))
+reveal("Target 230 g. 42 g over.")
+capture("food-detail-inset-ring-spacing-en")
 
 adb("shell", "am", "force-stop", APP)
 adb("shell", "wm", "size", "720x1440")
