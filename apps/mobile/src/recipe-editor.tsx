@@ -126,7 +126,6 @@ export function RecipeEditor({
   const { width, fontScale } = useWindowDimensions();
   const textScale = Math.max(1, fontScale);
   const compact = width / textScale < 360;
-  const amountWidth = Math.ceil(44 * textScale);
   const [name, setName] = useState(current?.name ?? "");
   const [servingsText, setServingsText] = useState<string>();
   const [weightText, setWeightText] = useState<string>();
@@ -310,7 +309,7 @@ export function RecipeEditor({
                 language={language}
                 locale={locale}
                 compact={compact}
-                amountWidth={amountWidth}
+                textScale={textScale}
                 onChange={(changes) =>
                   setIngredients((items) =>
                     items.map((item) =>
@@ -417,7 +416,7 @@ function IngredientRow({
   language,
   locale,
   compact,
-  amountWidth,
+  textScale,
   onChange,
   onRemove,
 }: {
@@ -426,7 +425,7 @@ function IngredientRow({
   language: Language;
   locale: string;
   compact: boolean;
-  amountWidth: number;
+  textScale: number;
   onChange: (changes: PortionChanges) => void;
   onRemove: () => void;
 }) {
@@ -437,6 +436,8 @@ function IngredientRow({
   const words = copy[language];
   const units = ingredientUnits(draft);
   const unitName = (unit: Portion["unit"]) => (unit === "portion" ? t.portion : unit);
+  const amount = draft.amount ?? displayAmount(original.portion.amount, locale);
+  const amountWidth = Math.ceil(Math.max(44, amount.length * 9 + 8) * textScale);
   return (
     <View style={local.ingredient}>
       <View style={[local.ingredientLine, compact && local.ingredientLineCompact]}>
@@ -450,7 +451,7 @@ function IngredientRow({
           <TextInput
             accessibilityLabel={`${words.ingredientAmount(name)} (${unitName(unit)})`}
             inputMode="decimal"
-            value={draft.amount ?? displayAmount(original.portion.amount, locale)}
+            value={amount}
             onChangeText={(amount) => onChange({ amount })}
             selectTextOnFocus
             style={[local.amountInput, { width: amountWidth }]}
@@ -692,6 +693,7 @@ const local = StyleSheet.create({
     paddingHorizontal: 8,
   },
   amountInput: {
+    minWidth: 44,
     flexShrink: 1,
     minHeight: 44,
     textAlign: "right",
