@@ -27,6 +27,7 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Platform,
+  ScrollView,
   StatusBar,
   View,
 } from "react-native";
@@ -50,6 +51,7 @@ import { CustomFoodScreen } from "./src/custom-food-screen";
 import { diaryWeekDates } from "./src/diary-calendar";
 import {
   addDays,
+  currentDayEntryTime,
   diaryDayLimit,
   type EntryTime,
   entryTime,
@@ -115,6 +117,7 @@ type Route =
   | { kind: "weigh-in" }
   | { kind: "targets"; returnTo: SettingsParent }
   | { kind: "save-meal-template"; day: string; templateId: string; options: MealTemplateOption[] }
+  | ({ kind: "repeat-meal" } & EntryTime)
   | { kind: "archive"; returnTo: SettingsParent }
   | { kind: "fddb-import"; returnTo: SettingsParent }
   | ({ kind: "search" } & SearchContext)
@@ -335,6 +338,8 @@ function DiaryApp({
       } catch {
         // An unavailable recipe collection should leave custom foods usable.
       }
+    }
+    if (route.kind === "my-foods" || route.kind === "repeat-meal") {
       try {
         templates = diary.listMealTemplates();
       } catch {
@@ -364,6 +369,15 @@ function DiaryApp({
   const selectedWeekDay = week.find((entry) => entry?.day === day);
   const meals = selectedWeekDay?.meals ?? null;
   const todayRecentDay = recentShortcutDay(route.kind, day, today, meals !== null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Template writes and archive updates invalidate the presence check.
+  const canRepeatMeal = useMemo(() => {
+    if (todayRecentDay === null) return false;
+    try {
+      return diary.hasMealTemplates();
+    } catch {
+      return false;
+    }
+  }, [diary, refresh, todayRecentDay]);
   const recentSearchOpen = route.kind === "search" && route.recentOnly === true;
   // biome-ignore lint/correctness/useExhaustiveDependencies: A committed write or retry invalidates the SQLite read.
   const recentFoods = useMemo(() => {
@@ -548,6 +562,21 @@ function DiaryApp({
     setRoute(next);
   }
 
+  function logSavedMeal(template: SavedMealTemplate, time: EntryTime) {
+    const meal = mealFromTemplate(
+      template,
+      {
+        id: randomUUID(),
+        localDay: time.day,
+        occurredAt: time.occurredAt,
+        utcOffsetMinutes: time.utcOffsetMinutes,
+      },
+      randomUUID,
+    );
+    diary.saveMeal(meal);
+    finishFoodEntry(meal.localDay, "saved");
+  }
+
   function startFoodFlow(kind: "search" | "my-foods", returnToTab?: HomeTab) {
     catalog.start();
     packagedCache.start();
@@ -608,6 +637,16 @@ function DiaryApp({
           const context = { ...entryTime(null, new Date()), query: "" };
           setRoute({ ...newFoodSelection(context, food), kind: "add", fromTodayRecent: true });
         }}
+        onRepeatMeal={
+          canRepeatMeal
+            ? () => {
+                const current = currentDayEntryTime(day, new Date());
+                if (!current) return;
+                setFeedback(null);
+                setRoute({ ...current, kind: "repeat-meal" });
+              }
+            : undefined
+        }
         onDay={chooseDay}
         onScan={
           day <= today
@@ -644,6 +683,34 @@ function DiaryApp({
         }
         onRetry={() => setRefresh((revision) => revision + 1)}
       />,
+    );
+  }
+
+  if (route.kind === "repeat-meal") {
+    const { templates } = library;
+    return (
+      <>
+        <DetailHeader
+          title={t.repeatMeal}
+          subtitle={showDay(route.day, locale, today)}
+          back={t.back}
+          onBack={goBack}
+        />
+        <ScrollView contentContainerStyle={styles.content}>
+          {templates?.length === 0 ? (
+            <Notice text={t.libraryNoSavedMeals} />
+          ) : (
+            <SavedMealList
+              t={t}
+              locale={locale}
+              templates={templates}
+              showHeading={false}
+              onRetry={() => setRefresh((revision) => revision + 1)}
+              onLog={(template) => logSavedMeal(template, route)}
+            />
+          )}
+        </ScrollView>
+      </>
     );
   }
 
@@ -912,28 +979,12 @@ function DiaryApp({
               locale={locale}
               templates={listedTemplates}
               onRetry={() => setRefresh((revision) => revision + 1)}
-              onLog={(template) => {
-                const { day, occurredAt, utcOffsetMinutes } = foodLibraryEntryTime(
-                  route,
-                  route.fromFoodsTab === true,
-                  new Date(),
-                );
-                const meal = mealFromTemplate(
+              onLog={(template) =>
+                logSavedMeal(
                   template,
-                  {
-                    id: randomUUID(),
-                    localDay: day,
-                    occurredAt,
-                    utcOffsetMinutes,
-                  },
-                  randomUUID,
-                );
-                diary.saveMeal(meal);
-                setSelectedDay(meal.localDay === localDay(new Date()) ? null : meal.localDay);
-                setFeedback({ day: meal.localDay, kind: "saved" });
-                setRefresh((revision) => revision + 1);
-                setRoute({ kind: "diary" });
-              }}
+                  foodLibraryEntryTime(route, route.fromFoodsTab === true, new Date()),
+                )
+              }
             />
           )
         }

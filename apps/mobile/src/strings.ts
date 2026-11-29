@@ -101,6 +101,7 @@ export const strings = {
     favoriteCacheUnavailable: "Couldn’t load the packaged-food cache.",
     recipes: "Recipes",
     savedMeals: "Saved meals",
+    repeatMeal: "Repeat a meal",
     saveMealTemplate: "Save meal",
     saveMealAt: (time: string, food: string) =>
       food ? `Save meal at ${time}, ${food}` : `Save meal at ${time}`,
@@ -378,6 +379,7 @@ export const strings = {
     favoriteCacheUnavailable: "Der Produktcache konnte nicht geladen werden.",
     recipes: "Rezepte",
     savedMeals: "Gespeicherte Mahlzeiten",
+    repeatMeal: "Mahlzeit wiederholen",
     saveMealTemplate: "Mahlzeit speichern",
     saveMealAt: (time: string, food: string) =>
       food ? `Mahlzeit um ${time} speichern, ${food}` : `Mahlzeit um ${time} speichern`,

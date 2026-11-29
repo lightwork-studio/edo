@@ -52,6 +52,7 @@ export function TodayScreen({
   syncNotice,
   recentFoods,
   onRecentFood,
+  onRepeatMeal,
   onDay,
   onScan,
   onEdit,
@@ -71,6 +72,7 @@ export function TodayScreen({
   syncNotice: ReactNode;
   recentFoods?: readonly Food[];
   onRecentFood: (food: Food) => void;
+  onRepeatMeal?: () => void;
   onDay: (day: string) => void;
   onScan?: () => void;
   onEdit: (mealId: string, itemId: string) => void;
@@ -92,6 +94,7 @@ export function TodayScreen({
   const { width } = useWindowDimensions();
   const weekMinWidth = week.length * 44;
   const weekPadding = Math.min(12, Math.max(0, (width - weekMinWidth) / 2));
+  const suggestionMaxWidth = Math.max(44, width - 32);
   const duplicateRecentNames =
     recentFoods?.length === 2 && recentFoods[0]?.name === recentFoods[1]?.name;
   const recentSources = {
@@ -257,15 +260,28 @@ export function TodayScreen({
           )}
         </View>
       </DiaryTimeline>
-      {recentFoods?.length ? (
+      {onRepeatMeal || recentFoods?.length ? (
         <ScrollView
-          accessibilityLabel={t.searchRecent}
+          accessibilityLabel={onRepeatMeal ? undefined : t.searchRecent}
           horizontal
           showsHorizontalScrollIndicator={false}
           style={local.recentScroller}
           contentContainerStyle={local.recentFoods}
         >
-          {recentFoods.map((food) => {
+          {onRepeatMeal && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={onRepeatMeal}
+              style={({ pressed }) => [
+                local.recentFood,
+                { maxWidth: suggestionMaxWidth },
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={local.recentName}>{t.repeatMeal}</Text>
+            </Pressable>
+          )}
+          {recentFoods?.map((food) => {
             const label = duplicateRecentNames
               ? `${food.name} · ${recentSources[food.id.provider]}`
               : food.name;
@@ -278,7 +294,7 @@ export function TodayScreen({
                 onPress={() => onRecentFood(food)}
                 style={({ pressed }) => [
                   local.recentFood,
-                  { maxWidth: Math.max(44, width - 32) },
+                  { maxWidth: suggestionMaxWidth },
                   pressed && styles.pressed,
                 ]}
               >

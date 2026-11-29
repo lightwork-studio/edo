@@ -15,6 +15,7 @@ import {
 import { openDiary } from "@edo/storage";
 import { expect, test } from "vitest";
 import {
+  currentDayEntryTime,
   describeNutritionGoal,
   diaryDayLimit,
   entryTime,
@@ -75,6 +76,15 @@ test("captures primary Foods logging at selection and preserves an existing hist
     utcOffsetMinutes: -after.getTimezoneOffset() || 0,
   });
   expect(foodLibraryEntryTime(historical, false, after)).toEqual(historical);
+});
+
+test("captures the live date for a Today shortcut and ignores a stale screen after midnight", () => {
+  const before = new Date(2026, 10, 28, 23, 59);
+  const after = new Date(2026, 10, 29, 0, 1);
+  const opened = currentDayEntryTime("2026-11-28", before);
+  expect(opened).toEqual(entryTime(null, before));
+  expect(currentDayEntryTime("2026-11-28", after)).toBeNull();
+  expect(currentDayEntryTime("2026-11-29", after)).toEqual(entryTime(null, after));
 });
 
 test("keeps goal progress bounded and formats the original ratio without double rounding", () => {
