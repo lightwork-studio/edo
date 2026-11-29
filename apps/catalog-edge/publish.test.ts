@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -8,11 +8,120 @@ import { refreshOpenFoodFactsDeltas } from "../../packages/off-import/src/delta.
 import { publishOpenFoodFactsCatalog } from "../../packages/off-import/src/index.ts";
 import { openFoodFactsCatalog } from "../../packages/off-import/src/manifest.ts";
 import { publishCatalogToR2, refreshPublishedOpenFoodFacts } from "./publish.ts";
+import { readCatalogState } from "./state.ts";
 import { type CatalogEnvironment, createCatalogWorker } from "./worker.ts";
 
 // Each request runs in a cold isolate without an edge cache, so it reads R2 again.
 const serve = (request: Request, env: CatalogEnvironment) =>
   createCatalogWorker({ cache: () => null }).fetch(request, env);
+
+test("rejects a stale R2 publication after two restores reactivate the original release", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "edo-r2-reactivation-test-"));
+  try {
+    const provider = openFoodFactsCatalog.provider;
+    const active = `${provider}/state.json`;
+    const objects = new Map<string, Buffer>();
+    const etag = (data: Buffer) => `"${createHash("md5").update(data).digest("hex")}"`;
+    const precondition = () =>
+      Object.assign(new Error("PreconditionFailed"), { stderr: "(PreconditionFailed)" });
+    const r2: Parameters<typeof publishCatalogToR2>[0] = async (operation, key, ...args) => {
+      if (operation === "get-object") {
+        const object = objects.get(key);
+        if (!object || !args[0]) throw new Error("Missing fixture object");
+        await writeFile(args[0], object);
+        return { ETag: etag(object) };
+      }
+      expect(operation).toBe("put-object");
+      const [condition, observed, flag, path] = args;
+      expect(flag).toBe("--body");
+      if (!path) throw new Error("Missing fixture upload");
+      const body = await readFile(path);
+      const object = objects.get(key);
+      if (condition === "--if-match") {
+        if (!object || observed !== etag(object)) throw precondition();
+      } else {
+        expect([condition, observed]).toEqual(["--if-none-match", "*"]);
+        if (object) throw precondition();
+      }
+      objects.set(key, body);
+      return { ETag: etag(body) };
+    };
+    async function fixture(name: string, code: string) {
+      const root = join(directory, name);
+      await mkdir(root);
+      const inputPath = join(root, "source.jsonl.gz");
+      await writeFile(
+        inputPath,
+        gzipSync(JSON.stringify({ code, countries_tags: ["en:germany"], product_name: name })),
+      );
+      await publishOpenFoodFactsCatalog({ root, release: name, inputPath });
+      const raw = await readFile(join(root, provider, "active.json"));
+      return { root, sha: createHash("sha256").update(raw).digest("hex") };
+    }
+    function current() {
+      const raw = objects.get(active);
+      if (!raw) throw new Error("Missing fixture state");
+      return { etag: etag(raw), state: readCatalogState(JSON.parse(raw.toString("utf8"))) };
+    }
+    async function publish(
+      root: string,
+      observed: ReturnType<typeof current> | undefined,
+      transport = r2,
+    ) {
+      const scratch = await mkdtemp(join(directory, "publisher-"));
+      return publishCatalogToR2(transport, root, provider, observed, scratch);
+    }
+
+    const first = await fixture("First fixture", "10000000");
+    const second = await fixture("Second fixture", "10000001");
+    const pending = await fixture("Pending fixture", "10000002");
+    await publish(first.root, undefined);
+    await publish(second.root, current());
+    await publish(first.root, current());
+    const selected = current();
+    expect(selected.state.active).toBe(first.sha);
+
+    const intervening: typeof r2 = async (operation, key, ...args) => {
+      if (operation === "put-object" && key === active) {
+        expect(args.slice(0, 2)).toEqual(["--if-match", selected.etag]);
+        await publish(second.root, current());
+        expect(current().state.active).toBe(second.sha);
+        await publish(first.root, current());
+        expect(current().state).toEqual(selected.state);
+      }
+      return r2(operation, key, ...args);
+    };
+    await expect(publish(pending.root, selected, intervening)).rejects.toThrow(
+      "PreconditionFailed",
+    );
+    expect(current().state).toEqual(selected.state);
+    expect(current().etag).not.toBe(selected.etag);
+
+    const path = `${provider}/releases/${pending.sha}.json`;
+    expect(objects.has(path)).toBe(true);
+    const env: CatalogEnvironment = {
+      CATALOG_LIMITER: { limit: async () => ({ success: true }) },
+      CATALOGS: {
+        async get(key) {
+          const object = objects.get(key);
+          if (!object) return null;
+          const asResponse = () => new Response(new Uint8Array(object));
+          return {
+            size: object.byteLength,
+            body: asResponse().body as ReadableStream,
+            arrayBuffer: () => asResponse().arrayBuffer(),
+          };
+        },
+      },
+    };
+    const request = () => new Request(`https://edo.timweb.app/catalog-preview/${path}`);
+    expect((await serve(request(), env)).status).toBe(404);
+    expect(await publish(pending.root, current())).toBe(pending.sha);
+    expect((await serve(request(), env)).status).toBe(200);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 20_000);
 
 test("publishes and verifies catalog objects before the conditional active write", async () => {
   const root = await mkdtemp(join(tmpdir(), "edo-r2-publish-test-"));
