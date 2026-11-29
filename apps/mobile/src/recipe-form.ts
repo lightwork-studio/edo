@@ -92,6 +92,19 @@ export function moveRecipeIngredient(
   return moved;
 }
 
+export function ingredientDeleteReveal(revealed: boolean, dx: number, dy: number): boolean {
+  const distance = Math.abs(dx);
+  if (
+    !Number.isFinite(distance) ||
+    !Number.isFinite(dy) ||
+    distance < 40 ||
+    distance <= Math.abs(dy) * 1.5
+  ) {
+    return revealed;
+  }
+  return dx < 0;
+}
+
 export function newRecipeIngredient(id: string, food: Food): IngredientDraft {
   const portion = defaultFoodPortion(food);
   return { original: createDiaryItem(id, food, portion), unit: portion.unit };

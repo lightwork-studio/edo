@@ -20,6 +20,7 @@ import {
   type IngredientDraft,
   type IngredientLayout,
   type IngredientScrollFrame,
+  ingredientDeleteReveal,
   ingredientDragBounds,
   ingredientDropIndex,
   ingredientEdgeScroll,
@@ -59,6 +60,8 @@ const copy = {
     close: "Close ingredient search",
     search: "Search ingredients",
     remove: (name: string) => `Remove ${name}`,
+    deleteIngredient: "Delete",
+    deleteIngredientLabel: (name: string) => `Delete ${name}`,
     reorder: (name: string) => `Reorder ${name}`,
     position: (position: number, total: number) => `${position} of ${total}`,
     moveUp: "Move up",
@@ -89,6 +92,8 @@ const copy = {
     close: "Zutatensuche schließen",
     search: "Zutaten suchen",
     remove: (name: string) => `${name} entfernen`,
+    deleteIngredient: "Löschen",
+    deleteIngredientLabel: (name: string) => `${name} löschen`,
     reorder: (name: string) => `${name} verschieben`,
     position: (position: number, total: number) => `${position} von ${total}`,
     moveUp: "Nach oben",
@@ -109,6 +114,7 @@ const copy = {
 
 type RecipeCopy = (typeof copy)[Language];
 type PortionChanges = Partial<Pick<IngredientDraft, "amount" | "unit">>;
+const swipeDeleteWidth = 86;
 type IngredientReorder = {
   index: number;
   total: number;
@@ -170,6 +176,7 @@ export function RecipeEditor({
   const [saveFailed, setSaveFailed] = useState(false);
   const [addFailed, setAddFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [deleteRevealed, setDeleteRevealed] = useState<string | null>(null);
   const [dragged, setDragged] = useState<string>();
   const [dragOffset] = useState(() => new Animated.Value(0));
   const layouts = useRef(new Map<string, IngredientLayout>());
@@ -302,6 +309,7 @@ export function RecipeEditor({
       startOffset: scrollFrame.current.offset,
       ...ingredientDragBounds(row, start, end),
     };
+    setDeleteRevealed(null);
     setDragged(id);
     return true;
   }
@@ -448,6 +456,10 @@ export function RecipeEditor({
                     }
                     language={language}
                     locale={locale}
+                    deleteRevealed={deleteRevealed === id}
+                    onDeleteReveal={(revealed) =>
+                      setDeleteRevealed((active) => (revealed ? id : active === id ? null : active))
+                    }
                     reorder={
                       ingredients.length > 1
                         ? {
@@ -476,6 +488,7 @@ export function RecipeEditor({
                     }
                     onRemove={() => {
                       layouts.current.delete(id);
+                      setDeleteRevealed((active) => (active === id ? null : active));
                       setIngredients((items) => items.filter((item) => item.original.id !== id));
                     }}
                   />
@@ -573,6 +586,8 @@ function IngredientRow({
   kcal,
   language,
   locale,
+  deleteRevealed,
+  onDeleteReveal,
   reorder,
   onChange,
   onRemove,
@@ -581,11 +596,14 @@ function IngredientRow({
   kcal: number | null;
   language: Language;
   locale: string;
+  deleteRevealed: boolean;
+  onDeleteReveal: (revealed: boolean) => void;
   reorder?: IngredientReorder;
   onChange: (changes: PortionChanges) => void;
   onRemove: () => void;
 }) {
   const [unitOpen, setUnitOpen] = useState(false);
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const { original, unit } = draft;
   const name = original.food.name;
   const t = strings[language];
@@ -601,101 +619,136 @@ function IngredientRow({
       ]
     : [];
   return (
-    <View style={local.ingredient}>
-      <View style={local.ingredientLine}>
-        <View style={local.ingredientIdentity}>
-          {reorder && (
-            <View
-              accessible
-              accessibilityRole="adjustable"
-              accessibilityLabel={words.reorder(name)}
-              accessibilityValue={{
-                min: 1,
-                max: reorder.total,
-                now: reorder.index + 1,
-                text: words.position(reorder.index + 1, reorder.total),
-              }}
-              accessibilityActions={actions}
-              onAccessibilityAction={({ nativeEvent: { actionName } }) => {
-                if (actionName === "decrement") reorder.step(-1);
-                if (actionName === "increment") reorder.step(1);
-              }}
-              onStartShouldSetResponder={({ nativeEvent }) => nativeEvent.touches.length === 1}
-              onResponderGrant={({ nativeEvent: { pageY } }) => reorder.start(pageY)}
-              onResponderMove={({ nativeEvent: { touches, pageY } }) => {
-                if (touches.length === 1) reorder.move(pageY);
-                else reorder.end();
-              }}
-              onResponderRelease={({ nativeEvent: { pageY } }) => reorder.end(pageY)}
-              onResponderTerminationRequest={() => false}
-              onResponderTerminate={() => reorder.end()}
-              style={local.ingredientHandle}
-            >
-              <Text
-                accessibilityElementsHidden
-                importantForAccessibility="no"
-                allowFontScaling={false}
-                style={local.grip}
-              >
-                ⋮⋮
-              </Text>
-            </View>
-          )}
-          <View style={styles.stretch}>
-            <Text style={styles.body}>{name}</Text>
-            {original.food.id.provider === "open-food-facts" && (
-              <Text style={styles.meta}>{t.openFoodFactsCredit}</Text>
-            )}
-          </View>
-        </View>
-        <View style={local.ingredientControls}>
-          <View style={local.amount}>
-            <TextInput
-              accessibilityLabel={`${words.ingredientAmount(name)} (${unitName(unit)})`}
-              inputMode="decimal"
-              value={draft.amount ?? displayAmount(original.portion.amount, locale)}
-              onChangeText={(amount) => onChange({ amount })}
-              selectTextOnFocus
-              style={local.amountInput}
-            />
-            {units.length === 1 ? (
-              <Text style={styles.meta}>{unitName(unit)}</Text>
-            ) : (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ expanded: unitOpen }}
-                accessibilityLabel={`${words.unit(name)}, ${unitName(unit)}`}
-                onPress={() => setUnitOpen(!unitOpen)}
-                style={local.unit}
-              >
-                <Text style={styles.actionText}>{unitName(unit)} ⌄</Text>
-              </Pressable>
-            )}
-          </View>
-          <Text style={[styles.meta, styles.numbers]}>{nutrientValue(kcal, locale, "kcal")}</Text>
-          <IconButton label={words.remove(name)} glyph="×" onPress={onRemove} />
-        </View>
-      </View>
-      {unitOpen && (
-        <View style={local.units}>
-          {units.map((choice) => (
-            <Pressable
-              key={choice}
-              accessibilityRole="button"
-              accessibilityState={{ selected: unit === choice }}
-              onPress={() => {
-                onChange(ingredientUnitChange(draft, choice));
-                setUnitOpen(false);
-              }}
-              style={[local.unitOption, unit === choice && local.selected]}
-            >
-              <Text style={unit === choice ? styles.actionText : styles.body}>
-                {unitName(choice)}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
+    <View style={local.ingredientSwipe}>
+      {deleteRevealed && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={words.deleteIngredientLabel(name)}
+          onPress={onRemove}
+          style={({ pressed }) => [local.swipeDelete, pressed && styles.pressed]}
+        >
+          <Text style={local.swipeDeleteText}>{words.deleteIngredient}</Text>
+        </Pressable>
       )}
+      <View style={[local.ingredient, deleteRevealed && local.ingredientRevealed]}>
+        <View style={local.ingredientLine}>
+          <View style={local.ingredientIdentity}>
+            {reorder && (
+              <View
+                accessible
+                accessibilityRole="adjustable"
+                accessibilityLabel={words.reorder(name)}
+                accessibilityValue={{
+                  min: 1,
+                  max: reorder.total,
+                  now: reorder.index + 1,
+                  text: words.position(reorder.index + 1, reorder.total),
+                }}
+                accessibilityActions={actions}
+                onAccessibilityAction={({ nativeEvent: { actionName } }) => {
+                  if (actionName === "decrement") reorder.step(-1);
+                  if (actionName === "increment") reorder.step(1);
+                }}
+                onStartShouldSetResponder={({ nativeEvent }) => nativeEvent.touches.length === 1}
+                onResponderGrant={({ nativeEvent: { pageY } }) => reorder.start(pageY)}
+                onResponderMove={({ nativeEvent: { touches, pageY } }) => {
+                  if (touches.length === 1) reorder.move(pageY);
+                  else reorder.end();
+                }}
+                onResponderRelease={({ nativeEvent: { pageY } }) => reorder.end(pageY)}
+                onResponderTerminationRequest={() => false}
+                onResponderTerminate={() => reorder.end()}
+                style={local.ingredientHandle}
+              >
+                <Text
+                  accessibilityElementsHidden
+                  importantForAccessibility="no"
+                  allowFontScaling={false}
+                  style={local.grip}
+                >
+                  ⋮⋮
+                </Text>
+              </View>
+            )}
+            <View
+              onTouchStart={({ nativeEvent: { pageX, pageY, touches } }) => {
+                swipeStart.current = touches.length === 1 ? { x: pageX, y: pageY } : null;
+              }}
+              onTouchCancel={() => {
+                swipeStart.current = null;
+              }}
+              onTouchEnd={({ nativeEvent: { pageX, pageY, touches } }) => {
+                const origin = swipeStart.current;
+                swipeStart.current = null;
+                if (!origin || touches.length !== 0) return;
+                const revealed = ingredientDeleteReveal(
+                  deleteRevealed,
+                  pageX - origin.x,
+                  pageY - origin.y,
+                );
+                if (revealed !== deleteRevealed) onDeleteReveal(revealed);
+              }}
+              style={styles.stretch}
+            >
+              <Text style={styles.body}>{name}</Text>
+              {original.food.id.provider === "open-food-facts" && (
+                <Text style={styles.meta}>{t.openFoodFactsCredit}</Text>
+              )}
+            </View>
+          </View>
+          <View style={local.ingredientControls}>
+            <View style={local.amount}>
+              <TextInput
+                accessibilityLabel={`${words.ingredientAmount(name)} (${unitName(unit)})`}
+                inputMode="decimal"
+                value={draft.amount ?? displayAmount(original.portion.amount, locale)}
+                onChangeText={(amount) => onChange({ amount })}
+                selectTextOnFocus
+                style={local.amountInput}
+              />
+              {units.length === 1 ? (
+                <Text style={styles.meta}>{unitName(unit)}</Text>
+              ) : (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: unitOpen }}
+                  accessibilityLabel={`${words.unit(name)}, ${unitName(unit)}`}
+                  onPress={() => setUnitOpen(!unitOpen)}
+                  style={local.unit}
+                >
+                  <Text style={styles.actionText}>{unitName(unit)} ⌄</Text>
+                </Pressable>
+              )}
+            </View>
+            <Text style={[styles.meta, styles.numbers]}>{nutrientValue(kcal, locale, "kcal")}</Text>
+            {deleteRevealed ? (
+              <View style={local.removePlaceholder} />
+            ) : (
+              <IconButton label={words.remove(name)} glyph="×" onPress={onRemove} />
+            )}
+          </View>
+        </View>
+        {unitOpen && (
+          <View style={local.units}>
+            {units.map((choice) => (
+              <Pressable
+                key={choice}
+                accessibilityRole="button"
+                accessibilityState={{ selected: unit === choice }}
+                onPress={() => {
+                  onChange(ingredientUnitChange(draft, choice));
+                  setUnitOpen(false);
+                }}
+                style={[local.unitOption, unit === choice && local.selected]}
+              >
+                <Text style={unit === choice ? styles.actionText : styles.body}>
+                  {unitName(choice)}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
+      </View>
     </View>
   );
 }
@@ -876,6 +929,23 @@ const local = StyleSheet.create({
   macro: { alignItems: "center", gap: 2 },
   ingredients: { backgroundColor: colors.surface, borderRadius: 16 },
   draggedIngredient: { backgroundColor: colors.field, zIndex: 1 },
+  ingredientSwipe: { overflow: "hidden" },
+  ingredientRevealed: {
+    transform: [{ translateX: -swipeDeleteWidth }],
+    backgroundColor: colors.surface,
+  },
+  swipeDelete: {
+    position: "absolute",
+    right: 0,
+    top: 0,
+    bottom: 0,
+    width: swipeDeleteWidth,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#C9433F",
+  },
+  swipeDeleteText: { color: "#FFFFFF", textAlign: "center", fontSize: 13, fontWeight: "700" },
+  removePlaceholder: { width: 44, height: 44 },
   ingredient: {
     paddingHorizontal: 8,
     borderBottomColor: colors.border,

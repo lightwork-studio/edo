@@ -4,6 +4,7 @@ import { openDiary, openPackagedFoodCache, type SqliteConnection } from "@edo/st
 import { expect, it } from "vitest";
 import { searchCachedPackagedFoods } from "../src/packaged-food-search.ts";
 import {
+  ingredientDeleteReveal,
   ingredientDragBounds,
   ingredientDropIndex,
   ingredientEdgeScroll,
@@ -141,6 +142,15 @@ function sqliteConnection(db: DatabaseSync): SqliteConnection {
     all: (sql, ...parameters) => db.prepare(sql).all(...parameters),
   };
 }
+
+it("reveals draft ingredient deletion only after a deliberate horizontal swipe", () => {
+  expect(ingredientDeleteReveal(false, -80, 12)).toBe(true);
+  expect(ingredientDeleteReveal(false, -39, 0)).toBe(false);
+  expect(ingredientDeleteReveal(false, -70, 60)).toBe(false);
+  expect(ingredientDeleteReveal(true, 70, 5)).toBe(false);
+  expect(ingredientDeleteReveal(true, 0, 100)).toBe(true);
+  expect(ingredientDeleteReveal(true, Number.NaN, 0)).toBe(true);
+});
 
 it("can drag past uneven endpoint centers and scroll within the actual viewport bounds", () => {
   const first = { y: 0, height: 96 };
