@@ -47,6 +47,7 @@ export function SearchScreen({
   onScopeChange,
   onRecentRetry,
   packagedCache,
+  onPackagedCacheRetry,
   onBarcode,
   onMyFoods,
   onCreateFood,
@@ -73,6 +74,7 @@ export function SearchScreen({
   onScopeChange: (scope: FoodSearchScope) => void;
   onRecentRetry: () => void;
   packagedCache: PackagedFoodCache | null;
+  onPackagedCacheRetry?: () => void;
   onBarcode: () => void;
   onMyFoods: () => void;
   onCreateFood: () => void;
@@ -289,6 +291,12 @@ export function SearchScreen({
             <Notice
               text={t.searchPersonalError}
               action={{ label: t.retry, onPress: onPersonalFoodRetry }}
+            />
+          )}
+          {onPackagedCacheRetry && (
+            <Notice
+              text={t.favoriteCacheUnavailable}
+              action={{ label: t.retry, onPress: onPackagedCacheRetry }}
             />
           )}
           {catalog === null && <Notice text={t.loading} pending />}
