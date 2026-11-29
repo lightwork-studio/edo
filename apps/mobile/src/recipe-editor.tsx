@@ -21,6 +21,7 @@ import {
   type IngredientLayout,
   type IngredientScrollFrame,
   ingredientDragBounds,
+  ingredientDragHasMoved,
   ingredientDropIndex,
   ingredientEdgeScroll,
   ingredientUnitChange,
@@ -128,6 +129,7 @@ type IngredientDrag = {
 };
 
 function dragDisplacement(drag: IngredientDrag, frame: IngredientScrollFrame) {
+  if (!ingredientDragHasMoved(drag.startY, drag.pointerY)) return 0;
   const distance = drag.pointerY - drag.startY + frame.offset - drag.startOffset;
   return Math.max(drag.min, Math.min(drag.max, distance));
 }
@@ -190,7 +192,7 @@ export function RecipeEditor({
       const active = drag.current;
       if (!active) return;
       const frame = scrollFrame.current;
-      const next = ingredientEdgeScroll(frame, active.pointerY);
+      const next = ingredientEdgeScroll(frame, active.startY, active.pointerY);
       if (next !== frame.offset) editorScroll.current?.scrollTo({ y: next, animated: false });
     }, 40);
     return () => clearInterval(timer);
@@ -320,7 +322,11 @@ export function RecipeEditor({
     drag.current = null;
     dragOffset.setValue(0);
     setDragged(undefined);
-    if (pageY !== undefined && Number.isFinite(pageY)) {
+    if (
+      pageY !== undefined &&
+      Number.isFinite(pageY) &&
+      ingredientDragHasMoved(active.startY, pageY)
+    ) {
       active.pointerY = pageY;
       const distance = dragDisplacement(active, scrollFrame.current);
       const target = ingredientDropIndex(ingredients, layouts.current, id, distance);
