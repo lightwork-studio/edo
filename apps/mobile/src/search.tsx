@@ -519,7 +519,7 @@ function FoodResults({
       sections={sections}
       keyExtractor={(food) => foodKey(food.id)}
       keyboardShouldPersistTaps="handled"
-      keyboardDismissMode="on-drag"
+      keyboardDismissMode={stacked ? "none" : "on-drag"}
       stickySectionHeadersEnabled={false}
       contentContainerStyle={local.results}
       ListHeaderComponent={notices}
