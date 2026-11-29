@@ -94,8 +94,10 @@ repository inactivity. Re-enable the workflow and dispatch it on the current `ma
 
 The nightly run log identifies the source release and time, active manifest digest, and
 artifact digest. A changed run records `activationConfirmedAt` after the conditional R2
-write returns successfully. An unchanged run reports the same source metadata with a null
-confirmation time. A previously recorded confirmation remains the reference for that activation.
+write returns successfully. An unchanged run checks that the publication ETag still matches the
+release it read and reports the source metadata with a null confirmation time. A previously
+recorded confirmation remains the reference for that activation. If the publication changed while
+the job was running, retry from the current active release after reviewing the intervening change.
 
 Check the published Open Food Facts source independently of GitHub Actions from the repo root.
 The command reads the public manifest and exits nonzero when the source is stale, the timestamp

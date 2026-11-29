@@ -308,6 +308,12 @@ export async function refreshPublishedOpenFoodFacts(r2: R2, scratch: string, fet
   if (result.status === "published") {
     release = await publishCatalogToR2(r2, localRoot, off, current, scratch);
     activationConfirmedAt = new Date().toISOString();
+  } else {
+    const { ETag } = await r2("head-object", `${off}/state.json`);
+    if (ETag !== current.etag)
+      throw new Error(
+        "Catalog activation changed during the refresh; retry from the active release",
+      );
   }
   return {
     status: result.status,

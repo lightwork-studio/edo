@@ -341,6 +341,11 @@ test("reports a nightly activation only after its conditional R2 write", async (
       ...args
     ) => {
       const saved = objects.get(key);
+      if (operation === "head-object") {
+        expect(key).toBe(activeKey);
+        if (!saved) throw new Error("Test object is missing");
+        return { ETag: etag(saved) };
+      }
       if (operation === "get-object") {
         if (!saved || !args[0]) throw new Error("Test object is missing");
         await writeFile(args[0], saved);
@@ -370,10 +375,13 @@ test("reports a nightly activation only after its conditional R2 write", async (
     const initialState = objects.get(activeKey);
     latestStateWrite = null;
     let index = firstWindow;
-    const checkNightly = async () => {
+    const checkNightly = async (beforeIndex?: () => Promise<void>) => {
       const scratch = await mkdtemp(join(root, "nightly-"));
       return refreshPublishedOpenFoodFacts(fakeR2, scratch, async (input) => {
-        if (input === openFoodFactsCatalog.deltaIndexUrl) return new Response(index);
+        if (input === openFoodFactsCatalog.deltaIndexUrl) {
+          await beforeIndex?.();
+          return new Response(index);
+        }
         expect(new URL(String(input)).pathname.endsWith(`/${nextWindow}`)).toBe(true);
         return new Response(new Uint8Array(product("Updated fixture", initial + 30)));
       });
@@ -420,6 +428,23 @@ test("reports a nightly activation only after its conditional R2 write", async (
       activationConfirmedAt: null,
     });
     expect(latestStateWrite).toBeNull();
+
+    await expect(
+      checkNightly(async () => {
+        const observed = etag(objects.get(activeKey));
+        if (!observed) throw new Error("Missing fixture ETag");
+        const scratch = await mkdtemp(join(root, "restore-"));
+        const restored = await publishCatalogToR2(
+          fakeR2,
+          root,
+          "open-food-facts",
+          { etag: observed, state: readCatalogState(state) },
+          scratch,
+        );
+        expect(restored).toBe(initialRelease);
+      }),
+    ).rejects.toThrow("Catalog activation changed during the refresh");
+    expect(JSON.parse(objects.get(activeKey)?.toString("utf8") ?? "").active).toBe(initialRelease);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
