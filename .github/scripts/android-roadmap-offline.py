@@ -61,11 +61,33 @@ def tap(label, **options):
     tap_node(find(label, **options))
 
 
-def assert_offline():
+def radio_state():
     airplane = adb("shell", "settings", "get", "global", "airplane_mode_on")
     wifi = adb("shell", "cmd", "wifi", "status").splitlines()[0]
+    return airplane, wifi
+
+
+def assert_offline():
+    airplane, wifi = radio_state()
     if airplane != "1" or wifi != "Wifi is disabled":
         raise AssertionError(f"Expected offline radios. Airplane mode: {airplane!r}. {wifi}.")
+
+
+def establish_offline_state():
+    adb("shell", "cmd", "connectivity", "airplane-mode", "enable")
+    adb("shell", "svc", "data", "disable")
+    deadline = time.monotonic() + 25
+    stable = 0
+    while time.monotonic() < deadline:
+        if radio_state() == ("1", "Wifi is disabled"):
+            stable += 1
+            if stable == 3:
+                return
+        else:
+            stable = 0
+            adb("shell", "cmd", "wifi", "set-wifi-enabled", "disabled")
+        time.sleep(1)
+    raise AssertionError(f"Android radios did not settle offline. Last state: {radio_state()!r}")
 
 
 def open_diary():
@@ -135,6 +157,10 @@ def main():
     adb("shell", "wm", "size", "780x1688")
     adb("shell", "wm", "density", "320")
     adb("shell", "cmd", "locale", "set-app-locales", APP, "--user", "0", "--locales", "en-US")
+    establish_offline_state()
+    (output / "radios-before-launch.txt").write_text(
+        adb("shell", "cmd", "wifi", "status") + "\n"
+    )
     open_diary()
     print("Release app launched in airplane mode with Wi-Fi off.")
     check_lookup(logged)

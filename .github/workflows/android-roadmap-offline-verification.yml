@@ -52,20 +52,35 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Restore the exact verification APK
+        id: apk
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/edo-roadmap-app.apk
+          key: edo-roadmap-android-apk-v1-de77f422f7bec1da29fa794434cb80ccb2df1d6f-ubuntu24-x86_64
       - name: Generate Android
+        if: steps.apk.outputs.cache-hit != 'true'
         working-directory: apps/mobile
         run: pnpm exec expo prebuild --platform android --no-install
       - name: Build the Android release APK
+        if: steps.apk.outputs.cache-hit != 'true'
         working-directory: apps/mobile/android
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
           ./gradlew :app:assembleRelease --console=plain --max-workers=2 -PreactNativeArchitectures=x86_64
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/edo-roadmap-app.apk"
+      - name: Cache the verification APK before exercising the emulator
+        if: steps.apk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/edo-roadmap-app.apk
+          key: ${{ steps.apk.outputs.cache-primary-key }}
       - name: Verify offline cache, favorites and a persisted portion
         run: |
           set -o pipefail
           reports="$RUNNER_TEMP/edo-roadmap-android-offline"
           mkdir -p "$reports"
-          apk=apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          apk="$RUNNER_TEMP/edo-roadmap-app.apk"
           sha256sum "$apk" > "$reports/apk-sha256.txt"
           git rev-parse HEAD > "$reports/verification-head.txt"
           "$ANDROID_HOME/emulator/emulator" -avd edo-offline -no-window -no-audio \
