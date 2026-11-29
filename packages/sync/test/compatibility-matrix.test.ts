@@ -134,7 +134,7 @@ describe("app client and HTTP server release matrix", () => {
       );
 
     if (expected.status === "refused") {
-      // The device bound this account with a compatible build and saved an edit offline.
+      // The device bound with a compatible build, saved an edit and, if it can write, prepared it.
       if (!compatible) throw new Error("A refused pair needs a compatible profile");
       const earlier = endpoint.connect(compatible);
       const before = await earlier.connect();
@@ -156,7 +156,7 @@ describe("app client and HTTP server release matrix", () => {
           ? { attempt: { submissionId: "queued" } }
           : { pending: { submissionId: "queued" } },
       ]);
-      // Reconnecting with the compatible build sends the same attempt.
+      // Reconnecting with a writable compatible build sends the same attempt.
       const session = await earlier.connect(history);
       device.journal.bind(session);
       if (!canWrite) {
