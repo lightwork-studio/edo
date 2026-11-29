@@ -381,7 +381,7 @@ function DayNutrition({ nutrition, target, locale, t }: DayNutritionProps) {
           <Text
             numberOfLines={1}
             adjustsFontSizeToFit
-            style={[styles.meta, { maxWidth: ringSize - 42 }]}
+            style={[styles.meta, { maxWidth: Math.round(ringSize * 0.6) }]}
           >
             {energyLabel}
           </Text>
