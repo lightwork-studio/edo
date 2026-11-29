@@ -1287,6 +1287,126 @@ test("pages only live meals for the captured day and keeps the exact account sco
   expect(readFileSync(filename)).toEqual(before);
 });
 
+test("pages current meals across captured days with a range-specific account revision", () => {
+  using store = openSyncStore(filename);
+  const account = "alpha";
+  const lineage = "shared-lineage";
+  const alpha = sessionFor(store.createAccount(account, lineage));
+  const upper = sessionFor(store.createAccount("ALPHA", lineage));
+  const firstDay = "2026-11-04";
+  const lastDay = "2026-11-07";
+  const outside = Array.from({ length: 33 }, (_, index) => {
+    const id = `outside-${index}`;
+    return put(id, id, null, capturedMealForDay(id, "2026-11-03"));
+  });
+  expect(push(store, alpha, ...outside).results).toHaveLength(33);
+
+  const early = capturedMeal("first-day-meal", "Legacy oats");
+  const first = {
+    ...early,
+    items: early.items.map((item) => ({ ...item, nutrients: { ...item.nutrients, kcal: 0 } })),
+  };
+  const last = capturedMealForDay("last-day-meal", lastDay);
+  const moved = capturedMealForDay("moved", "2026-11-05");
+  const removed = capturedMealForDay("removed", "2026-11-06");
+  expect(
+    push(
+      store,
+      alpha,
+      ...[first, last, moved, removed].map((meal) => put(meal.id, meal.id, null, meal)),
+    ).results,
+  ).toMatchObject([
+    { status: "accepted", revision: 34 },
+    { status: "accepted", revision: 35 },
+    { status: "accepted", revision: 36 },
+    { status: "accepted", revision: 37 },
+  ]);
+  expect(
+    push(
+      store,
+      alpha,
+      put(moved.id, "move-away", 36, capturedMealForDay(moved.id, "2026-11-08")),
+      remove(removed.id, "delete", 37),
+    ).results,
+  ).toMatchObject([
+    { status: "accepted", revision: 38 },
+    { status: "accepted", revision: 39 },
+  ]);
+
+  const other = capturedMeal(first.id, "Other account oats");
+  expect(push(store, upper, put(other.id, "upper", null, other)).results).toMatchObject([
+    { status: "accepted", revision: 1 },
+  ]);
+  const before = readFileSync(filename);
+  const empty = store.readMealRange(account, firstDay, lastDay);
+  if (!empty?.next) throw new Error("Expected a continuing empty meal range page");
+  const { next } = empty;
+  expect(empty).toEqual({
+    meals: [],
+    revision: 39,
+    next: {
+      accountBinding: account,
+      lineage,
+      revision: 39,
+      afterRevision: 32,
+      range: { firstDay, lastDay },
+    },
+  });
+  expect(store.readMealRange(account, firstDay, lastDay, next)).toEqual({
+    meals: [
+      { ...first, revision: 34 },
+      { ...last, revision: 35 },
+    ],
+    revision: 39,
+    next: null,
+  });
+  expect(store.readMealRange("ALPHA", firstDay, lastDay)).toEqual({
+    meals: [{ ...other, revision: 1 }],
+    revision: 1,
+    next: null,
+  });
+  expect(store.readMealRange("Alpha", firstDay, lastDay)).toBeNull();
+  expect(() => store.readMealRange("ALPHA", firstDay, lastDay, next)).toThrow(
+    /^Stale meal range cursor$/,
+  );
+  expect(() => store.readMealRange(account, firstDay, "2026-11-08", next)).toThrow(
+    /^Stale meal range cursor$/,
+  );
+  expect(() => store.readMealRange(account, lastDay, firstDay)).toThrow(
+    /^Invalid captured meal range$/,
+  );
+  expect(() => store.readMealRange(account, firstDay, "2026-11-31")).toThrow(
+    /^Invalid captured meal range$/,
+  );
+  const weightCursor = store.readWeighInRange(account, firstDay, lastDay)?.next;
+  if (!weightCursor) throw new Error("Expected a weigh-in continuation for the same revisions");
+  expect(() =>
+    store.readMealRange(
+      account,
+      firstDay,
+      lastDay,
+      weightCursor as unknown as NonNullable<Parameters<SyncStore["readMealRange"]>[3]>,
+    ),
+  ).toThrow(/^Stale meal range cursor$/);
+  expect(readFileSync(filename)).toEqual(before);
+
+  expect(
+    push(store, alpha, put("newer", "newer", null, capturedMealForDay("newer", lastDay))).results,
+  ).toMatchObject([{ status: "accepted", revision: 40 }]);
+  expect(() => store.readMealRange(account, firstDay, lastDay, next)).toThrow(
+    /^Stale meal range cursor$/,
+  );
+  const newCursor = store.readMealRange(account, firstDay, lastDay)?.next;
+  if (!newCursor) throw new Error("Expected a continuation at the new revision");
+  using fixture = new DatabaseSync(filename);
+  fixture
+    .prepare("UPDATE sync_accounts SET lineage = ? WHERE account_binding = ?")
+    .run("restored", account);
+  expect(() => store.readMealRange(account, firstDay, lastDay, newCursor)).toThrow(
+    /^Stale meal range cursor$/,
+  );
+});
+
 test("totals captured meal pages at one exact account revision", () => {
   using store = openSyncStore(filename);
   const day = "2026-11-04";
@@ -1399,7 +1519,7 @@ test("daily subtotal pages can reach a captured day beyond a long account histor
   });
 });
 
-test("daily subtotal pages count bytes of records from other captured days before opening them", () => {
+test("meal subtotal and range pages count bytes of other captured days before reading them", () => {
   using store = openSyncStore(filename);
   const day = "2026-11-04";
   const alpha = sessionFor(store.createAccount("alpha", "lineage-alpha"));
@@ -1426,6 +1546,15 @@ test("daily subtotal pages count bytes of records from other captured days befor
     revision: 10,
     mealCount: 0,
     itemCount: 0,
+    next: null,
+  });
+  const range = store.readMealRange("alpha", "2026-11-03", day);
+  if (!range?.next) throw new Error("Expected the meal range to use the same byte budget");
+  expect(range.next.afterRevision).toBe(9);
+  expect(range.meals).toEqual([{ ...included, revision: 1 }]);
+  expect(store.readMealRange("alpha", "2026-11-03", day, range.next)).toEqual({
+    meals: [],
+    revision: 10,
     next: null,
   });
 });
