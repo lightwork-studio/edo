@@ -6,6 +6,8 @@ import { type ComponentRef, type ReactElement, useEffect, useRef, useState } fro
 import {
   Image,
   Keyboard,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   SectionList,
@@ -15,6 +17,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { openFoodFactsLicenseUrl } from "./barcode";
 import { BarcodeShortcut } from "./barcode-shortcut";
 import { SourceLink } from "./catalog-source-link";
@@ -51,6 +54,7 @@ export function SearchScreen({
   onScopeChange,
   onRecentRetry,
   packagedCache,
+  onPackagedCacheRetry,
   onBarcode,
   onMyFoods,
   onCreateFood,
@@ -77,6 +81,7 @@ export function SearchScreen({
   onScopeChange: (scope: FoodSearchScope) => void;
   onRecentRetry: () => void;
   packagedCache: PackagedFoodCache | null;
+  onPackagedCacheRetry?: () => void;
   onBarcode: () => void;
   onMyFoods: () => void;
   onCreateFood: () => void;
@@ -88,8 +93,20 @@ export function SearchScreen({
 }) {
   const [credit, setCredit] = useState(false);
   const [focused, setFocused] = useState(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
+  useEffect(() => {
+    const show = Keyboard.addListener("keyboardDidShow", () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener("keyboardDidHide", () => setKeyboardVisible(false));
+    setKeyboardVisible(Keyboard.isVisible());
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
   const { width, fontScale } = useWindowDimensions();
+  const { top } = useSafeAreaInsets();
   const largeText = stackSearchContent(width, fontScale);
+  const compactControls = largeText && keyboardVisible;
   // Leave enough room for the longest localized word alongside the icon.
   const stackFoodActions = width < Math.max(304, 296 * fontScale);
   const actionStyle = [local.createAction, !stackFoodActions && local.sideAction];
@@ -100,6 +117,46 @@ export function SearchScreen({
     { id: "custom", label: t.myFoods },
     { id: "recipes", label: t.recipes },
   ];
+  const scopeControls = (
+    <View
+      accessibilityRole="tablist"
+      style={[local.scopes, compactControls && local.singleRowControls]}
+    >
+      {scopes.map(({ id, label }) => (
+        <Pressable
+          key={id}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: scope === id }}
+          onPress={() => {
+            setCredit(false);
+            onScopeChange(id);
+          }}
+          style={[local.scope, scope === id && local.selectedScope]}
+        >
+          <Text style={[local.actionLabel, scope === id && local.selectedLabel]}>{label}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+  const sourceActions = (
+    <View style={[local.links, compactControls && local.singleRowControls]}>
+      <Pressable accessibilityRole="button" style={styles.action} onPress={onMyFoods}>
+        <Text style={styles.actionText}>{t.searchManageLibrary}</Text>
+      </Pressable>
+      <Pressable
+        accessibilityLabel={credit ? t.closeSource : t.source}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: credit }}
+        onPress={() => {
+          Keyboard.dismiss();
+          setCredit(!credit);
+        }}
+        style={styles.action}
+      >
+        <Text style={styles.actionText}>{t.source}</Text>
+      </Pressable>
+    </View>
+  );
   const matchRecent = scope === "recent" ? matchLibraryName(query, locale) : undefined;
   const saved =
     scope === "custom"
@@ -148,13 +205,34 @@ export function SearchScreen({
       </Pressable>
     </View>
   );
+  const allSourceNotices = (
+    <>
+      {(personalFoodError || recipeError) && (
+        <Notice
+          text={t.searchPersonalError}
+          action={{ label: t.retry, onPress: onPersonalFoodRetry }}
+        />
+      )}
+      {onPackagedCacheRetry && (
+        <Notice
+          text={t.favoriteCacheUnavailable}
+          action={{ label: t.retry, onPress: onPackagedCacheRetry }}
+        />
+      )}
+      {catalog === null && <Notice text={t.loading} pending />}
+      {catalog === "error" && (
+        <Notice text={t.catalogError} action={{ label: t.retry, onPress: onCatalogRetry }} />
+      )}
+    </>
+  );
   const standaloneActions = (
     <ScrollView contentContainerStyle={local.createContainer} keyboardShouldPersistTaps="handled">
+      {scope === "all" && allSourceNotices}
       {foodActions}
     </ScrollView>
   );
 
-  return (
+  const content = (
     <>
       <View style={styles.header}>
         <IconButton label={t.back} glyph="×" onPress={onBack} />
@@ -207,39 +285,22 @@ export function SearchScreen({
           </View>
           <BarcodeShortcut label={t.scanBarcode} onPress={onBarcode} />
         </View>
-        <View accessibilityRole="tablist" style={local.scopes}>
-          {scopes.map(({ id, label }) => (
-            <Pressable
-              key={id}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: scope === id }}
-              onPress={() => {
-                setCredit(false);
-                onScopeChange(id);
-              }}
-              style={[local.scope, scope === id && local.selectedScope]}
-            >
-              <Text style={[local.actionLabel, scope === id && local.selectedLabel]}>{label}</Text>
-            </Pressable>
-          ))}
-        </View>
-        <View style={local.links}>
-          <Pressable accessibilityRole="button" style={styles.action} onPress={onMyFoods}>
-            <Text style={styles.actionText}>{t.searchManageLibrary}</Text>
-          </Pressable>
-          <Pressable
-            accessibilityLabel={credit ? t.closeSource : t.source}
-            accessibilityRole="button"
-            accessibilityState={{ expanded: credit }}
-            onPress={() => {
-              Keyboard.dismiss();
-              setCredit(!credit);
-            }}
-            style={styles.action}
+        {compactControls ? (
+          <ScrollView
+            horizontal
+            keyboardShouldPersistTaps="handled"
+            style={local.compactControls}
+            contentContainerStyle={local.compactControlContent}
           >
-            <Text style={styles.actionText}>{t.source}</Text>
-          </Pressable>
-        </View>
+            {scopeControls}
+            {sourceActions}
+          </ScrollView>
+        ) : (
+          <>
+            {scopeControls}
+            {sourceActions}
+          </>
+        )}
       </View>
       {credit ? (
         <ScrollView style={styles.stretch} contentContainerStyle={local.results}>
@@ -296,47 +357,46 @@ export function SearchScreen({
             footer={foodActions}
           />
         </>
+      ) : (catalog && catalog !== "error") || packagedCache ? (
+        <Results
+          db={catalog === "error" ? null : catalog}
+          packagedCache={packagedCache}
+          t={t}
+          locale={locale}
+          language={language}
+          query={query.trim()}
+          personalFoods={allPersonalFoods}
+          onPick={onPick}
+          notices={allSourceNotices}
+          footer={foodActions}
+        />
+      ) : allPersonalFoods.length > 0 ? (
+        <FoodResults
+          key={query.trim()}
+          foods={[]}
+          personalFoods={allPersonalFoods}
+          heading={t.databaseFoods}
+          t={t}
+          locale={locale}
+          onPick={onPick}
+          notices={allSourceNotices}
+          footer={foodActions}
+        />
       ) : (
-        <>
-          {(personalFoodError || recipeError) && (
-            <Notice
-              text={t.searchPersonalError}
-              action={{ label: t.retry, onPress: onPersonalFoodRetry }}
-            />
-          )}
-          {catalog === null && <Notice text={t.loading} pending />}
-          {catalog === "error" && (
-            <Notice text={t.catalogError} action={{ label: t.retry, onPress: onCatalogRetry }} />
-          )}
-          {(catalog && catalog !== "error") || packagedCache ? (
-            <Results
-              db={catalog === "error" ? null : catalog}
-              packagedCache={packagedCache}
-              t={t}
-              locale={locale}
-              language={language}
-              query={query.trim()}
-              personalFoods={allPersonalFoods}
-              onPick={onPick}
-              footer={foodActions}
-            />
-          ) : allPersonalFoods.length > 0 ? (
-            <FoodResults
-              key={query.trim()}
-              foods={[]}
-              personalFoods={allPersonalFoods}
-              heading={t.databaseFoods}
-              t={t}
-              locale={locale}
-              onPick={onPick}
-              footer={foodActions}
-            />
-          ) : (
-            standaloneActions
-          )}
-        </>
+        standaloneActions
       )}
     </>
+  );
+  return Platform.OS === "android" ? (
+    <KeyboardAvoidingView
+      behavior={largeText ? "padding" : undefined}
+      keyboardVerticalOffset={top}
+      style={styles.stretch}
+    >
+      {content}
+    </KeyboardAvoidingView>
+  ) : (
+    content
   );
 }
 
@@ -349,6 +409,7 @@ function Results({
   query,
   personalFoods,
   onPick,
+  notices,
   footer,
 }: {
   db: SQLiteDatabase | null;
@@ -359,6 +420,7 @@ function Results({
   query: string;
   personalFoods: readonly Food[];
   onPick: (food: Food) => void;
+  notices: ReactElement;
   footer: ReactElement;
 }) {
   const [result, setResult] = useState<{
@@ -399,6 +461,7 @@ function Results({
   if (!query) {
     return (
       <ScrollView contentContainerStyle={local.createContainer} keyboardShouldPersistTaps="handled">
+        {notices}
         {footer}
       </ScrollView>
     );
@@ -412,26 +475,29 @@ function Results({
       ? result
       : null;
   return (
-    <>
-      {!current && <Notice text={t.loading} pending />}
-      {current?.blsFailure && current.foods.length === 0 && (
-        <Notice
-          text={t.searchError}
-          action={{ label: t.retry, onPress: () => setAttempt((attempt) => attempt + 1) }}
-        />
-      )}
-      <FoodResults
-        key={query}
-        foods={current?.foods ?? []}
-        personalFoods={personalFoods}
-        heading={t.databaseFoods}
-        empty={current && !current.blsFailure ? t.noResults : undefined}
-        t={t}
-        locale={locale}
-        onPick={onPick}
-        footer={footer}
-      />
-    </>
+    <FoodResults
+      key={query}
+      foods={current?.foods ?? []}
+      personalFoods={personalFoods}
+      heading={t.databaseFoods}
+      empty={current && !current.blsFailure ? t.noResults : undefined}
+      t={t}
+      locale={locale}
+      onPick={onPick}
+      notices={
+        <>
+          {notices}
+          {!current && <Notice text={t.loading} pending />}
+          {current?.blsFailure && current.foods.length === 0 && (
+            <Notice
+              text={t.searchError}
+              action={{ label: t.retry, onPress: () => setAttempt((attempt) => attempt + 1) }}
+            />
+          )}
+        </>
+      }
+      footer={footer}
+    />
   );
 }
 
@@ -443,6 +509,7 @@ function FoodResults({
   t,
   locale,
   onPick,
+  notices,
   footer,
 }: {
   foods: readonly Food[];
@@ -452,6 +519,7 @@ function FoodResults({
   t: Strings;
   locale: string;
   onPick: (food: Food) => void;
+  notices?: ReactElement;
   footer: ReactElement;
 }) {
   const { width, fontScale } = useWindowDimensions();
@@ -462,12 +530,14 @@ function FoodResults({
   ].filter(({ data }) => data.length > 0);
   return (
     <SectionList
+      testID="edo-add-food-results"
       sections={sections}
       keyExtractor={(food) => foodKey(food.id)}
       keyboardShouldPersistTaps="handled"
-      keyboardDismissMode="on-drag"
+      keyboardDismissMode={stacked ? "none" : "on-drag"}
       stickySectionHeadersEnabled={false}
       contentContainerStyle={local.results}
+      ListHeaderComponent={notices}
       ListFooterComponent={<View style={local.resultsFooter}>{footer}</View>}
       renderSectionHeader={({ section }) => (
         <View
@@ -587,6 +657,9 @@ const local = StyleSheet.create({
     borderColor: colors.border,
   },
   scopes: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  compactControls: { flexGrow: 0, flexShrink: 0 },
+  compactControlContent: { alignItems: "center", gap: 8 },
+  singleRowControls: { flexWrap: "nowrap" },
   selectedScope: { backgroundColor: colors.text, borderColor: colors.text },
   selectedLabel: { color: colors.background },
   actionLabel: { ...fontFace("600"), color: colors.text, fontSize: 14 },

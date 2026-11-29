@@ -1122,6 +1122,7 @@ function DiaryApp({
         date={date}
         catalog={catalog.value === "error" ? "error" : (catalog.value?.db ?? null)}
         packagedCache={cachedProducts ?? null}
+        onPackagedCacheRetry={packagedCache.value === "error" ? packagedCache.retry : undefined}
         query={route.query}
         onQuery={(query) => setRoute({ ...route, query })}
         scope={route.searchScope ?? "all"}
