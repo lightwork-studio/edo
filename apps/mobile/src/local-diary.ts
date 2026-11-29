@@ -1,3 +1,4 @@
+import { createDiaryItem } from "@edo/core";
 import { type OpenDiaryOptions, openDiary } from "@edo/storage";
 import { File } from "expo-file-system";
 import { moveAsync } from "expo-file-system/legacy";
@@ -63,7 +64,91 @@ const backupBeforeMigration: OpenDiaryOptions["backupBeforeMigration"] = async (
 async function openLocalDiaryConnection() {
   const db = await openDatabaseAsync(diaryName, { useNewConnection: true });
   try {
-    const diary = await openDiary({ connection: connectionFor(db), backupBeforeMigration });
+    const connection = connectionFor(db);
+    const diary = await openDiary({ connection, backupBeforeMigration });
+    if (connection.get("SELECT 1 FROM edo_sync_binding LIMIT 1")) {
+      console.info("EDO_NATIVE_SAVED_MEAL_REVIEW_REOPENED");
+    } else {
+      const key = { kind: "meal-template", id: "native-saved-meal-template" };
+      const food = {
+        id: { provider: "bls", sourceId: "saved-meal-fixture-oats" },
+        name: "Captured oats",
+        release: "saved-meal-fixture",
+        preparation: "raw",
+        nutrition: {
+          basis: "per-100-g",
+          nutrients: { kcal: 100, proteinG: 0, availableCarbohydratesG: null, fatG: 1, fiberG: 2 },
+        },
+      } as const;
+      const phoneItems = Array.from({ length: 21 }, (_, index) => {
+        const captured = createDiaryItem(
+          `phone-item-${index + 1}`,
+          {
+            ...food,
+            name: `Captured oats ${index + 1}`,
+          },
+          { amount: 48.125, unit: "g" },
+        );
+        return {
+          ...captured,
+          nutrients: { ...captured.nutrients, kcal: index === 20 ? 0 : 48.625 },
+          future: "Phone opaque sentinel",
+        };
+      });
+      const phone = { id: key.id, name: "Captured phone breakfast", items: phoneItems };
+      const accountItem = createDiaryItem("account-item", food, { amount: 45.625, unit: "g" });
+      const account = {
+        ...key,
+        revision: 3,
+        state: "live",
+        content: {
+          id: key.id,
+          name: "Captured account breakfast",
+          items: [{ ...accountItem, nutrients: { ...accountItem.nutrients, kcal: null } }],
+          future: "Account opaque sentinel",
+        },
+      };
+      const submission = {
+        ...key,
+        op: "put",
+        baseRevision: 1,
+        submissionId: "saved-meal-fixture-refused",
+        content: { ...phone, name: "Earlier phone breakfast" },
+      };
+      const record = {
+        key,
+        baseRevision: 1,
+        base: null,
+        pending: { op: "put", submissionId: "saved-meal-fixture-newer", content: phone },
+        attempt: null,
+        blocked: {
+          submission,
+          result: {
+            status: "conflict",
+            reason: "stale",
+            submissionId: submission.submissionId,
+            current: { ...key, revision: 2, state: "unavailable" },
+          },
+        },
+      };
+      db.withTransactionSync(() => {
+        connection.exec(`INSERT INTO edo_sync_binding
+          VALUES (1, 'https://example.test', 'fixture-account', 'fixture-lineage', 3, 3)`);
+        connection.run(
+          "INSERT INTO edo_sync_outbox VALUES (?, ?, NULL, NULL, ?)",
+          key.kind,
+          key.id,
+          JSON.stringify(record),
+        );
+        connection.run(
+          "INSERT INTO edo_sync_remote VALUES (?, ?, ?, ?)",
+          key.kind,
+          key.id,
+          account.revision,
+          JSON.stringify(account),
+        );
+      });
+    }
     return {
       diary,
       newId() {
