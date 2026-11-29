@@ -176,6 +176,57 @@ export function check(
   return problems;
 }
 
+/** Compares JSON values regardless of object key order. */
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, index) => sameJson(item, b[index]));
+  }
+  if (!isObject(a) || !isObject(b)) return false;
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => Object.hasOwn(b, key) && sameJson(a[key], b[key]))
+  );
+}
+
+/**
+ * Paths of fields outside this release that differ from the stored copy. Keyed items are matched
+ * by id, as the server matches them.
+ */
+function changedLaterFields(
+  description: Description,
+  value: unknown,
+  stored: unknown,
+  path = "$",
+): string[] {
+  if (description.type === "nullable") {
+    return value === null ? [] : changedLaterFields(description.of, value, stored, path);
+  }
+  if (description.type === "keyed-items" && Array.isArray(value)) {
+    const previous = new Map<unknown, unknown>(
+      (Array.isArray(stored) ? stored : []).filter(isObject).map((item) => [item.id, item]),
+    );
+    return value.flatMap((item, index) =>
+      changedLaterFields(
+        description.of,
+        item,
+        isObject(item) ? previous.get(item.id) : undefined,
+        `${path}[${index}]`,
+      ),
+    );
+  }
+  if (description.type !== "object" || !isObject(value)) return [];
+  const before = isObject(stored) ? stored : {};
+  return Object.entries(value).flatMap(([key, field]) =>
+    Object.hasOwn(description.properties, key)
+      ? changedLaterFields(description.properties[key], field, before[key], `${path}.${key}`)
+      : Object.hasOwn(before, key) && sameJson(before[key], field)
+        ? []
+        : [`${path}.${key}`],
+  );
+}
+
 export class PeerProtocolError extends Error {
   override name = "PeerProtocolError";
 }
@@ -263,16 +314,18 @@ export class HistoricalPeer {
   put(kind: string, id: string, content: Json, submissionId = this.newSubmissionId()): Json {
     const definition = this.contract.kinds[kind];
     if (!definition) throw new PeerProtocolError(`${kind} is not in release ${this.release}`);
-    const stored = this.records.get(`${kind}/${id}`)?.content;
-    const echoed = Object.keys(content).filter((key) => !Object.hasOwn(definition.properties, key));
-    for (const key of echoed) {
-      if (!stored || JSON.stringify(stored[key]) !== JSON.stringify(content[key])) {
-        throw new PeerProtocolError(
-          `${kind} content sets ${key}, which release ${this.release} lacks`,
-        );
-      }
+    const changed = changedLaterFields(
+      definition,
+      content,
+      this.records.get(`${kind}/${id}`)?.content,
+    );
+    if (changed.length > 0) {
+      throw new PeerProtocolError(
+        `${kind} content sets ${changed.join(", ")}, which release ${this.release} lacks`,
+      );
     }
-    expectValid(definition, content, `${kind} content`, echoed.length > 0);
+    // Any remaining unknown fields repeat the stored copy unchanged.
+    expectValid(definition, content, `${kind} content`, true);
     return {
       op: "put",
       submissionId,
@@ -374,7 +427,12 @@ export class HistoricalPeer {
       }
       if (last !== cursor) throw new PeerProtocolError("pull cursor skips listed changes");
       this.cursor = cursor;
-      if (!response.body.hasMore) return received;
+      if (!response.body.hasMore) {
+        if (cursor < this.revision) {
+          throw new PeerProtocolError("final pull page ends before the negotiated revision");
+        }
+        return received;
+      }
     }
   }
 }

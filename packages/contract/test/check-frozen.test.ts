@@ -37,6 +37,25 @@ function repo(shipped: string[] = ["1.0"]) {
 }
 
 describe("frozen file check", () => {
+  it("binds three-part release folders to their release", () => {
+    const r = repo(["1.0.1"]);
+    r.write("frozen/1.0.1/contract.json", '{"c":1}\n');
+    r.write(
+      "frozen/registry.json",
+      JSON.stringify({
+        releases: [
+          { release: "1.0", files: { x: "d1" } },
+          { release: "1.0.1", files: { y: "d3" } },
+        ],
+      }),
+    );
+    r.commit("freeze and ship 1.0.1");
+    r.write("frozen/1.0.1/contract.json", '{"c":2}\n');
+    expect(checkFrozen(r.cwd, "HEAD")).toEqual([
+      "frozen/1.0.1/contract.json: frozen file differs from HEAD",
+    ]);
+  });
+
   it("refuses to pass without its base or the full history", () => {
     const r = repo();
     expect(checkFrozen(r.cwd, "origin/nope")).toEqual([

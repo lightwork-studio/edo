@@ -138,7 +138,7 @@ const negotiationRules = [
   "Push results keep submission order and submission IDs. An accepted revision is at least the submission's base revision.",
   "A conflict copy has the submission's kind and ID and a revision at least its base. A deleted reason comes with a deleted copy, and an exists reason with a copy that is not deleted. A put that meets a deleted copy has the deleted reason.",
   "A pull page lists each record once, in ascending revision after the request cursor, and its cursor equals the last listed revision. A page with more to follow advances the cursor. A final page reaches at least the revision negotiated in hello.",
-  "A request or response body is at most 1 MiB of JSON. Record content has at most 50,000 values and a depth of 40.",
+  "A request body is at most 768 KiB and a response body at most 1 MiB of JSON. Record content has at most 50,000 values and a depth of 40.",
   "A request that is not a POST answers 405 with no body. Other failures answer with the error response and a 4xx or 5xx status.",
   "A later release may add record kinds and optional fields. It does not widen an existing field's values, because an older peer checks them.",
 ];

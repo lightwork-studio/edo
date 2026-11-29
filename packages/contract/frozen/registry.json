@@ -3,10 +3,10 @@
     {
       "release": "0.1",
       "files": {
-        "frozen/0.1/contract.json": "94e8b19de41ec03120737e72259eaf71ebe8a3df205b7384fbdb5ca2a8a746ad",
+        "frozen/0.1/contract.json": "f2bba7330af18fa0300237ae3623152f57c2a45564333dabb54302492cb8411f",
         "frozen/0.1/examples.json": "cdebf909a53cd18100f7f5d853c970baaa4c3f0ca230f4ee68f14398b42ee15f",
-        "history/0.1/peer.ts": "4098ee226725d125452ed1caf51452d947088eeb3deb3fb4728ff58b7739b247",
-        "history/0.1/contract.json": "94e8b19de41ec03120737e72259eaf71ebe8a3df205b7384fbdb5ca2a8a746ad"
+        "history/0.1/peer.ts": "56a32633ec22fff0321ff612107c611a2ff3460c82525c13b2fbe676499875d9",
+        "history/0.1/contract.json": "f2bba7330af18fa0300237ae3623152f57c2a45564333dabb54302492cb8411f"
       }
     }
   ]

@@ -191,6 +191,55 @@ describe("frozen releases", () => {
   });
 });
 
+describe("archived peers repeat later fields unchanged", () => {
+  it.each(frozenReleases)("archived peer %s compares nested later fields", async (release) => {
+    const examples = readJson(join(root, "frozen", release, "examples.json"));
+    const directory = pathToFileURL(join(root, "history", release, sep));
+    const peer = (await import(new URL("peer.ts", directory).href)) as typeof currentPeer;
+    const client = new peer.HistoricalPeer(peer.loadContract(directory), async () => {
+      throw new Error("No transport in this test");
+    });
+    const meal = examples.pushRequest.submissions.find(
+      ({ kind }: { kind: string }) => kind === "meal",
+    );
+    const [item] = meal.content.items;
+    const barcode = { ean: "4000000000000", checked: true };
+    const stored = {
+      ...meal.content,
+      device: { source: "scale" },
+      items: [{ ...item, food: { ...item.food, barcode } }],
+    };
+    client.apply({ state: "live", kind: "meal", id: meal.id, revision: 4, content: stored });
+    const withFood = (food: object, extra: object = {}) => ({
+      ...stored,
+      ...extra,
+      items: [{ ...item, food }],
+    });
+
+    // Repeating the stored later fields, in any key order, is allowed.
+    const reordered = { checked: true, ean: "4000000000000" };
+    expect(
+      client.put("meal", meal.id, withFood({ ...item.food, barcode: reordered })),
+    ).toMatchObject({ baseRevision: 4 });
+    expect(() => client.put("meal", meal.id, withFood(item.food))).not.toThrow();
+    // Changing or adding one is refused at any depth, even next to a repeated field.
+    const changed = { ...barcode, checked: false };
+    expect(() => client.put("meal", meal.id, withFood({ ...item.food, barcode: changed }))).toThrow(
+      /items\[0\]\.food\.barcode/,
+    );
+    expect(() =>
+      client.put(
+        "meal",
+        meal.id,
+        withFood({ ...item.food, origin: "label" }, { device: stored.device }),
+      ),
+    ).toThrow(/food\.origin/);
+    expect(() => client.put("meal", meal.id, { ...stored, device: { source: "phone" } })).toThrow(
+      /\$\.device/,
+    );
+  });
+});
+
 describe("archived peers and the contract check agree", () => {
   const object = (properties: Record<string, Description>, required = Object.keys(properties)) =>
     ({ type: "object", properties, required }) as const;
