@@ -114,12 +114,14 @@ export function SavedMealList({
   t,
   locale,
   templates,
+  showHeading = true,
   onLog,
   onRetry,
 }: {
   t: Strings;
   locale: string;
   templates: readonly SavedMealTemplate[] | null;
+  showHeading?: boolean;
   onLog: (template: SavedMealTemplate) => void;
   onRetry: () => void;
 }) {
@@ -134,9 +136,11 @@ export function SavedMealList({
     : null;
   return (
     <>
-      <Text accessibilityRole="header" style={styles.title}>
-        {t.savedMeals}
-      </Text>
+      {showHeading && (
+        <Text accessibilityRole="header" style={styles.title}>
+          {t.savedMeals}
+        </Text>
+      )}
       {templates === null && (
         <Notice text={t.savedMealReadError} action={{ label: t.retry, onPress: onRetry }} />
       )}
