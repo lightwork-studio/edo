@@ -2,15 +2,28 @@ import { type CatalogDatabase, searchBls } from "@edo/catalog-import/bls-search"
 import { type Food, type Portion, type Recipe, roundNutritionForDisplay } from "@edo/core";
 import type { PackagedFoodCache } from "@edo/storage";
 import { useEffect, useRef, useState } from "react";
-import { Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import {
+  Animated,
+  Keyboard,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { openFoodFactsLicenseUrl } from "./barcode";
 import { SourceLink } from "./catalog-source-link";
 import { readAmount } from "./diary-view";
 import { searchCachedPackagedFoods } from "./packaged-food-search";
 import {
   type IngredientDraft,
+  type IngredientLayout,
+  ingredientDropIndex,
   ingredientUnitChange,
   ingredientUnits,
+  moveRecipeIngredient,
   newRecipeIngredient,
   previewRecipe,
   recipeIngredient,
@@ -44,6 +57,10 @@ const copy = {
     close: "Close ingredient search",
     search: "Search ingredients",
     remove: (name: string) => `Remove ${name}`,
+    reorder: (name: string) => `Reorder ${name}`,
+    position: (position: number, total: number) => `${position} of ${total}`,
+    moveUp: "Move up",
+    moveDown: "Move down",
     ingredientAmount: (name: string) => `${name} amount`,
     unit: (name: string) => `${name} unit`,
     nameError: "Enter a recipe name.",
@@ -70,6 +87,10 @@ const copy = {
     close: "Zutatensuche schließen",
     search: "Zutaten suchen",
     remove: (name: string) => `${name} entfernen`,
+    reorder: (name: string) => `${name} verschieben`,
+    position: (position: number, total: number) => `${position} von ${total}`,
+    moveUp: "Nach oben",
+    moveDown: "Nach unten",
     ingredientAmount: (name: string) => `Menge für ${name}`,
     unit: (name: string) => `Einheit für ${name}`,
     nameError: "Gib einen Rezeptnamen ein.",
@@ -86,6 +107,14 @@ const copy = {
 
 type RecipeCopy = (typeof copy)[Language];
 type PortionChanges = Partial<Pick<IngredientDraft, "amount" | "unit">>;
+type IngredientReorder = {
+  index: number;
+  total: number;
+  start: (pageY: number) => void;
+  move: (pageY: number) => void;
+  end: (pageY?: number) => void;
+  step: (direction: -1 | 1) => void;
+};
 
 export function RecipeEditor({
   language,
@@ -125,6 +154,12 @@ export function RecipeEditor({
   const [saveFailed, setSaveFailed] = useState(false);
   const [addFailed, setAddFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [dragged, setDragged] = useState<string>();
+  const [dragOffset] = useState(() => new Animated.Value(0));
+  const layouts = useRef(new Map<string, IngredientLayout>());
+  const drag = useRef<{ id: string; startY: number; min: number; max: number } | null>(null);
+  const { width, fontScale } = useWindowDimensions();
+  const compactIngredients = width < 350 || fontScale >= 1.35;
   const ingredientRefresh = useRef<{ controller: AbortController; food: Food } | null>(null);
   const submitted = useRef(false);
   useEffect(() => () => ingredientRefresh.current?.controller.abort(), []);
@@ -212,6 +247,55 @@ export function RecipeEditor({
     appendIngredient(pending.food);
   }
 
+  function startDrag(id: string, pageY: number) {
+    const first = ingredients[0];
+    const last = ingredients.at(-1);
+    const start = first && layouts.current.get(first.original.id);
+    const end = last && layouts.current.get(last.original.id);
+    const row = layouts.current.get(id);
+    if (
+      drag.current ||
+      !start ||
+      !end ||
+      !row ||
+      !Number.isFinite(pageY) ||
+      ingredientDropIndex(ingredients, layouts.current, id, 0) === null
+    ) {
+      return;
+    }
+    drag.current = {
+      id,
+      startY: pageY,
+      min: start.y - row.y,
+      max: end.y + end.height - row.y - row.height,
+    };
+    Keyboard.dismiss();
+    setDragged(id);
+  }
+
+  function moveDrag(id: string, pageY: number) {
+    const active = drag.current;
+    if (active?.id === id && Number.isFinite(pageY)) {
+      dragOffset.setValue(Math.max(active.min, Math.min(active.max, pageY - active.startY)));
+    }
+  }
+
+  function finishDrag(id: string, pageY?: number) {
+    const active = drag.current;
+    if (active?.id !== id) return;
+    drag.current = null;
+    dragOffset.setValue(0);
+    setDragged(undefined);
+    if (pageY !== undefined) {
+      const target = ingredientDropIndex(ingredients, layouts.current, id, pageY - active.startY);
+      if (target !== null) {
+        setIngredients((items) =>
+          items === ingredients ? moveRecipeIngredient(items, id, target) : items,
+        );
+      }
+    }
+  }
+
   return (
     <>
       <View style={styles.header}>
@@ -220,7 +304,11 @@ export function RecipeEditor({
           {current ? words.edit : words.create}
         </Text>
       </View>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+      <ScrollView
+        scrollEnabled={dragged === undefined}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.content}
+      >
         <TextInput
           accessibilityLabel={words.name}
           placeholder={words.name}
@@ -285,31 +373,63 @@ export function RecipeEditor({
         </View>
         {ingredients.length > 0 && (
           <View style={local.ingredients}>
-            {ingredients.map((ingredient, index) => (
-              <IngredientRow
-                key={ingredient.original.id}
-                draft={ingredient}
-                kcal={
-                  items[index]
-                    ? roundNutritionForDisplay(recipeIngredientNutrition(items[index])).kcal
-                    : null
-                }
-                language={language}
-                locale={locale}
-                onChange={(changes) =>
-                  setIngredients((items) =>
-                    items.map((item) =>
-                      item.original.id === ingredient.original.id ? { ...item, ...changes } : item,
-                    ),
-                  )
-                }
-                onRemove={() =>
-                  setIngredients((items) =>
-                    items.filter((item) => item.original.id !== ingredient.original.id),
-                  )
-                }
-              />
-            ))}
+            {ingredients.map((ingredient, index) => {
+              const id = ingredient.original.id;
+              return (
+                <Animated.View
+                  key={id}
+                  onLayout={({ nativeEvent: { layout } }) => {
+                    layouts.current.set(id, { y: layout.y, height: layout.height });
+                  }}
+                  style={[
+                    dragged === id && local.draggedIngredient,
+                    dragged === id && { transform: [{ translateY: dragOffset }] },
+                  ]}
+                >
+                  <IngredientRow
+                    draft={ingredient}
+                    kcal={
+                      items[index]
+                        ? roundNutritionForDisplay(recipeIngredientNutrition(items[index])).kcal
+                        : null
+                    }
+                    language={language}
+                    locale={locale}
+                    compact={compactIngredients}
+                    reorder={
+                      ingredients.length > 1
+                        ? {
+                            index,
+                            total: ingredients.length,
+                            start: (pageY) => startDrag(id, pageY),
+                            move: (pageY) => moveDrag(id, pageY),
+                            end: (pageY) => finishDrag(id, pageY),
+                            step: (direction) =>
+                              setIngredients((items) =>
+                                moveRecipeIngredient(
+                                  items,
+                                  id,
+                                  items.findIndex(({ original }) => original.id === id) + direction,
+                                ),
+                              ),
+                          }
+                        : undefined
+                    }
+                    onChange={(changes) =>
+                      setIngredients((items) =>
+                        items.map((item) =>
+                          item.original.id === id ? { ...item, ...changes } : item,
+                        ),
+                      )
+                    }
+                    onRemove={() => {
+                      layouts.current.delete(id);
+                      setIngredients((items) => items.filter((item) => item.original.id !== id));
+                    }}
+                  />
+                </Animated.View>
+              );
+            })}
           </View>
         )}
         {hasPackagedIngredients && (
@@ -401,6 +521,8 @@ function IngredientRow({
   kcal,
   language,
   locale,
+  compact,
+  reorder,
   onChange,
   onRemove,
 }: {
@@ -408,6 +530,8 @@ function IngredientRow({
   kcal: number | null;
   language: Language;
   locale: string;
+  compact: boolean;
+  reorder?: IngredientReorder;
   onChange: (changes: PortionChanges) => void;
   onRemove: () => void;
 }) {
@@ -418,40 +542,89 @@ function IngredientRow({
   const words = copy[language];
   const units = ingredientUnits(draft);
   const unitName = (unit: Portion["unit"]) => (unit === "portion" ? t.portion : unit);
+  const actions = reorder
+    ? [
+        ...(reorder.index > 0 ? [{ name: "decrement", label: words.moveUp }] : []),
+        ...(reorder.index + 1 < reorder.total
+          ? [{ name: "increment", label: words.moveDown }]
+          : []),
+      ]
+    : [];
   return (
     <View style={local.ingredient}>
-      <View style={local.ingredientLine}>
-        <View style={styles.stretch}>
-          <Text style={styles.body}>{name}</Text>
-          {original.food.id.provider === "open-food-facts" && (
-            <Text style={styles.meta}>{t.openFoodFactsCredit}</Text>
-          )}
-        </View>
-        <View style={local.amount}>
-          <TextInput
-            accessibilityLabel={`${words.ingredientAmount(name)} (${unitName(unit)})`}
-            inputMode="decimal"
-            value={draft.amount ?? displayAmount(original.portion.amount, locale)}
-            onChangeText={(amount) => onChange({ amount })}
-            selectTextOnFocus
-            style={local.amountInput}
-          />
-          {units.length === 1 ? (
-            <Text style={styles.meta}>{unitName(unit)}</Text>
-          ) : (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ expanded: unitOpen }}
-              accessibilityLabel={`${words.unit(name)}, ${unitName(unit)}`}
-              onPress={() => setUnitOpen(!unitOpen)}
-              style={local.unit}
+      <View style={[local.ingredientLine, compact && local.compactIngredientLine]}>
+        <View style={[local.ingredientIdentity, !compact && styles.stretch]}>
+          {reorder && (
+            <View
+              accessible
+              accessibilityRole="adjustable"
+              accessibilityLabel={words.reorder(name)}
+              accessibilityValue={{
+                min: 1,
+                max: reorder.total,
+                now: reorder.index + 1,
+                text: words.position(reorder.index + 1, reorder.total),
+              }}
+              accessibilityActions={actions}
+              onAccessibilityAction={({ nativeEvent: { actionName } }) => {
+                if (actionName === "decrement") reorder.step(-1);
+                if (actionName === "increment") reorder.step(1);
+              }}
+              onStartShouldSetResponder={({ nativeEvent }) => nativeEvent.touches.length === 1}
+              onResponderGrant={({ nativeEvent: { pageY } }) => reorder.start(pageY)}
+              onResponderMove={({ nativeEvent: { touches, pageY } }) => {
+                if (touches.length === 1) reorder.move(pageY);
+                else reorder.end();
+              }}
+              onResponderRelease={({ nativeEvent: { pageY } }) => reorder.end(pageY)}
+              onResponderTerminationRequest={() => false}
+              onResponderTerminate={() => reorder.end()}
+              style={local.ingredientHandle}
             >
-              <Text style={styles.actionText}>{unitName(unit)} ⌄</Text>
-            </Pressable>
+              <Text
+                accessibilityElementsHidden
+                importantForAccessibility="no"
+                allowFontScaling={false}
+                style={local.grip}
+              >
+                ⋮⋮
+              </Text>
+            </View>
           )}
+          <View style={styles.stretch}>
+            <Text style={styles.body}>{name}</Text>
+            {original.food.id.provider === "open-food-facts" && (
+              <Text style={styles.meta}>{t.openFoodFactsCredit}</Text>
+            )}
+          </View>
         </View>
-        <Text style={[styles.meta, styles.numbers]}>{nutrientValue(kcal, locale, "kcal")}</Text>
-        <IconButton label={words.remove(name)} glyph="×" onPress={onRemove} />
+        <View style={[local.ingredientControls, compact && local.compactIngredientControls]}>
+          <View style={local.amount}>
+            <TextInput
+              accessibilityLabel={`${words.ingredientAmount(name)} (${unitName(unit)})`}
+              inputMode="decimal"
+              value={draft.amount ?? displayAmount(original.portion.amount, locale)}
+              onChangeText={(amount) => onChange({ amount })}
+              selectTextOnFocus
+              style={local.amountInput}
+            />
+            {units.length === 1 ? (
+              <Text style={styles.meta}>{unitName(unit)}</Text>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: unitOpen }}
+                accessibilityLabel={`${words.unit(name)}, ${unitName(unit)}`}
+                onPress={() => setUnitOpen(!unitOpen)}
+                style={local.unit}
+              >
+                <Text style={styles.actionText}>{unitName(unit)} ⌄</Text>
+              </Pressable>
+            )}
+          </View>
+          <Text style={[styles.meta, styles.numbers]}>{nutrientValue(kcal, locale, "kcal")}</Text>
+          <IconButton label={words.remove(name)} glyph="×" onPress={onRemove} />
+        </View>
       </View>
       {unitOpen && (
         <View style={local.units}>
@@ -652,12 +825,19 @@ const local = StyleSheet.create({
   macroGroup: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
   macro: { alignItems: "center", gap: 2 },
   ingredients: { backgroundColor: colors.surface, borderRadius: 16 },
+  draggedIngredient: { backgroundColor: colors.field, zIndex: 1 },
   ingredient: {
     paddingHorizontal: 8,
     borderBottomColor: colors.border,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   ingredientLine: { minHeight: 54, flexDirection: "row", alignItems: "center", gap: 8 },
+  compactIngredientLine: { flexDirection: "column", alignItems: "stretch", gap: 0, paddingTop: 4 },
+  ingredientIdentity: { minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4 },
+  ingredientControls: { flexDirection: "row", alignItems: "center", gap: 8 },
+  compactIngredientControls: { alignSelf: "flex-end", flexWrap: "wrap", maxWidth: "100%" },
+  ingredientHandle: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
+  grip: { color: colors.muted, fontSize: 17 },
   amount: {
     minHeight: 44,
     backgroundColor: colors.field,

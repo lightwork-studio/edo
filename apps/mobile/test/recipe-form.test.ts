@@ -4,8 +4,10 @@ import { openDiary, openPackagedFoodCache, type SqliteConnection } from "@edo/st
 import { expect, it } from "vitest";
 import { searchCachedPackagedFoods } from "../src/packaged-food-search.ts";
 import {
+  ingredientDropIndex,
   ingredientUnitChange,
   ingredientUnits,
+  moveRecipeIngredient,
   newRecipeIngredient,
   previewRecipe,
   recipeIngredient,
@@ -137,6 +139,59 @@ function sqliteConnection(db: DatabaseSync): SqliteConnection {
     all: (sql, ...parameters) => db.prepare(sql).all(...parameters),
   };
 }
+
+it("moves duplicate names by ingredient identity and saves order without changing portions", async () => {
+  using db = new DatabaseSync(":memory:");
+  const options = {
+    connection: sqliteConnection(db),
+    async backupBeforeMigration() {
+      throw new Error("The test diary is blank or current");
+    },
+  };
+  const diary = await openDiary(options);
+  const items = [
+    { ...newRecipeIngredient("first", baseFood), amount: "125,5" },
+    newRecipeIngredient("beans", { ...baseFood, name: "Beans" }),
+    { ...newRecipeIngredient("second", baseFood), amount: "50" },
+  ];
+  const layouts = new Map([
+    ["first", { y: 0, height: 52 }],
+    ["beans", { y: 52, height: 96 }],
+    ["second", { y: 148, height: 60 }],
+  ]);
+  const preview = (draft: typeof items) => {
+    const valid = draft.map(recipeIngredient).filter((item) => item !== null);
+    const result = previewRecipe("Bean sauce", valid, 2, undefined);
+    if (!result || valid.length !== draft.length) throw new Error("Expected a valid recipe");
+    return result;
+  };
+  const original = preview(items);
+  diary.saveRecipe({ ...original.draft, id: "recipe" });
+
+  expect(ingredientDropIndex(items, layouts, "first", 12)).toBe(0);
+  expect(ingredientDropIndex(items, layouts, "first", 95)).toBe(1);
+  const target = ingredientDropIndex(items, layouts, "first", 160);
+  expect(target).toBe(2);
+  const moved = moveRecipeIngredient(items, "first", target ?? -1);
+  expect(moved.map(({ original }) => original.id)).toEqual(["beans", "second", "first"]);
+  expect(ingredientDropIndex(moved, layouts, "beans", 65)).toBeNull();
+  expect(moveRecipeIngredient(moved, "unknown", 2)).toBe(moved);
+  expect(moveRecipeIngredient(moved, "beans", -1)).toBe(moved);
+  expect(moveRecipeIngredient(moved, "first", 0)).toEqual(items);
+  expect(diary.listRecipes()[0]?.ingredients).toEqual(original.draft.ingredients);
+
+  const revised = preview(moved);
+  expect(revised.batch.kcal).toBeCloseTo(original.batch.kcal ?? 0);
+  diary.saveRecipe({ ...revised.draft, id: "recipe" });
+  const reopened = await openDiary(options);
+  expect(
+    reopened.listRecipes()[0]?.ingredients.map(({ id, portion }) => [id, portion.amount]),
+  ).toEqual([
+    ["beans", 100],
+    ["second", 50],
+    ["first", 125.5],
+  ]);
+});
 
 it("captures an offline packaged ingredient independently of later cache refresh and eviction", async () => {
   using publicDb = new DatabaseSync(":memory:");
