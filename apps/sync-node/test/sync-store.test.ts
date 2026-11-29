@@ -730,6 +730,51 @@ test("requires a record projector before creating sync storage", () => {
   );
 });
 
+test("replays creation and deletion receipts after a second writer tombstones the meal", () => {
+  const account = "alpha";
+  const mealId = "snack";
+  const create = put(mealId, "new-snack", null, capturedMeal(mealId, "Pear"));
+  const deletion = remove(mealId, "remove-snack", 1);
+  const options = { applyContent: applyRecordContent };
+
+  {
+    using first = openSyncStore(filename, options);
+    using second = openSyncStore(filename, options);
+    const owner = sessionFor(first.createAccount(account, "history-alpha"));
+    expect(push(first, owner, create).results).toEqual([
+      { status: "accepted", submissionId: "new-snack", revision: 1 },
+    ]);
+    const otherDevice = sessionFor(second.history(account));
+    expect(push(second, otherDevice, deletion).results).toEqual([
+      { status: "accepted", submissionId: "remove-snack", revision: 2 },
+    ]);
+  }
+
+  using reopened = openSyncStore(filename, options);
+  const owner = sessionFor(reopened.history(account));
+  expect(push(reopened, owner, create).results).toEqual([
+    { status: "accepted", submissionId: "new-snack", revision: 1 },
+  ]);
+  expect(
+    push(reopened, owner, put(mealId, "new-snack", null, capturedMeal(mealId, "Apple"))).results,
+  ).toMatchObject([{ status: "rejected", code: "submission-reused" }]);
+  expect(
+    push(reopened, owner, { ...create, submissionId: "stale-edit", baseRevision: 1 }).results,
+  ).toMatchObject([
+    { status: "conflict", reason: "deleted", current: { state: "deleted", revision: 2 } },
+  ]);
+  expect(push(reopened, owner, deletion).results).toEqual([
+    { status: "accepted", submissionId: "remove-snack", revision: 2 },
+  ]);
+  expect(reopened.history(account)?.revision).toBe(2);
+  expect(reopened.readMeal(account, mealId)).toBeNull();
+  expect(pull(reopened, owner, 1)).toMatchObject({
+    cursor: 2,
+    hasMore: false,
+    changes: [{ kind: "meal", id: mealId, state: "deleted", revision: 2 }],
+  });
+});
+
 test("rejects impossible base revisions for missing records before processing a batch", () => {
   using store = openSyncStore(filename);
   const session = sessionFor(store.createAccount("alpha", "history-alpha"));
