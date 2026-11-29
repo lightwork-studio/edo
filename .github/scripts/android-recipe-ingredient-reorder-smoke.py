@@ -178,9 +178,9 @@ find("Recipe reorder fixture", fragments=True)
 
 tap("Long recipe drag fixture", fragments=True)
 find("Edit recipe")
-first = find("Reorder Ingredient 01 with a long descriptive name")
+first = find("Reorder Ingredient 01 with a long descriptive name", fragments=True)
 try:
-    find("Reorder Ingredient 14", timeout=3)
+    find("Reorder Ingredient 14", fragments=True, timeout=3)
 except AssertionError:
     pass
 else:
@@ -212,7 +212,7 @@ if len(long_order) != len(expected_long) or set(long_order) != expected_long:
 if long_order.index("fixture-long-01") <= long_order.index("fixture-long-10"):
     raise AssertionError(f"The dragged ingredient did not reach the initially offscreen rows: {long_order!r}")
 open_recipe("Essen", "Rezepte", "Rezept bearbeiten")
-find("Beans verschieben")
+find("Beans verschieben, 1 von 3")
 capture("recipe-reordered-de-large-text")
 
 adb("shell", "am", "force-stop", APP)
@@ -221,7 +221,7 @@ adb("shell", "settings", "put", "system", "font_scale", "1.25")
 start()
 open_recipe("Essen", "Rezepte", "Rezept bearbeiten", "Long recipe drag fixture")
 reveal("1.234 kcal")
-find("Long name with a serving verschieben")
+find("Long name with a serving verschieben", fragments=True)
 find("Einheit für Long name with a serving, Portion")
 find("1.234 kcal")
 capture("recipe-german-350dp-serving-and-calories")
