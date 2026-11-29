@@ -60,11 +60,13 @@ Open Food Facts history.
 `edo-catalogs`, the `main`-only `catalog-production` environment and its
 `EDO_R2_ACCOUNT_ID` variable are managed. It also covers Worker CI setup and credential
 rotation. Production publication also requires `main` to be protected with pull requests and
-the repository's existing check. Set the environment secrets `EDO_R2_ACCESS_KEY_ID` and
-`EDO_R2_SECRET_ACCESS_KEY` using an R2 token limited to object read/write for this bucket.
+the repository's existing check. The infrastructure configuration also writes the publisher's
+R2 key into the environment secrets `EDO_R2_ACCESS_KEY_ID` and `EDO_R2_SECRET_ACCESS_KEY`.
 
 Seed Open Food Facts from a locally verified delta release with the AWS CLI installed and R2
-credentials in the shell environment:
+credentials in the shell environment. GitHub never returns the publisher's key, so seeding and
+rollback use a separate short-lived R2 key with Object Read & Write on `edo-catalogs` only;
+delete it afterwards.
 
 ```sh
 node apps/catalog-edge/publish.ts publish open-food-facts "$CATALOG_ROOT" empty
@@ -79,9 +81,9 @@ manifest's SHA-256 in place of `empty`. Obtain the SHA-256 from the provider's R
 if the active manifest is unreadable. Keep refresh paused until the cause is fixed or a fresh
 baseline is seeded so the job does not replay the same bad deltas.
 
-After seeding and configuring credentials, set `EDO_CATALOG_PRODUCTION_ENABLED=true` in the
-`catalog-production` environment variables to enable the publish step. Define this switch
-only in that environment. The previous repository-level `EDO_CATALOG_REFRESH_ENABLED`
+After seeding, and once the infrastructure configuration has written the publisher's key,
+set `EDO_CATALOG_PRODUCTION_ENABLED=true` in the `catalog-production` environment variables to
+enable the publish step. Define this switch only in that environment. The previous repository-level `EDO_CATALOG_REFRESH_ENABLED`
 variable can be removed.
 Run **Refresh Open Food Facts catalog** manually once on `main` to verify the schedule's path.
 Subsequent runs are scheduled for 04:17 UTC. The job restores the prior manifest and artifact
