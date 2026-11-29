@@ -321,6 +321,7 @@ export function FoodDetail({
                 const goal = goals?.[nutrient] ?? null;
                 const prior = nutritionTargetProgress(beforeValue, goal);
                 const after = nutritionTargetProgress(afterValue, goal);
+                const overflow = targetOverflow(beforeValue, afterValue, goal);
                 const balance = targetAmountStatus(afterValue, goal, unit, locale, t);
                 const comparison =
                   daily && goal !== null
@@ -336,6 +337,7 @@ export function FoodDetail({
                       local.metricNumber,
                       { color },
                       !largeText && local.ringNumber,
+                      !largeText && overflow && local.insetRingNumber,
                     ]}
                     numberOfLines={largeText ? undefined : 1}
                     adjustsFontSizeToFit={!largeText}
@@ -369,7 +371,7 @@ export function FoodDetail({
                         color={color}
                         fraction={after?.fraction ?? prior?.fraction}
                         baseline={prior?.fraction ?? 0}
-                        overflow={targetOverflow(beforeValue, afterValue, goal)}
+                        overflow={overflow}
                       >
                         {!largeText && numeric}
                       </TargetRing>
@@ -556,6 +558,7 @@ const local = StyleSheet.create({
   },
   metricNumber: { textAlign: "center" },
   ringNumber: { maxWidth: 42 },
+  insetRingNumber: { maxWidth: 36 },
   impactBalance: { maxWidth: "48%", flexShrink: 1, textAlign: "right" },
   reference: { gap: 6 },
   nutritionGrid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between" },
