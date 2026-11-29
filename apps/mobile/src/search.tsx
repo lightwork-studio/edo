@@ -29,6 +29,10 @@ import { searchCachedPackagedFoods } from "./packaged-food-search";
 import type { Language, Strings } from "./strings";
 import { colors, displayNumber, fontFace, IconButton, Notice, styles } from "./ui";
 
+function stackSearchContent(width: number, fontScale: number) {
+  return width < 500 && fontScale >= 1.5;
+}
+
 export function SearchScreen({
   t,
   locale,
@@ -85,6 +89,7 @@ export function SearchScreen({
   const [credit, setCredit] = useState(false);
   const [focused, setFocused] = useState(false);
   const { width, fontScale } = useWindowDimensions();
+  const largeText = stackSearchContent(width, fontScale);
   // Leave enough room for the longest localized word alongside the icon.
   const stackFoodActions = width < Math.max(304, 296 * fontScale);
   const actionStyle = [local.createAction, !stackFoodActions && local.sideAction];
@@ -153,13 +158,13 @@ export function SearchScreen({
     <>
       <View style={styles.header}>
         <IconButton label={t.back} glyph="×" onPress={onBack} />
-        <View style={local.title}>
+        <View style={[local.title, largeText && local.largeTextTitle]}>
           <Text accessibilityRole="header" style={styles.title}>
             {t.addFood}
           </Text>
           <Text style={styles.meta}>{date}</Text>
         </View>
-        <View style={local.headerSpacer} />
+        {!largeText && <View style={local.headerSpacer} />}
       </View>
       <View style={local.controls}>
         <View style={local.searchRow}>
@@ -449,6 +454,8 @@ function FoodResults({
   onPick: (food: Food) => void;
   footer: ReactElement;
 }) {
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = stackSearchContent(width, fontScale);
   const sections = [
     { key: "personal", title: t.searchPersonalFoods, data: personalFoods },
     { key: "catalog", title: heading, data: foods },
@@ -487,17 +494,24 @@ function FoodResults({
             style={({ pressed }) => [
               styles.row,
               local.result,
+              stacked && local.stackedResult,
               index === section.data.length - 1 && local.finalResult,
               pressed && styles.pressed,
             ]}
           >
-            <View style={styles.stretch}>
+            <View style={stacked ? local.fullResultName : styles.stretch}>
               <Text style={local.name}>{item.name}</Text>
               <Text style={styles.meta}>
                 {source} · {quantity}
               </Text>
             </View>
-            <Text style={[energy === null ? styles.meta : styles.body, local.energy]}>
+            <Text
+              style={[
+                energy === null ? styles.meta : styles.body,
+                local.energy,
+                stacked && local.stackedEnergy,
+              ]}
+            >
               {energy === null ? (
                 t.unavailable
               ) : (
@@ -523,6 +537,7 @@ function FoodResults({
 
 const local = StyleSheet.create({
   title: { flex: 1, alignItems: "center", gap: 3 },
+  largeTextTitle: { alignItems: "flex-start" },
   headerSpacer: { width: 44 },
   controls: { paddingHorizontal: 16, paddingTop: 12, gap: 12 },
   searchRow: { flexDirection: "row", alignItems: "center", gap: 8 },
@@ -617,9 +632,12 @@ const local = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.field,
   },
+  stackedResult: { flexWrap: "wrap", justifyContent: "space-between" },
+  fullResultName: { width: "100%" },
   finalResult: { borderBottomLeftRadius: 20, borderBottomRightRadius: 20 },
   name: { ...fontFace("600"), color: colors.text, fontSize: 16, marginBottom: 3 },
   energy: { flexShrink: 1, maxWidth: "32%", textAlign: "right" },
+  stackedEnergy: { maxWidth: "80%", textAlign: "left" },
   pick: {
     width: 34,
     height: 34,
