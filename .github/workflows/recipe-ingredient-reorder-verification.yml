@@ -19,7 +19,7 @@ jobs:
           fetch-depth: 8
       - name: Verify the exact recipe source
         run: |
-          source=3f0315b4f10d05c9954281df708a7d42a907287c
+          source=898080c28319b311bce41fad9b7e7a0245e865b0
           echo "Recipe app source: $source"
           test "$(git diff --name-only "$source" HEAD)" = "$(printf '%s\n' \
             .github/scripts/android-recipe-ingredient-reorder-smoke.py \
