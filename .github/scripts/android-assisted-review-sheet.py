@@ -1,5 +1,7 @@
 """Verify a simulated assisted-review approval in an offline Android release."""
 
+import json
+import math
 import os
 from pathlib import Path
 import re
@@ -142,20 +144,52 @@ def replace_amount(value):
     find(value, widget="android.widget.EditText")
 
 
-def reveal_logged_row(label):
-    for _ in range(4):
-        try:
-            return find(label, timeout=4)
-        except AssertionError:
-            adb("shell", "input", "swipe", "450", "1060", "450", "615", "400")
-    raise AssertionError(f"Unable to scroll to the committed diary row {label!r}")
+def expect_stored_snapshot(expected_assisted, artifact=None):
+    marker = "EDO_ASSISTED_DIARY_FIXTURE"
+    deadline = time.monotonic() + 35
+    last = None
+    while time.monotonic() < deadline:
+        for line in reversed(adb("logcat", "-d", "-s", "ReactNativeJS").splitlines()):
+            if marker not in line:
+                continue
+            payload = line.split(marker, 1)[1]
+            try:
+                last = json.loads(payload[payload.index("["):payload.rindex("]") + 1])
+            except (ValueError, json.JSONDecodeError):
+                continue
+            break
+        if last is None or len(last) != (2 if expected_assisted else 1):
+            time.sleep(1)
+            continue
+        baseline = [item for meal in last for item in meal["items"] if item["name"] == "Quick kcal"]
+        if len(baseline) != 1 or not math.isclose(baseline[0]["kcal"], 60):
+            time.sleep(1)
+            continue
+        if expected_assisted:
+            assisted = [meal for meal in last if len(meal["items"]) == 2]
+            if len(assisted) != 1:
+                time.sleep(1)
+                continue
+            items = {item["sourceId"]: item for item in assisted[0]["items"]}
+            assert set(items) == {"F503100", "B101000"}, items
+            for source, amount, kcal in [("F503100", 100, 79), ("B101000", 125.5, 263.55)]:
+                item = items[source]
+                assert item["amount"] == amount and item["unit"] == "g", item
+                assert math.isclose(item["kcal"], kcal), item
+        else:
+            assert len(last[0]["items"]) == 1, last
+        if artifact:
+            output = Path(os.environ["RUNNER_TEMP"]) / "edo-assisted-review-approval"
+            output.mkdir(exist_ok=True)
+            (output / (artifact + ".json")).write_text(json.dumps(last, indent=2) + "\n")
+        return last
+    raise AssertionError(f"No matching reopened diary snapshot: {last!r}")
 
 
-def require_complete_meal():
+def require_complete_meal(artifact=None):
     find("bisher 403 kcal", fragments=True)
     find("Quick kcal, 60 kcal")
-    reveal_logged_row("Banane roh, 100 g, 79 kcal")
-    reveal_logged_row("Vollkornbrot, 125,5 g, 264 kcal")
+    expect_stored_snapshot(True, artifact)
 
 
 def review_edited_meal():
@@ -175,21 +209,24 @@ def review_edited_meal():
     find("2 Zutaten eintragen · 343 kcal")
     capture("german-reviewed-amount")
     tap("2 Zutaten eintragen · 343 kcal", scroll=True)
-    require_complete_meal()
+    require_complete_meal("after-approval")
 
 
+expect_stored_snapshot(False, "after-cancel")
 review_edited_meal()
 tap("Geprüfte Mahlzeit rückgängig machen")
 find("bisher 60 kcal", fragments=True)
 find("Quick kcal, 60 kcal")
 assert_absent("Banane roh")
 assert_absent("Vollkornbrot")
+expect_stored_snapshot(False, "after-undo")
 capture("undo-kept-unrelated-meal")
 review_edited_meal()
 stop()
+adb("logcat", "-c")
 start()
 assert_offline()
-require_complete_meal()
+require_complete_meal("cold-reopen")
 capture("reviewed-meal-reopened-offline")
 print("Cancel wrote no meal. Approval saved both real BLS items. Undo preserved the unrelated 60 kcal meal.")
 print("The reviewed German decimal portion and captured calories survived cold restart offline.")

@@ -19,12 +19,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          fetch-depth: 4
+          fetch-depth: 8
       - name: Confirm the isolated prototype
         run: |
           expected=adf3ab1c7deb56fbe33b95b916d07f4ab608f98c
           git merge-base --is-ancestor "$expected" HEAD
-          git diff --exit-code "$expected" HEAD -- apps packages pnpm-lock.yaml .node-version
+          git diff --exit-code "$expected" HEAD -- apps packages pnpm-lock.yaml .node-version ':!apps/mobile/App.tsx'
+          test "$(git hash-object apps/mobile/App.tsx)" = 5389815ed72689e701eb376d23ed1c734d9c496b
       - name: Prepare the Android emulator
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
@@ -90,6 +91,8 @@ jobs:
         if: always()
         with:
           name: edo-assisted-review-approval
-          path: ${{ runner.temp }}/edo-assisted-review-approval/*.png
+          path: |
+            ${{ runner.temp }}/edo-assisted-review-approval/*.png
+            ${{ runner.temp }}/edo-assisted-review-approval/*.json
           if-no-files-found: ignore
           retention-days: 14

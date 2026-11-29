@@ -369,6 +369,20 @@ function DiaryApp({
   }, [diary, weekStart, lastDay, refresh]);
   const selectedWeekDay = week.find((entry) => entry?.day === day);
   const meals = selectedWeekDay?.meals ?? null;
+  useEffect(() => {
+    if (route.kind !== "diary" || meals === null) return;
+    const fixtureSnapshot = meals.map(({ id, items }) => ({
+      id,
+      items: items.map(({ food, portion, nutrients }) => ({
+        name: food.name,
+        sourceId: food.id.sourceId,
+        amount: portion.amount,
+        unit: portion.unit,
+        kcal: nutrients.kcal,
+      })),
+    }));
+    console.info("EDO_ASSISTED_DIARY_FIXTURE", JSON.stringify(fixtureSnapshot));
+  }, [meals, route.kind]);
 
   useEffect(() => {
     if (route.kind !== "revalidate-packaged") return;
