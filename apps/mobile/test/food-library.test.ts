@@ -1,6 +1,12 @@
 import type { Food } from "@edo/core";
 import { expect, test } from "vitest";
-import { libraryFoodReference, matchLibraryName, orderLibraryFoods } from "../src/food-library.ts";
+import {
+  libraryFoodReference,
+  libraryFoodReferenceDisplay,
+  matchLibraryName,
+  orderLibraryFoods,
+} from "../src/food-library.ts";
+import { strings } from "../src/strings.ts";
 
 const drink = {
   basis: "per-100-ml",
@@ -57,6 +63,39 @@ test("keeps the stored basis and energy for an incompatible historical measureme
     measure: null,
     kcal: 41,
   });
+});
+
+test("labels the same saved serving and scaled energy in English and German", () => {
+  const nutrition = { ...drink, portionSize: { amount: 250.5, unit: "ml" } } as const;
+  expect(libraryFoodReferenceDisplay(nutrition, "en-GB", strings.en)).toEqual({
+    quantity: "250.5 ml",
+    kcal: 103,
+  });
+  expect(libraryFoodReferenceDisplay(nutrition, "de-DE", strings.de)).toEqual({
+    quantity: "250,5 ml",
+    kcal: 103,
+  });
+});
+
+test("labels the usable basis for old servings and retains unknown energy", () => {
+  expect(
+    libraryFoodReferenceDisplay(
+      { ...drink, portionSize: { amount: 250, unit: "g" } },
+      "de-DE",
+      strings.de,
+    ),
+  ).toEqual({ quantity: "Pro 100 ml", kcal: 41 });
+  expect(
+    libraryFoodReferenceDisplay(
+      {
+        ...drink,
+        portionSize: { amount: 250, unit: "ml" },
+        nutrients: { ...drink.nutrients, kcal: null },
+      },
+      "en-GB",
+      strings.en,
+    ),
+  ).toEqual({ quantity: "250 ml", kcal: null });
 });
 
 test("sorts by count with localized name ties and keeps name search applied", () => {
