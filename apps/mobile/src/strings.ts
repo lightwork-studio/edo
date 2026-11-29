@@ -242,6 +242,8 @@ export const strings = {
     progressAverage: "avg",
     progressLoggedDays: (count: string, days: number) =>
       days === 1 ? `${count} logged day` : `${count} logged days`,
+    progressDaysOverTarget: (count: string, days: number) =>
+      days === 1 ? `${count} day over target` : `${count} days over target`,
     progressMacroGoal: (grams: string) => `of ${grams} g`,
     caloriesOverTarget: (kcal: string) => `${kcal} kcal over target`,
     caloriesUnderTarget: (kcal: string) => `${kcal} kcal under target`,
@@ -514,6 +516,8 @@ export const strings = {
     progressAverage: "Ø",
     progressLoggedDays: (count: string, days: number) =>
       days === 1 ? `${count} erfasster Tag` : `${count} erfasste Tage`,
+    progressDaysOverTarget: (count: string, days: number) =>
+      days === 1 ? `${count} Tag über dem Ziel` : `${count} Tage über dem Ziel`,
     progressMacroGoal: (grams: string) => `von ${grams} g`,
     caloriesOverTarget: (kcal: string) => `${kcal} kcal über dem Ziel`,
     caloriesUnderTarget: (kcal: string) => `${kcal} kcal unter dem Ziel`,
