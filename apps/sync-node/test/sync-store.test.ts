@@ -1295,11 +1295,11 @@ test("pages current meals across captured days with a range-specific account rev
   const upper = sessionFor(store.createAccount("ALPHA", lineage));
   const firstDay = "2026-11-04";
   const lastDay = "2026-11-07";
-  const outside = Array.from({ length: 33 }, (_, index) => {
+  const outside = Array.from({ length: 38 }, (_, index) => {
     const id = `outside-${index}`;
     return put(id, id, null, capturedMealForDay(id, "2026-11-03"));
   });
-  expect(push(store, alpha, ...outside).results).toHaveLength(33);
+  expect(push(store, alpha, ...outside.slice(0, 33)).results).toHaveLength(33);
 
   const early = capturedMeal("first-day-meal", "Legacy oats");
   const first = {
@@ -1334,9 +1334,9 @@ test("pages current meals across captured days with a range-specific account rev
   ]);
 
   const other = capturedMeal(first.id, "Other account oats");
-  expect(push(store, upper, put(other.id, "upper", null, other)).results).toMatchObject([
-    { status: "accepted", revision: 1 },
-  ]);
+  expect(
+    push(store, upper, ...outside, put(other.id, "upper", null, other)).results.at(-1),
+  ).toEqual({ status: "accepted", revision: 39, submissionId: "upper" });
   const before = readFileSync(filename);
   const empty = store.readMealRange(account, firstDay, lastDay);
   if (!empty?.next) throw new Error("Expected a continuing empty meal range page");
@@ -1360,9 +1360,15 @@ test("pages current meals across captured days with a range-specific account rev
     revision: 39,
     next: null,
   });
-  expect(store.readMealRange("ALPHA", firstDay, lastDay)).toEqual({
-    meals: [{ ...other, revision: 1 }],
-    revision: 1,
+  const upperPage = store.readMealRange("ALPHA", firstDay, lastDay);
+  expect(upperPage).toEqual({
+    ...empty,
+    next: { ...next, accountBinding: "ALPHA" },
+  });
+  if (!upperPage?.next) throw new Error("Expected the matching cursor for the other account");
+  expect(store.readMealRange("ALPHA", firstDay, lastDay, upperPage.next)).toEqual({
+    meals: [{ ...other, revision: 39 }],
+    revision: 39,
     next: null,
   });
   expect(store.readMealRange("Alpha", firstDay, lastDay)).toBeNull();
