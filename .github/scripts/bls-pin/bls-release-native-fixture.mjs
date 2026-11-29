@@ -20,6 +20,9 @@ function makeRelease(label, englishName, kcal) {
       "UPDATE food SET name = ?, alternate_name = ?, kcal = ? WHERE source_id = 'F503100'",
     );
     assert.equal(update.run(englishName, englishName, kcal).changes, 1);
+    db.prepare("UPDATE catalog_metadata SET changes = ?").run(
+      "Modified one public sample label and energy value for native verification only.",
+    );
     db.exec("INSERT INTO food_search(food_search) VALUES ('rebuild')");
     assert.equal(db.prepare("PRAGMA quick_check(1)").get().quick_check, "ok");
     const metadata = db.prepare("SELECT * FROM catalog_metadata").get();
@@ -40,7 +43,7 @@ function makeRelease(label, englishName, kcal) {
       attribution: {
         name: metadata.attribution,
         license: "CC BY 4.0 (" + metadata.license_url + ")",
-        changes: "Modified one public sample label and energy value for native verification only.",
+        changes: metadata.changes,
       },
       artifact: { bytes: bytes.byteLength, sha256: artifactDigest },
       counts: { accepted: rows, rejected: 0 },
@@ -115,5 +118,6 @@ if (command === "prepare") {
     log("unexpected", path);
     response.writeHead(404).end();
   });
+  server.on("tlsClientError", (error) => console.error("Fixture TLS handshake:", error.code));
   server.listen(port, "127.0.0.1");
 }

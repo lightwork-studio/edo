@@ -23,7 +23,7 @@ jobs:
           fetch-depth: 2
       - name: Record the exact app source
         run: |
-          expected=1a865a573ab88b4d11d2c4aabc19cf40c91f8299
+          expected=3f313c740aee602e863ce199a43e88374e5a03b1
           git merge-base --is-ancestor "$expected" HEAD
           git diff --exit-code "$expected" HEAD -- apps packages pnpm-lock.yaml .node-version
           echo "App source $expected"
@@ -82,6 +82,12 @@ jobs:
             sleep 45
             build
           fi
+          unzip -p app/build/outputs/apk/release/app-release.apk assets/index.android.bundle \
+            | strings > "$RUNNER_TEMP/edo-bls-bundle-strings.txt"
+          for value in "$EXPO_PUBLIC_EDO_BLS_PREVIEW_ORIGIN" "$EXPO_PUBLIC_EDO_BLS_PREVIEW_SHA256" \
+            "$EXPO_PUBLIC_EDO_BLS_PREVIEW_MANIFEST_SHA256"; do
+            grep -F "$value" "$RUNNER_TEMP/edo-bls-bundle-strings.txt" > /dev/null
+          done
       - name: Interrupt, rotate, retry and reopen in airplane mode
         run: |
           fixture="$RUNNER_TEMP/edo-bls-pin-fixture"

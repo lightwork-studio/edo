@@ -27,15 +27,13 @@ def stop():
     adb("shell", "am", "force-stop", APP)
 
 
-def find_catalog_food(query, kcal, save=False):
-    tap("Log")
+def find_catalog_food(query, kcal):
     search("Search by food name", query)
     adb("shell", "input", "keyevent", "66")
     tap(query + ", BLS 4.0,", fragments=True)
     add = f"Add 100 g · {kcal} kcal"
     find(add)
-    if save:
-        tap(add)
+    tap(add)
 
 
 fixture = Path(os.environ["RUNNER_TEMP"]) / "edo-bls-pin-fixture"
@@ -47,17 +45,19 @@ adb("shell", "svc", "wifi", "disable")
 app_locale("en-US")
 assert_offline()
 start()
+tap("Log")
 wait_for_outcome("interrupted-and-rotated")
 
-find_catalog_food("Banana raw", 79, save=True)
+find_catalog_food("Banana raw", 79)
 find("Banana raw, 100 g, 79 kcal")
 capture("bundled-meal-after-interrupted-download")
 
 stop()
 (fixture / "allow-retry").touch()
 start()
-wait_for_outcome("complete-pinned-asset")
 find("Banana raw, 100 g, 79 kcal")
+tap("Log")
+wait_for_outcome("complete-pinned-asset")
 # The HTTP finish event precedes client-side hashing, SQLite verification and the cache move.
 time.sleep(5)
 stop()
@@ -66,7 +66,8 @@ start()
 assert_offline()
 find("Banana raw, 100 g, 79 kcal")
 capture("original-meal-after-offline-reopen")
-find_catalog_food("Fixture pinned banana", 81, save=True)
+tap("Log")
+find_catalog_food("Fixture pinned banana", 81)
 find("Fixture pinned banana, 100 g, 81 kcal")
 find("Banana raw, 100 g, 79 kcal")
 capture("pinned-meal-and-historical-meal")

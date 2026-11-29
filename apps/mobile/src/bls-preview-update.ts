@@ -126,7 +126,7 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   return Array.from(checksum, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-async function openCheckedCatalog(file: File, digest: string) {
+async function openCheckedCatalog(file: File, digest: string, expectedChanges?: string) {
   const bytes = await readApprovedBytes(file, digest);
   if (!bytes) throw new Error("BLS preview checksum mismatch");
   const db = await deserializeDatabaseAsync(bytes);
@@ -140,8 +140,9 @@ async function openCheckedCatalog(file: File, digest: string) {
       source_url: string;
       attribution: string;
       license_url: string;
+      changes: string;
       count: number;
-    }>(`SELECT provider, release, source_url, attribution, license_url,
+    }>(`SELECT provider, release, source_url, attribution, license_url, changes,
               (SELECT count(*) FROM food) AS count FROM catalog_metadata WHERE singleton = 1`);
     if (
       version?.user_version !== schema ||
@@ -151,6 +152,7 @@ async function openCheckedCatalog(file: File, digest: string) {
       metadata.source_url !== sourceUrl ||
       metadata.attribution !== attribution ||
       metadata.license_url !== licenseUrl ||
+      (expectedChanges !== undefined && metadata.changes !== expectedChanges) ||
       metadata.count !== foodCount ||
       (await searchBls(db, "Banane", "de")).length === 0
     ) {
@@ -164,8 +166,8 @@ async function openCheckedCatalog(file: File, digest: string) {
 }
 
 export async function openBlsPreview(config: PreviewConfig) {
-  const { digest } = config;
-  if (digest === bundleSha256) return null;
+  const { digest, manifestDigest } = config;
+  if (digest === bundleSha256 && !manifestDigest) return null;
   try {
     const file = new File(Paths.cache, cacheDirectoryName, cacheFileName(config));
     return file.exists ? await openCheckedCatalog(file, digest) : null;
@@ -176,7 +178,7 @@ export async function openBlsPreview(config: PreviewConfig) {
 
 async function installPreview(config: PreviewConfig) {
   const { origin, digest, manifestDigest } = config;
-  if (digest === bundleSha256) return;
+  if (digest === bundleSha256 && !manifestDigest) return;
   const directory = new Directory(Paths.cache, cacheDirectoryName);
   const installedName = cacheFileName(config);
   const installed = new File(directory, installedName);
@@ -205,7 +207,11 @@ async function installPreview(config: PreviewConfig) {
   try {
     staged.create({ overwrite: false });
     await staged.write(artifact);
-    const checked = await openCheckedCatalog(staged, digest);
+    const checked = await openCheckedCatalog(
+      staged,
+      digest,
+      manifestDigest ? manifest.attribution.changes : undefined,
+    );
     await checked.close();
     if (installed.exists) installed.delete();
     await staged.move(installed, { overwrite: false });

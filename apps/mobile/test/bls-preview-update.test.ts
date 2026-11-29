@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { URL } from "node:url";
 import { createDiaryItem } from "@edo/core";
 import { openDiary } from "@edo/storage";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -168,7 +169,7 @@ function syntheticCatalog(banana: string, version = 1, kcal = 1) {
     db.exec(`
       PRAGMA user_version = ${version};
       CREATE TABLE catalog_metadata (singleton INTEGER PRIMARY KEY, provider TEXT,
-        release TEXT, source_url TEXT, attribution TEXT, license_url TEXT);
+        release TEXT, source_url TEXT, attribution TEXT, license_url TEXT, changes TEXT);
       CREATE TABLE food (source_id TEXT PRIMARY KEY, name TEXT, alternate_name TEXT,
         preparation TEXT, nutrition_basis TEXT, kcal REAL, protein_g REAL,
         available_carbohydrates_g REAL, fat_g REAL, fiber_g REAL);
@@ -177,7 +178,7 @@ function syntheticCatalog(banana: string, version = 1, kcal = 1) {
       INSERT INTO food SELECT 'synthetic-' || n, 'Synthetic fixture ' || n, '', 'as-sold',
         'per-100-g', 1, 0, 0, 0, 0 FROM rows;
     `);
-    db.prepare("INSERT INTO catalog_metadata VALUES (1, 'bls', ?, ?, ?, ?)").run(
+    db.prepare("INSERT INTO catalog_metadata VALUES (1, 'bls', ?, ?, ?, ?, 'Fixture')").run(
       release,
       sourceUrl,
       publisher,
@@ -503,7 +504,9 @@ it("retries an explicitly pinned BLS release after the active manifest advances"
       await original.close();
     }
     sdk.fetch.mockRejectedValue(new Error("Offline"));
-    const reopened = await open();
+    vi.resetModules();
+    const reopenOffline = await startApp(origin, digest, manifestDigest);
+    const reopened = await reopenOffline();
     expect(await searchBls(reopened.db, "Banane", "de")).toMatchObject([
       { name: "Banane aus dem Preview", nutrition: { nutrients: { kcal: 80 } } },
     ]);
@@ -550,4 +553,55 @@ it("does not reuse a digest-only cached catalog for a different pinned manifest"
   } finally {
     await bundled.close();
   }
+});
+
+it("verifies an explicitly pinned manifest even when its artifact matches the bundle", async () => {
+  const { refreshBlsPreview, openBlsPreview } = await import("../src/bls-preview-update");
+  const seedPath = new URL("../assets/bls.sqlite", import.meta.url);
+  const bundledAsset = Uint8Array.from(readFileSync(seedPath));
+  expect(sha256(bundledAsset)).toBe(bundleSha256);
+  using db = new DatabaseSync(seedPath, { readOnly: true });
+  const changes = db.prepare("SELECT changes FROM catalog_metadata").get()?.changes;
+  if (typeof changes !== "string") throw new Error("Missing bundle attribution");
+  const published = {
+    ...manifest,
+    attribution: { ...manifest.attribution, changes },
+    artifact: { bytes: bundledAsset.byteLength, sha256: bundleSha256 },
+  };
+  const raw = `${JSON.stringify(published, null, 2)}\n`;
+  const manifestDigest = sha256(Buffer.from(raw));
+  const config = { origin, digest: bundleSha256, manifestDigest };
+  sdk.fetch.mockResolvedValueOnce(rawJsonResponse(raw));
+  sdk.fetch.mockResolvedValueOnce(
+    new Response(bundledAsset, { headers: { "Content-Length": String(bundledAsset.byteLength) } }),
+  );
+
+  await refreshBlsPreview(config);
+  expect(sdk.fetch.mock.calls.map(([url]) => url)).toEqual([
+    `${route}/releases/${manifestDigest}.json`,
+    `${route}/artifacts/${bundleSha256}.sqlite`,
+  ]);
+  const approved = await openBlsPreview(config);
+  expect(approved).not.toBeNull();
+  await approved?.close();
+});
+
+it("declines a pinned manifest when its change notice differs from SQLite", async () => {
+  const { refreshBlsPreview } = await import("../src/bls-preview-update");
+  const published = {
+    ...manifest,
+    attribution: { ...manifest.attribution, changes: "Different SQLite change notice" },
+  };
+  const raw = `${JSON.stringify(published, null, 2)}\n`;
+  const manifestDigest = sha256(Buffer.from(raw));
+  sdk.fetch
+    .mockResolvedValueOnce(rawJsonResponse(raw))
+    .mockResolvedValueOnce(
+      new Response(artifact, { headers: { "Content-Length": String(artifact.byteLength) } }),
+    );
+
+  await refreshBlsPreview({ origin, digest, manifestDigest });
+  expect(sdk.fetch).toHaveBeenCalledTimes(2);
+  expect(sdk.files.has(`${cache}/${manifestDigest}-${digest}.sqlite`)).toBe(false);
+  expect(sdk.files.has(`${cache}/pending.sqlite`)).toBe(false);
 });
