@@ -1,5 +1,5 @@
 import { searchBls } from "@edo/catalog-import/bls-search";
-import { type Food, roundNutritionForDisplay } from "@edo/core";
+import type { Food } from "@edo/core";
 import type { PackagedFoodCache } from "@edo/storage";
 import type { SQLiteDatabase } from "expo-sqlite";
 import { type ComponentRef, type ReactElement, useEffect, useRef, useState } from "react";
@@ -18,7 +18,7 @@ import { openFoodFactsLicenseUrl } from "./barcode";
 import { BarcodeShortcut } from "./barcode-shortcut";
 import { SourceLink } from "./catalog-source-link";
 import { foodKey } from "./favorite-foods";
-import { matchLibraryName } from "./food-library";
+import { libraryFoodReferenceDisplay, libraryFoodSource, matchLibraryName } from "./food-library";
 import { searchCachedPackagedFoods } from "./packaged-food-search";
 import type { Language, Strings } from "./strings";
 import { colors, displayNumber, fontFace, IconButton, Notice, styles } from "./ui";
@@ -322,12 +322,6 @@ export function SearchScreen({
   );
 }
 
-const nutritionBasis = {
-  "per-100-g": "per100g",
-  "per-100-ml": "per100ml",
-  "per-portion": "perPortion",
-} as const;
-
 function Results({
   db,
   packagedCache,
@@ -442,12 +436,6 @@ function FoodResults({
   onPick: (food: Food) => void;
   footer: ReactElement;
 }) {
-  const sources = {
-    bls: t.bls,
-    "open-food-facts": t.openFoodFactsCredit,
-    local: t.myFoods,
-    usda: "USDA",
-  };
   const sections = [
     { key: "personal", title: t.searchPersonalFoods, data: personalFoods },
     { key: "catalog", title: heading, data: foods },
@@ -475,17 +463,13 @@ function FoodResults({
       )}
       ListEmptyComponent={empty ? <Notice text={empty} /> : undefined}
       renderItem={({ item, index, section }) => {
-        const kcal = roundNutritionForDisplay(item.nutrition.nutrients).kcal;
+        const { kcal, quantity } = libraryFoodReferenceDisplay(item.nutrition, locale, t);
         const energy = kcal === null ? null : displayNumber(kcal, locale, 0);
-        const source =
-          item.id.provider === "local" && item.id.sourceId.startsWith("recipe:")
-            ? t.searchRecipe
-            : sources[item.id.provider];
-        const basis = t[nutritionBasis[item.nutrition.basis]];
+        const source = libraryFoodSource(item, t);
         return (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`${item.name}, ${source}, ${energy === null ? t.unavailable : `${energy} kcal`}, ${basis}`}
+            accessibilityLabel={`${item.name}, ${source}, ${energy === null ? t.unavailable : `${energy} kcal`}, ${quantity}`}
             onPress={() => onPick(item)}
             style={({ pressed }) => [
               styles.row,
@@ -497,7 +481,7 @@ function FoodResults({
             <View style={styles.stretch}>
               <Text style={local.name}>{item.name}</Text>
               <Text style={styles.meta}>
-                {source} · {basis}
+                {source} · {quantity}
               </Text>
             </View>
             <Text style={[energy === null ? styles.meta : styles.body, local.energy]}>

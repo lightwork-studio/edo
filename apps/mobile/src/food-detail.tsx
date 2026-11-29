@@ -27,6 +27,7 @@ import {
   nutritionTargetProgress,
   readAmount,
 } from "./diary-view";
+import { describeFiber, fiberIntake, fiberProgress } from "./fiber";
 import { targetAmountStatus, targetOverflow } from "./food-detail-impact";
 import { foodPortionShortcuts } from "./food-portion-shortcuts";
 import type { Strings } from "./strings";
@@ -70,6 +71,7 @@ export function FoodDetail({
   date,
   food,
   day,
+  fiberGoal = null,
   originalItem,
   favorite,
   repeatBarcode,
@@ -81,6 +83,7 @@ export function FoodDetail({
   date: string;
   food: Food;
   day?: { items: readonly Nutrients[]; index: number; target: DailyNutritionTarget };
+  fiberGoal?: number | null;
   originalItem?: DiaryItem;
   favorite?: { selected: boolean; toggle: () => void } | { retry: () => void };
   repeatBarcode?: boolean;
@@ -117,6 +120,15 @@ export function FoodDetail({
   const energyBalance =
     dailyDisplay?.kcal == null || goals?.kcal == null ? null : goals.kcal - dailyDisplay.kcal;
   const values = [{ label: "energy", nutrient: "kcal", color: colors.accent } as const, ...macros];
+  const fiberBefore = day ? fiberIntake(day.items) : null;
+  const fiberAfter =
+    proposed && day && fiberBefore
+      ? fiberIntake([...day.items.slice(0, day.index), proposed, ...day.items.slice(day.index)])
+      : null;
+  const ringValues =
+    fiberGoal === null
+      ? values
+      : [...values, { label: "fibre", nutrient: "fiberG", color: colors.fibre } as const];
   const base = roundNutritionForDisplay(food.nutrition.nutrients);
   const source = {
     bls: t.bls,
@@ -316,23 +328,51 @@ export function FoodDetail({
               )}
             </View>
             <View style={local.rings}>
-              {values.map(({ label, nutrient, color }) => {
+              {ringValues.map(({ label, nutrient, color }) => {
                 const value = preview[nutrient];
                 const isKcal = nutrient === "kcal";
+                const isFiber = nutrient === "fiberG";
                 const unit = isKcal ? "kcal" : "g";
-                const beforeValue = beforeDisplay?.[nutrient] ?? null;
-                const afterValue = dailyDisplay?.[nutrient] ?? null;
-                const goal = goals?.[nutrient] ?? null;
+                const fiberAfterText =
+                  isFiber && fiberGoal !== null && daily
+                    ? describeFiber(fiberAfter, fiberGoal, locale, t)
+                    : null;
+                const beforeValue = isFiber
+                  ? fiberBefore && fiberGoal !== null
+                    ? fiberProgress(fiberBefore, fiberGoal).grams
+                    : null
+                  : (beforeDisplay?.[nutrient] ?? null);
+                const afterValue = isFiber
+                  ? fiberAfter && fiberGoal !== null
+                    ? fiberProgress(fiberAfter, fiberGoal).grams
+                    : null
+                  : (dailyDisplay?.[nutrient] ?? null);
+                const goal = isFiber ? fiberGoal : (goals?.[nutrient] ?? null);
                 const prior = nutritionTargetProgress(beforeValue, goal);
                 const after = nutritionTargetProgress(afterValue, goal);
-                const overflow = targetOverflow(beforeValue, afterValue, goal);
-                const balance = targetAmountStatus(afterValue, goal, unit, locale, t);
+                const overflow = isFiber
+                  ? undefined
+                  : targetOverflow(beforeValue, afterValue, goal);
+                const balance = isFiber
+                  ? fiberAfterText?.balance
+                    ? {
+                        over: false,
+                        text: fiberAfterText.balance,
+                        spoken: fiberAfterText.spokenBalance,
+                      }
+                    : null
+                  : targetAmountStatus(afterValue, goal, unit, locale, t);
+                const lowerBound = isFiber && (fiberAfter?.unknown ?? 0) > 0 ? "≥" : "";
                 const comparison =
                   daily && goal !== null
-                    ? `${afterValue === null ? t.unavailable : displayNumber(afterValue, locale, isKcal ? 0 : 1)} / ${displayNumber(goal, locale, isKcal ? 0 : 1)}${isKcal ? "" : " g"}`
+                    ? `${afterValue === null ? t.unavailable : `${lowerBound}${displayNumber(afterValue, locale, isKcal ? 0 : 1)}`} / ${displayNumber(goal, locale, isKcal ? 0 : 1)}${isKcal ? "" : " g"}`
                     : null;
-                const describe = (amount: number | null | undefined) =>
-                  amount == null ? t.unavailable : nutrientValue(amount, locale, unit);
+                const describe = (amount: number | null | undefined, atLeast = false) =>
+                  amount == null
+                    ? t.unavailable
+                    : atLeast
+                      ? t.fibreAtLeast(nutrientValue(amount, locale, unit))
+                      : nutrientValue(amount, locale, unit);
                 const numeric = (
                   <Text
                     style={[
@@ -359,12 +399,12 @@ export function FoodDetail({
                       comparison
                         ? `${t.dayImpactValue(
                             t[label],
-                            describe(beforeValue),
+                            describe(beforeValue, isFiber && (fiberBefore?.unknown ?? 0) > 0),
                             describe(value),
-                            describe(afterValue),
+                            describe(afterValue, isFiber && (fiberAfter?.unknown ?? 0) > 0),
                             describe(goal),
                             originalItem !== undefined,
-                          )}${balance ? ` ${balance.text}.` : ""}`
+                          )}${balance ? ` ${"spoken" in balance ? balance.spoken : balance.text}.` : ""}`
                         : `${t[label]}, ${describe(value)}`
                     }
                     style={[local.metric, compact && local.metricCompact]}

@@ -4,6 +4,14 @@ import {
   nutritionForPortion,
   roundNutritionForDisplay,
 } from "@edo/core";
+import { displayAmount } from "./diary-view";
+import type { Strings } from "./strings";
+
+const nutritionBases = {
+  "per-100-g": "per100g",
+  "per-100-ml": "per100ml",
+  "per-portion": "perPortion",
+} as const;
 
 export function libraryFoodReference(nutrition: FoodNutrition) {
   const { portionSize } = nutrition;
@@ -18,6 +26,31 @@ export function libraryFoodReference(nutrition: FoodNutrition) {
     }
   }
   return { measure: null, kcal: roundNutritionForDisplay(nutrition.nutrients).kcal };
+}
+
+export function libraryFoodBasis(basis: FoodNutrition["basis"], t: Strings) {
+  return t[nutritionBases[basis]];
+}
+
+export function libraryFoodReferenceDisplay(nutrition: FoodNutrition, locale: string, t: Strings) {
+  const { kcal, measure } = libraryFoodReference(nutrition);
+  const quantity = measure
+    ? `${displayAmount(measure.amount, locale)} ${measure.unit}`
+    : libraryFoodBasis(nutrition.basis, t);
+  return { kcal, quantity };
+}
+
+export function libraryFoodSource(food: Food, t: Strings) {
+  switch (food.id.provider) {
+    case "bls":
+      return t.bls;
+    case "open-food-facts":
+      return t.openFoodFactsCredit;
+    case "local":
+      return food.id.sourceId.startsWith("recipe:") ? t.searchRecipe : t.myFoods;
+    case "usda":
+      return "USDA";
+  }
 }
 
 export function matchLibraryName(query: string, locale: string) {
