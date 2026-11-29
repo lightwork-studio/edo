@@ -16,12 +16,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          fetch-depth: 3
       - name: Record the integrated source under test
         shell: bash
         run: |
           expected=2ac6f4c0f09e58f7fa1995c5b736795d636c0811
-          parent=$(git cat-file -p HEAD | awk '/^parent / {print $2; exit}')
-          test "$parent" = "$expected"
+          git merge-base --is-ancestor "$expected" HEAD
+          git diff --exit-code "$expected" HEAD -- apps packages pnpm-lock.yaml .node-version
           git log -1 --format='Verification checkout %H'
           echo "Integrated app source $expected"
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1

@@ -7,7 +7,7 @@ final class OfflineSmokeUITests: XCTestCase {
         continueAfterFailure = false
         launch(language: "en", locale: "en_US")
         tapButton("Log")
-        let search = app.textFields.matching(NSPredicate(format: "label == %@", "Search by food name")).firstMatch
+        let search = app.textFields.matching(NSPredicate(format: "label == %@", "Search foods by name")).firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 20), app.debugDescription)
         enter("bananennektar", into: search)
         tapButton("Banana nectar")
