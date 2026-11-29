@@ -1,3 +1,5 @@
+import { createDiaryItem } from "@edo/core";
+import { localDay } from "./diary-view";
 import { type OpenDiaryOptions, openDiary } from "@edo/storage";
 import { File } from "expo-file-system";
 import { moveAsync } from "expo-file-system/legacy";
@@ -64,6 +66,41 @@ async function openLocalDiaryConnection() {
   const db = await openDatabaseAsync(diaryName, { useNewConnection: true });
   try {
     const diary = await openDiary({ connection: connectionFor(db), backupBeforeMigration });
+    if (!diary.latestMealDay()) {
+      const now = new Date();
+      const prior = new Date(now);
+      prior.setDate(now.getDate() - 8);
+      diary.saveNutritionTarget({
+        id: "fixture-energy-target",
+        effectiveDay: localDay(prior),
+        configuredAt: prior.getTime(),
+        mode: "manual",
+        target: { kcal: 2150, proteinG: 150, fatG: 65, availableCarbohydratesG: 241.25 },
+      });
+      for (const [id, capturedAt, kcal] of [
+        ["fixture-current-energy", now, 1064],
+        ["fixture-historical-energy", prior, 500],
+      ] as const) {
+        diary.saveMeal({
+          id,
+          localDay: localDay(capturedAt),
+          occurredAt: capturedAt.getTime(),
+          utcOffsetMinutes: -capturedAt.getTimezoneOffset(),
+          items: [createDiaryItem(id + "-item", {
+            id: { provider: "local", sourceId: id },
+            name: id,
+            release: "energy-caption-fixture",
+            preparation: "unknown",
+            nutrition: {
+              basis: "per-portion",
+              nutrients: {
+                kcal, proteinG: null, availableCarbohydratesG: null, fatG: null, fiberG: null,
+              },
+            },
+          }, { amount: 1, unit: "portion" })],
+        });
+      }
+    }
     return {
       diary,
       newId() {
