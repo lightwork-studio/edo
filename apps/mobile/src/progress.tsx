@@ -20,6 +20,7 @@ import {
   progressSummary,
   type WeightPoint,
 } from "./progress-data";
+import { macroRingSize, progressMacroLayout } from "./progress-layout";
 import type { Strings } from "./strings";
 import {
   colors,
@@ -171,13 +172,16 @@ export function ProgressScreen({
   const { width, fontScale } = useWindowDimensions();
   const { left, right } = useSafeAreaInsets();
   const compact = width < 390 && fontScale > 1.2;
-  const macroLabelWidth = Math.ceil(106 * Math.max(1, fontScale));
-  // The scroll content and the card each have 16 points of padding on both sides.
-  const macroContentWidth = width - left - right - 64;
-  const macroColumns = Math.floor((macroContentWidth + dayGap) / (macroLabelWidth + dayGap));
-  const compactMacros = macroColumns < macros.length;
-  const separateFiber = macroColumns === macros.length;
-  const rowLabelWidth = compactMacros ? macroLabelWidth : undefined;
+  const macroLayout = progressMacroLayout({
+    width,
+    fontScale,
+    horizontalInset: left + right,
+    locale,
+    macroCount: macros.length,
+    fiberEnabled: fiberGoal !== null,
+  });
+  const rowLabelWidth = macroLayout.stacked ? macroLayout.labelWidth : undefined;
+  const fiberRow = macroLayout.stacked || macroLayout.separateFiber;
   const dayWidth = Math.ceil(42 * Math.max(1, fontScale));
   const dayRing = Math.ceil(34 * Math.max(1, fontScale));
   const summary = loadProgress(diary, today, range);
@@ -187,7 +191,8 @@ export function ProgressScreen({
       goal={fiberGoal}
       locale={locale}
       t={t}
-      rowLabelWidth={separateFiber ? macroLabelWidth : rowLabelWidth}
+      rowLabelWidth={fiberRow ? macroLayout.labelWidth : undefined}
+      ringSize={fiberRow ? macroLayout.rowRingSize : macroRingSize}
     />
   );
   const ranges = [
@@ -417,7 +422,7 @@ export function ProgressScreen({
                 action={{ label: t.retry, onPress: () => retry((value) => value + 1) }}
               />
             )}
-            <View style={compactMacros ? local.macroList : local.days}>
+            <View style={macroLayout.stacked ? local.macroList : local.days}>
               {macros.map(({ label, nutrient, color }) => {
                 const value = summary.averageMacros[nutrient];
                 const goal = summary.averageTargets[nutrient];
@@ -444,12 +449,13 @@ export function ProgressScreen({
                     color={color}
                     fraction={progress?.fraction}
                     rowLabelWidth={rowLabelWidth}
+                    ringSize={macroLayout.stacked ? macroLayout.rowRingSize : macroRingSize}
                   />
                 );
               })}
-              {!separateFiber && fiberAverage}
+              {!macroLayout.separateFiber && fiberAverage}
             </View>
-            {separateFiber && fiberAverage}
+            {macroLayout.separateFiber && fiberAverage}
             {summary.proteinTargetDays > 0 && (
               <Text style={styles.meta}>
                 {t.proteinTargetDays(summary.proteinHits, summary.proteinTargetDays)}
@@ -562,12 +568,14 @@ function FiberAverage({
   locale,
   t,
   rowLabelWidth,
+  ringSize,
 }: {
   average: FiberIntake | null;
   goal: number;
   locale: string;
   t: Strings;
   rowLabelWidth: number | undefined;
+  ringSize: number;
 }) {
   const { amount, spoken } = describeFiberAverage(average, locale, t);
   const description = [t.fibre, spoken, `${t.targetLabel} ${nutrientValue(goal, locale, "g")}`];
@@ -580,6 +588,7 @@ function FiberAverage({
       color={colors.fibre}
       fraction={average === null ? undefined : Math.min(average.grams / goal, 1)}
       rowLabelWidth={rowLabelWidth}
+      ringSize={ringSize}
     />
   );
 }
@@ -592,6 +601,7 @@ function MacroReading({
   color,
   fraction,
   rowLabelWidth,
+  ringSize,
 }: {
   label: string;
   detail: string | null;
@@ -600,6 +610,7 @@ function MacroReading({
   color: string;
   fraction: number | undefined;
   rowLabelWidth: number | undefined;
+  ringSize: number;
 }) {
   const row = rowLabelWidth !== undefined;
   return (
@@ -608,7 +619,7 @@ function MacroReading({
       accessibilityLabel={description}
       style={row ? local.macroRow : [local.day, styles.stretch]}
     >
-      <TargetRing size={60} color={color} fraction={fraction}>
+      <TargetRing size={ringSize} color={color} fraction={fraction}>
         <Text
           style={[styles.body, styles.numbers, { color }]}
           numberOfLines={1}
