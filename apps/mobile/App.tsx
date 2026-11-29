@@ -964,6 +964,7 @@ function DiaryApp({
           ) : favorites.length ? (
             <FavoriteFoodList
               t={t}
+              locale={locale}
               ids={favorites}
               localFoods={foods}
               recipeFoods={recipeFoods}
