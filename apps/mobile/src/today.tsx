@@ -20,6 +20,7 @@ import {
   totalNutrition,
 } from "./diary-view";
 import { foodKey } from "./favorite-foods";
+import { describeFiber, fiberIntake, foodsWithoutFiber } from "./fiber";
 import { isQuickKcalItem } from "./quick-kcal";
 import type { Strings } from "./strings";
 import {
@@ -46,6 +47,7 @@ export function TodayScreen({
   week,
   meals,
   target,
+  fiberGoal,
   feedback,
   syncNotice,
   recentFoods,
@@ -65,6 +67,7 @@ export function TodayScreen({
   week: (WeekDay | null)[];
   meals: DiaryMeal[] | null;
   target: DailyNutritionTarget | null;
+  fiberGoal: number | null;
   feedback: string | null;
   syncNotice: ReactNode;
   recentFoods?: readonly Food[];
@@ -78,6 +81,15 @@ export function TodayScreen({
 }) {
   const [showPicker, setShowPicker] = useState(false);
   const nutrition = meals && totalNutrition(meals);
+  const items = meals?.flatMap((meal) => meal.items) ?? [];
+  const fiber: DayFiber | null =
+    meals && fiberGoal !== null
+      ? {
+          goal: fiberGoal,
+          intake: fiberIntake(items.map((item) => item.nutrients)),
+          missing: foodsWithoutFiber(items, t),
+        }
+      : null;
   const weekday = new Intl.DateTimeFormat(locale, { weekday: "narrow", timeZone: "UTC" });
   const { width } = useWindowDimensions();
   const weekMinWidth = week.length * 44;
@@ -126,7 +138,13 @@ export function TodayScreen({
         key={day}
         summary={
           nutrition && (
-            <CompactDayNutrition nutrition={nutrition} target={target} locale={locale} t={t} />
+            <CompactDayNutrition
+              nutrition={nutrition}
+              target={target}
+              fiber={fiber}
+              locale={locale}
+              t={t}
+            />
           )
         }
         intro={
@@ -200,7 +218,13 @@ export function TodayScreen({
             <View style={[styles.content, local.timelineIntro]}>
               {syncNotice}
               {nutrition && (
-                <DayNutrition nutrition={nutrition} target={target} locale={locale} t={t} />
+                <DayNutrition
+                  nutrition={nutrition}
+                  target={target}
+                  fiber={fiber}
+                  locale={locale}
+                  t={t}
+                />
               )}
               {meals && !nutrition && <Notice text={t.totalsError} />}
             </View>
@@ -341,9 +365,17 @@ function DiaryTimeline({
   );
 }
 
+type DayFiber = {
+  goal: number;
+  intake: ReturnType<typeof fiberIntake>;
+  /** Names the logged foods without fiber data. */
+  missing: string | null;
+};
+
 type DayNutritionProps = {
   nutrition: Nutrients;
   target: DailyNutritionTarget | null;
+  fiber: DayFiber | null;
   locale: string;
   t: Strings;
 };
@@ -352,7 +384,7 @@ function energyDirection(remaining: number | null, t: Strings) {
   return remaining === null ? t.kcalLogged : remaining < 0 ? t.kcalOver : t.kcalLeft;
 }
 
-function CompactDayNutrition({ nutrition, target, locale, t }: DayNutritionProps) {
+function CompactDayNutrition({ nutrition, target, fiber, locale, t }: DayNutritionProps) {
   const logged = roundNutritionForDisplay(nutrition);
   const goals = target && roundNutritionForDisplay({ ...target, fiberG: null });
   const goalEnergy = goals?.kcal ?? null;
@@ -360,7 +392,13 @@ function CompactDayNutrition({ nutrition, target, locale, t }: DayNutritionProps
   const energyAmount = energy.amount === null ? "—" : displayNumber(energy.amount, locale, 0);
   const energyLabel = energyDirection(energy.remaining, t);
 
-  const macroAmounts = macros.map(({ label, nutrient, color }) => {
+  const macroAmounts: {
+    label: (typeof macros)[number]["label"] | "fibre";
+    color: string;
+    value: string | null;
+    spoken: string;
+    fraction: number | undefined;
+  }[] = macros.map(({ label, nutrient, color }) => {
     const used = logged[nutrient];
     const goal = goals?.[nutrient] ?? null;
     const { amount, remaining } = nutritionBalance(used, goal);
@@ -378,6 +416,16 @@ function CompactDayNutrition({ nutrition, target, locale, t }: DayNutritionProps
       fraction: nutritionTargetProgress(nutrition[nutrient], target?.[nutrient] ?? null)?.fraction,
     };
   });
+  const fiberText = fiber && describeFiber(fiber.intake, fiber.goal, locale, t);
+  if (fiber && fiberText) {
+    macroAmounts.push({
+      label: "fibre",
+      color: colors.fibre,
+      value: fiberText.compact,
+      spoken: fiberText.spoken,
+      fraction: fiberText.fraction,
+    });
+  }
   const energyBalance =
     energy.amount === null ? `${t.energy} ${t.unavailable}` : `${energyAmount} ${energyLabel}`;
 
@@ -413,7 +461,7 @@ function CompactDayNutrition({ nutrition, target, locale, t }: DayNutritionProps
                 style={[styles.numbers, local.compactInitial, { color }]}
                 allowFontScaling={false}
               >
-                {t[label][0]}
+                {label === "fibre" ? t.macroInitials.fibre : t[label][0]}
               </Text>
             </TargetRing>
             <Text style={[styles.meta, styles.numbers, local.compactAmount]}>{value ?? "—"}</Text>
@@ -424,10 +472,10 @@ function CompactDayNutrition({ nutrition, target, locale, t }: DayNutritionProps
   );
 }
 
-function DayNutrition({ nutrition, target, locale, t }: DayNutritionProps) {
+function DayNutrition({ nutrition, target, fiber, locale, t }: DayNutritionProps) {
   const { width, fontScale } = useWindowDimensions();
-  const ringSize = Math.min(150, Math.round(width * 0.385));
   const stack = width < 345 || fontScale >= 1.35;
+  const ringSize = Math.min(150, Math.round(width * (stack ? 0.5 : 0.385)));
   const energy = nutritionTargetProgress(nutrition.kcal, target?.kcal ?? null);
   const logged = roundNutritionForDisplay(nutrition);
   const goals = target ? roundNutritionForDisplay({ ...target, fiberG: null }) : null;
@@ -436,6 +484,7 @@ function DayNutrition({ nutrition, target, locale, t }: DayNutritionProps) {
     goals?.kcal ?? null,
   );
   const energyLabel = energyDirection(balance, t);
+  const fiberText = fiber && describeFiber(fiber.intake, fiber.goal, locale, t);
   return (
     <View style={[styles.card, local.hero]}>
       <View style={[local.heroContent, stack && local.heroStack]}>
@@ -451,7 +500,7 @@ function DayNutrition({ nutrition, target, locale, t }: DayNutritionProps) {
           <Text
             numberOfLines={1}
             adjustsFontSizeToFit
-            style={[styles.meta, { maxWidth: ringSize - 26 }]}
+            style={[styles.meta, { maxWidth: Math.round(ringSize * 0.6) }]}
           >
             {energyLabel}
           </Text>
@@ -492,8 +541,33 @@ function DayNutrition({ nutrition, target, locale, t }: DayNutritionProps) {
               </View>
             );
           })}
+          {fiberText && (
+            <View
+              accessible
+              accessibilityLabel={fiberText.spoken}
+              style={[styles.row, local.macro]}
+            >
+              <TargetRing size={42} color={colors.fibre} fraction={fiberText.fraction}>
+                <Text allowFontScaling={false} style={[local.glyph, { color: colors.fibre }]}>
+                  {t.macroInitials.fibre}
+                </Text>
+              </TargetRing>
+              <View style={styles.stretch}>
+                <Text style={[local.macroAmount, styles.numbers]}>
+                  {fiberText.amount}
+                  {fiberText.direction && (
+                    <Text style={local.macroDirection}> {fiberText.direction}</Text>
+                  )}
+                </Text>
+                <Text style={styles.meta}>{fiberText.detail}</Text>
+              </View>
+            </View>
+          )}
         </View>
       </View>
+      {fiberText && fiber?.missing && fiber.intake?.unknown ? (
+        <Text style={styles.meta}>{fiber.missing}</Text>
+      ) : null}
       {goals?.kcal != null && (
         <View style={local.heroFooter}>
           <Text style={[styles.meta, styles.stretch]}>

@@ -83,6 +83,10 @@ it("rejects invalid snapshots, conflicting identity and unsupported new fields",
   const bad: JsonObject[] = [
     { ...meal, id: "another-record" },
     { ...meal, localDay: "2026-02-30" },
+    // Impossible months and days must be rejected as content, not fail the whole batch.
+    { ...meal, localDay: "2026-13-01" },
+    { ...meal, localDay: "2026-00-10" },
+    { ...meal, localDay: "2026-02-32" },
     { ...meal, items: [item, item] },
     { ...meal, items: [{ ...item, portion: { amount: 0, unit: "g" } }] },
     { ...meal, items: [{ ...item, nutrients: { ...nutrients, fiberG: -1 } }] },
