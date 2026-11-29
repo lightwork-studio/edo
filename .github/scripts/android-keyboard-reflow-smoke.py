@@ -196,16 +196,19 @@ assert visible_bottom - result_top >= 54, (results.attrib["bounds"], filters.att
 capture("german-320dp-200-filter-strip-and-visible-results")
 middle = str((result_left + result_right) // 2)
 adb("shell", "input", "swipe", middle, str(visible_bottom - 4), middle, str(result_top + 4), "350")
-# Android can leave the IME up if a drag begins at a list that cannot yet scroll.
-# The device Back gesture still dismisses the keyboard without leaving Add Food.
-if ime_visible():
-    adb("shell", "input", "keyevent", "4")
-deadline = time.monotonic() + 8
-while ime_visible() and time.monotonic() < deadline:
-    time.sleep(.4)
-assert not ime_visible(), "The keyboard should be dismissed before checking the wrapped layout."
+# A short result list might not scroll. Refocus the unchanged query and submit
+# through the native Search key, as in the English pass above.
+tap("apfelkorn", widget="android.widget.EditText")
+adb("shell", "input", "keyevent", "66")
+capture("german-after-native-search-key")
+all_tab = find("Alle")
+recipe_tab = find("Rezepte", selected=True)
 find("apfelkorn", widget="android.widget.EditText")
-assert bounds(find("Rezepte", selected=True))[1] > bounds(find("Alle"))[1], "The German tabs should wrap and keep the selected Recipes scope after closing the keyboard."
+assert bounds(recipe_tab)[1] > bounds(all_tab)[1], (
+    "The German tabs should wrap and keep the selected Recipes scope after native Search.",
+    all_tab.attrib["bounds"],
+    recipe_tab.attrib["bounds"],
+)
 tap("Alle")
 find("Alle", selected=True)
 notice = "Der Produktcache konnte nicht geladen werden."
