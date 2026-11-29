@@ -12,7 +12,12 @@ import {
   View,
 } from "react-native";
 import { calendarDate, nutritionTargetProgress } from "./diary-view";
-import { type ProgressRange, progressSummary, type WeightPoint } from "./progress-data";
+import {
+  macroWindowDays,
+  type ProgressRange,
+  progressSummary,
+  type WeightPoint,
+} from "./progress-data";
 import type { Strings } from "./strings";
 import {
   colors,
@@ -373,13 +378,24 @@ export function ProgressScreen({
           </View>
           <View style={styles.card}>
             <View style={[local.spread, compact && local.stacked]}>
-              <Text accessibilityRole="header" style={[styles.meta, !compact && styles.stretch]}>
-                {t.progressMacros}
-              </Text>
+              <View style={!compact && styles.stretch}>
+                <Text accessibilityRole="header" style={styles.meta}>
+                  {t.progressMacros}
+                </Text>
+                <Text style={styles.meta}>
+                  {t.progressMacroWindow(displayNumber(macroWindowDays, locale, 0))}
+                </Text>
+              </View>
               <Pressable accessibilityRole="button" style={styles.action} onPress={onTargets}>
                 <Text style={styles.actionText}>{t.nutritionTargets}</Text>
               </Pressable>
             </View>
+            {summary.macroHistoryUnavailable && (
+              <Notice
+                text={t.progressMacroError}
+                action={{ label: t.retry, onPress: () => retry((value) => value + 1) }}
+              />
+            )}
             <View style={local.days}>
               {macros.map(({ label, nutrient, color }) => {
                 const value = summary.averageMacros[nutrient];

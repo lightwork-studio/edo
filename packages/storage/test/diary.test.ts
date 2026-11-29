@@ -108,6 +108,35 @@ const weighIn = {
   kg: 80,
 };
 
+test("reads compact captured totals for inclusive local days", async () => {
+  const { start } = createDatabase();
+  const diary = await start();
+  const serving = (id: string) => createDiaryItem(id, sourceFood, { amount: 100, unit: "ml" });
+  const save = (id: string, localDay: string, items: DiaryMeal["items"]) =>
+    diary.saveMeal({ id, localDay, occurredAt: Date.parse(`${localDay}T12:00:00Z`), items });
+
+  const saved = serving("historical-capture");
+  save("before", "2026-10-29", [serving("earlier-capture")]);
+  save("first", "2026-10-30", [
+    serving("regular-capture"),
+    { ...saved, nutrients: { ...saved.nutrients, kcal: 123, proteinG: null } },
+  ]);
+  save("empty", "2026-11-06", []);
+  save("last", "2026-11-20", [serving("latest-capture")]);
+  save("after", "2026-11-21", [serving("outside-capture")]);
+
+  expect(diary.listDailyNutrition("2026-10-30", "2026-11-20")).toEqual([
+    {
+      day: "2026-10-30",
+      nutrition: { kcal: 203, proteinG: null, availableCarbohydratesG: 0, fatG: 6, fiberG: null },
+    },
+    { day: "2026-11-20", nutrition: saved.nutrients },
+  ]);
+  expect(diary.listDailyNutrition("2026-11-06", "2026-11-06")).toEqual([]);
+  expect(() => diary.listDailyNutrition("2026-11-20", "2026-10-30")).toThrow(RangeError);
+  expect(diary.getMeal("first")?.items[1]?.nutrients.kcal).toBe(123);
+});
+
 test("counts only current owned custom food captures within the requested days", async () => {
   const { start } = createDatabase();
   const diary = await start();
