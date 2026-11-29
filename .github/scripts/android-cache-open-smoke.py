@@ -96,6 +96,20 @@ def keyboard_shown():
     return bool(re.search(r"(?:mInputShown|mIsInputViewShown)=true", adb("shell", "dumpsys", "input_method")))
 
 
+def keyboard_top():
+    displays = adb("shell", "dumpsys", "window", "displays")
+    for line in displays.splitlines():
+        if not re.search(r"(?:type|mType)=ime\b", line, re.IGNORECASE):
+            continue
+        if not re.search(r"(?:visible|mVisible)=true\b", line, re.IGNORECASE):
+            continue
+        frame = re.search(r"(?:frame|mFrame)=\[\d+,(\d+)\]", line, re.IGNORECASE)
+        if frame and int(frame.group(1)) > 0:
+            return int(frame.group(1)) - 8
+    print("Using the conservative 730px bound from the 754px IME baseline screenshot.")
+    return 730
+
+
 def scroll_results(viewport, toward_start=False):
     left, top, right, bottom = viewport
     x = str((left + right) // 2)
@@ -163,10 +177,12 @@ search("Lebensmittel suchen", "apfelkorn")
 if not keyboard_shown():
     raise AssertionError("Expected the software keyboard to remain visible during the narrow layout check")
 list_view = find("", resource="edo-add-food-results", timeout=15)
-viewport = bounds(list_view)
-left, top, right, bottom = viewport
+left, top, right, reported_bottom = bounds(list_view)
+bottom = min(reported_bottom, keyboard_top())
+viewport = (left, top, right, bottom)
 if right <= left or bottom - top < 80:
-    raise AssertionError(f"No scrollable result viewport above the keyboard: {list_view.attrib['bounds']}")
+    raise AssertionError(f"No scrollable result viewport above the keyboard: {viewport}")
+print(f"Android reported results bottom {reported_bottom}. Using visible viewport {viewport}.")
 capture("german-320dp-large-text-cache-error-keyboard")
 scroll_results(viewport)
 find("apfelkorn", widget="android.widget.EditText")
