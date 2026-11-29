@@ -56,10 +56,10 @@ environments. Don't create or set them by hand.
 To rotate either one, first pause the job that uses it (`EDO_CATALOG_WORKER_DEPLOY_ENABLED` or
 `EDO_CATALOG_PRODUCTION_ENABLED` set to `false`) and let an active run finish. Then delete the
 token in Cloudflare and have the maintainer apply the infrastructure configuration again, which
-mints a replacement and rewrites the secret. Set the switch back to `true` and check the job:
+mints a replacement and rewrites the secret. Then set the switch back to `true` and check the job:
 request a Worker deployment as below and confirm it activated, or run **Refresh Open Food Facts
-catalog** and confirm it published. Until the apply succeeds the job stays paused; if it fails,
-the job has no credential, so fix the apply before turning the switch back on.
+catalog** and confirm it succeeded (only a `published` status also proves it can write). Keep
+the switch off until the apply succeeds: until then the secret still holds the deleted token.
 
 ## Activate and verify
 

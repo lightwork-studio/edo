@@ -81,9 +81,9 @@ manifest's SHA-256 in place of `empty`. Obtain the SHA-256 from the provider's R
 if the active manifest is unreadable. Keep refresh paused until the cause is fixed or a fresh
 baseline is seeded so the job does not replay the same bad deltas.
 
-After seeding, and once the infrastructure configuration has written the publisher's key, set `EDO_CATALOG_PRODUCTION_ENABLED=true` in the
-`catalog-production` environment variables to enable the publish step. Define this switch
-only in that environment. The previous repository-level `EDO_CATALOG_REFRESH_ENABLED`
+After seeding, and once the infrastructure configuration has written the publisher's key,
+set `EDO_CATALOG_PRODUCTION_ENABLED=true` in the `catalog-production` environment variables to
+enable the publish step. Define this switch only in that environment. The previous repository-level `EDO_CATALOG_REFRESH_ENABLED`
 variable can be removed.
 Run **Refresh Open Food Facts catalog** manually once on `main` to verify the schedule's path.
 Subsequent runs are scheduled for 04:17 UTC. The job restores the prior manifest and artifact
