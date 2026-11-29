@@ -356,8 +356,8 @@ function CompactDayNutrition({ nutrition, target, locale, t }: DayNutritionProps
 
 function DayNutrition({ nutrition, target, locale, t }: DayNutritionProps) {
   const { width, fontScale } = useWindowDimensions();
-  const ringSize = Math.min(150, Math.round(width * 0.385));
   const stack = width < 345 || fontScale >= 1.35;
+  const ringSize = Math.min(150, Math.round(width * (stack ? 0.5 : 0.385)));
   const energy = nutritionTargetProgress(nutrition.kcal, target?.kcal ?? null);
   const logged = roundNutritionForDisplay(nutrition);
   const goals = target ? roundNutritionForDisplay({ ...target, fiberG: null }) : null;
@@ -381,7 +381,7 @@ function DayNutrition({ nutrition, target, locale, t }: DayNutritionProps) {
           <Text
             numberOfLines={1}
             adjustsFontSizeToFit
-            style={[styles.meta, { maxWidth: ringSize - 26 }]}
+            style={[styles.meta, { maxWidth: Math.round(ringSize * 0.6) }]}
           >
             {energyLabel}
           </Text>
