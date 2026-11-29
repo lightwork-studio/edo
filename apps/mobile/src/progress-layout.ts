@@ -1,6 +1,6 @@
 const cardPadding = 64;
 const columnGap = 3;
-export const macroRingSize = 60;
+const macroRingSize = 60;
 
 export function progressMacroLayout({
   width,
@@ -26,6 +26,6 @@ export function progressMacroLayout({
     labelWidth,
     stacked: columns < macroCount,
     separateFiber: fiberEnabled && columns === macroCount,
-    rowRingSize: Math.max(macroRingSize, Math.min(contentWidth, Math.ceil(macroRingSize * scale))),
+    ringSize: Math.max(macroRingSize, Math.min(contentWidth, Math.ceil(macroRingSize * scale))),
   };
 }

@@ -41,7 +41,12 @@ it("keeps fitting macro columns and scales stacked readings inside the safe area
   ).toMatchObject({
     stacked: true,
     separateFiber: false,
-    rowRingSize: 120,
+    ringSize: 120,
+  });
+  expect(progressMacroLayout({ ...regular, width: 768, fontScale: 2 })).toMatchObject({
+    stacked: false,
+    separateFiber: false,
+    ringSize: 120,
   });
 });
 

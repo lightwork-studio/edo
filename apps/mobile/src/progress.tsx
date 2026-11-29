@@ -20,7 +20,7 @@ import {
   progressSummary,
   type WeightPoint,
 } from "./progress-data";
-import { macroRingSize, progressMacroLayout } from "./progress-layout";
+import { progressMacroLayout } from "./progress-layout";
 import type { Strings } from "./strings";
 import {
   colors,
@@ -192,7 +192,7 @@ export function ProgressScreen({
       locale={locale}
       t={t}
       rowLabelWidth={fiberRow ? macroLayout.labelWidth : undefined}
-      ringSize={fiberRow ? macroLayout.rowRingSize : macroRingSize}
+      ringSize={macroLayout.ringSize}
     />
   );
   const ranges = [
@@ -449,7 +449,7 @@ export function ProgressScreen({
                     color={color}
                     fraction={progress?.fraction}
                     rowLabelWidth={rowLabelWidth}
-                    ringSize={macroLayout.stacked ? macroLayout.rowRingSize : macroRingSize}
+                    ringSize={macroLayout.ringSize}
                   />
                 );
               })}
