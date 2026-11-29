@@ -387,8 +387,12 @@ export function SearchScreen({
       )}
     </>
   );
-  return Platform.OS === "android" && largeText ? (
-    <KeyboardAvoidingView behavior="height" keyboardVerticalOffset={top} style={styles.stretch}>
+  return Platform.OS === "android" ? (
+    <KeyboardAvoidingView
+      behavior={largeText ? "padding" : undefined}
+      keyboardVerticalOffset={top}
+      style={styles.stretch}
+    >
       {content}
     </KeyboardAvoidingView>
   ) : (
