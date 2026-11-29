@@ -2190,7 +2190,7 @@ test("reads a supported UTF-16 store even when the captured text uses more physi
     revision: 2,
     next: null,
   });
-  expect(readFileSync(filename)).toEqual(before);
+  expect(readFileSync(filename).equals(before)).toBe(true);
 });
 
 test("refuses a current record when an incompatible store coerces its account binding", () => {
