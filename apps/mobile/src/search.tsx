@@ -5,6 +5,7 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import { type ComponentRef, type ReactElement, useEffect, useRef, useState } from "react";
 import {
   Image,
+  Keyboard,
   Pressable,
   ScrollView,
   SectionList,
@@ -173,7 +174,10 @@ export function SearchScreen({
               placeholder={t.searchPlaceholder}
               placeholderTextColor={colors.muted}
               value={query}
-              onChangeText={onQuery}
+              onChangeText={(value) => {
+                setCredit(false);
+                onQuery(value);
+              }}
               onFocus={() => setFocused(true)}
               onBlur={() => setFocused(false)}
               maxLength={120}
@@ -186,6 +190,7 @@ export function SearchScreen({
                 accessibilityLabel={t.clearSearch}
                 accessibilityRole="button"
                 onPress={() => {
+                  setCredit(false);
                   onQuery("");
                   searchInput.current?.focus();
                 }}
@@ -203,7 +208,10 @@ export function SearchScreen({
               key={id}
               accessibilityRole="tab"
               accessibilityState={{ selected: scope === id }}
-              onPress={() => onScopeChange(id)}
+              onPress={() => {
+                setCredit(false);
+                onScopeChange(id);
+              }}
               style={[local.scope, scope === id && local.selectedScope]}
             >
               <Text style={[local.actionLabel, scope === id && local.selectedLabel]}>{label}</Text>
@@ -218,13 +226,18 @@ export function SearchScreen({
             accessibilityLabel={credit ? t.closeSource : t.source}
             accessibilityRole="button"
             accessibilityState={{ expanded: credit }}
-            onPress={() => setCredit(!credit)}
+            onPress={() => {
+              Keyboard.dismiss();
+              setCredit(!credit);
+            }}
             style={styles.action}
           >
             <Text style={styles.actionText}>{t.source}</Text>
           </Pressable>
         </View>
-        {credit && (
+      </View>
+      {credit ? (
+        <ScrollView style={styles.stretch} contentContainerStyle={local.results}>
           <View style={styles.card}>
             <Text style={styles.body}>{t.credit}</Text>
             <Text style={styles.meta}>{t.creditChanges}</Text>
@@ -240,9 +253,8 @@ export function SearchScreen({
               </>
             )}
           </View>
-        )}
-      </View>
-      {scope === "recent" ? (
+        </ScrollView>
+      ) : scope === "recent" ? (
         recentFoods === null ? (
           <>
             <Notice
