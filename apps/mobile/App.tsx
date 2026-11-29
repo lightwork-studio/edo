@@ -75,7 +75,7 @@ import { ProgressScreen } from "./src/progress";
 import { type ProgressRange, recentWeightEnd, weightWindowStart } from "./src/progress-data";
 import { editQuickKcal, isQuickKcalItem, quickKcalFood, quickKcalPortion } from "./src/quick-kcal";
 import { QuickKcalScreen } from "./src/quick-kcal-screen";
-import { recentDiaryFoods } from "./src/recent-foods";
+import { recentDiaryFoods, recentShortcutDay, recentShortcutFoods } from "./src/recent-foods";
 import { RecipeEditor } from "./src/recipe-editor";
 import { RecipeList } from "./src/recipe-list";
 import { SavedMealEditor, SavedMealList } from "./src/saved-meals";
@@ -360,7 +360,7 @@ function DiaryApp({
   }, [diary, weekStart, lastDay, refresh]);
   const selectedWeekDay = week.find((entry) => entry?.day === day);
   const meals = selectedWeekDay?.meals ?? null;
-  const todayRecentOpen = route.kind === "diary" && day === today && meals !== null;
+  const todayRecentDay = recentShortcutDay(route.kind, day, today, meals !== null);
   const recentSearchOpen = route.kind === "search" && route.recentOnly === true;
   // biome-ignore lint/correctness/useExhaustiveDependencies: A committed write or retry invalidates the SQLite read.
   const recentFoods = useMemo(() => {
@@ -378,26 +378,27 @@ function DiaryApp({
     foods: Food[];
   } | null>(null);
   const todayRecentFoods =
-    todayRecent?.diary === diary && todayRecent.day === today && todayRecent.revision === refresh
+    todayRecent?.diary === diary &&
+    todayRecent.day === todayRecentDay &&
+    todayRecent.revision === refresh
       ? todayRecent.foods
       : undefined;
   useEffect(() => {
-    if (!todayRecentOpen || todayRecentFoods !== undefined) return;
+    if (todayRecentDay === null || todayRecentFoods !== undefined) return;
     // Suggestions can wait until the diary has painted and the JS thread is idle.
     const read = requestIdleCallback(
       () => {
-        let foods: Food[];
         try {
-          foods = recentDiaryFoods(diary, today).slice(0, 2);
+          const foods = recentShortcutFoods(diary, todayRecentDay);
+          setTodayRecent({ diary, day: todayRecentDay, revision: refresh, foods });
         } catch {
-          foods = [];
+          // Keep the diary available and allow a fresh read when Today reopens.
         }
-        setTodayRecent({ diary, day: today, revision: refresh, foods });
       },
       { timeout: 600 },
     );
     return () => cancelIdleCallback(read);
-  }, [diary, refresh, today, todayRecentFoods, todayRecentOpen]);
+  }, [diary, refresh, todayRecentDay, todayRecentFoods]);
 
   useEffect(() => {
     if (route.kind !== "revalidate-packaged") return;
@@ -597,7 +598,7 @@ function DiaryApp({
         target={selectedWeekDay?.target ?? null}
         feedback={feedback?.day === day ? t[feedback.kind] : null}
         syncNotice={syncNotice}
-        recentFoods={todayRecentOpen ? todayRecentFoods : undefined}
+        recentFoods={todayRecentFoods}
         onRecentFood={(food) => {
           setFeedback(null);
           const context = { ...entryTime(null, new Date()), query: "" };
