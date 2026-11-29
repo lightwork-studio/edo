@@ -367,6 +367,22 @@ function requireStoredText(decoder: TextDecoder, value: unknown, bytes: unknown)
   throw new InvalidSyncSnapshot("A stored sync value has invalid text");
 }
 
+function isTerminalReceiptOutcome(result: SubmissionResult): boolean {
+  switch (result.status) {
+    case "accepted":
+      return true;
+    case "rejected":
+      return result.code === "invalid-content";
+    case "retryable":
+      return false;
+    case "conflict":
+      return result.reason === "deleted"
+        ? result.current?.state === "deleted"
+        : result.current?.state === "live" ||
+            (result.reason === "stale" && result.current === null);
+  }
+}
+
 function verifySnapshotReceipts(db: DatabaseSync, decoder: TextDecoder): void {
   const maxStoredBytes = maxSyncEnvelopeBytes * (decoder.encoding === "utf-8" ? 1 : 2);
   const receipts = db.prepare(`
@@ -381,13 +397,7 @@ function verifySnapshotReceipts(db: DatabaseSync, decoder: TextDecoder): void {
         const json = decoder.decode(result_bytes);
         if (Buffer.byteLength(json) <= maxSyncEnvelopeBytes) {
           const result = decodeSubmissionResult(JSON.parse(json));
-          // Retryable, reused-ID, and shortened conflict responses exist only on the wire.
-          if (
-            result.submissionId === id &&
-            result.status !== "retryable" &&
-            !(result.status === "rejected" && result.code === "submission-reused") &&
-            !(result.status === "conflict" && result.current?.state === "unavailable")
-          ) {
+          if (result.submissionId === id && isTerminalReceiptOutcome(result)) {
             continue;
           }
         }

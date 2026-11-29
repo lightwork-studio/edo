@@ -216,6 +216,39 @@ test("rejects invalid UTF-8 in a stored receipt without reading a substituted ch
   expect(readFileSync(filename)).toEqual(before);
 });
 
+test("rejects a stale reason substituted for a stored deleted conflict", async () => {
+  writeSnapshotFixture(filename);
+  {
+    using store = openSyncStore(filename);
+    const session = sessionFor(store.history("alpha"));
+    expect(
+      push(store, session, put("dinner", "deleted-conflict", 2, mealContent("new-item"))).results,
+    ).toMatchObject([
+      { status: "conflict", reason: "deleted", current: { state: "deleted", revision: 3 } },
+    ]);
+    expect(
+      push(store, session, put("absent", "missing-base", 2, mealContent("new-item"))).results,
+    ).toMatchObject([{ status: "conflict", reason: "stale", current: null }]);
+  }
+  await expect(verifySyncSnapshot(filename)).resolves.toBeUndefined();
+  {
+    using db = new DatabaseSync(filename);
+    expect(
+      db
+        .prepare(`
+        UPDATE sync_receipts SET result = json_set(result, '$.reason', 'stale')
+        WHERE account_binding = 'alpha' AND submission_id = 'deleted-conflict'`)
+        .run().changes,
+    ).toBe(1);
+    expect(db.prepare("PRAGMA integrity_check(1)").get()?.integrity_check).toBe("ok");
+  }
+  const before = readFileSync(filename);
+  await expect(verifySyncSnapshot(filename)).rejects.toThrow(
+    /^A stored sync receipt has an invalid terminal outcome$/,
+  );
+  expect(readFileSync(filename)).toEqual(before);
+});
+
 test("rejects an oversized persisted receipt even when its JSON decodes", async () => {
   writeSnapshotFixture(filename);
   const outcome = { status: "accepted", submissionId: "first", revision: 1 };
@@ -233,6 +266,39 @@ test("rejects an oversized persisted receipt even when its JSON decodes", async 
   );
   expect(readFileSync(filename)).toEqual(before);
 });
+
+test("charges a UTF-16 receipt by decoded UTF-8 bytes as well as stored bytes", async () => {
+  writeFileSync(filename, "", { mode: 0o600, flag: "wx" });
+  {
+    using db = new DatabaseSync(filename);
+    db.exec("PRAGMA encoding = 'UTF-16be'; CREATE TABLE marker (value); DROP TABLE marker;");
+  }
+  writeSnapshotFixture(filename);
+  const outcome = {
+    status: "conflict",
+    submissionId: "first",
+    reason: "exists",
+    current: {
+      kind: "meal",
+      id: "lunch",
+      revision: 1,
+      state: "live",
+      content: { note: "漢".repeat(360_000) },
+    },
+  };
+  const json = JSON.stringify(outcome);
+  expect(Buffer.byteLength(json)).toBeGreaterThan(maxSyncEnvelopeBytes);
+  expect(Buffer.byteLength(json, "utf16le")).toBeLessThan(2 * maxSyncEnvelopeBytes);
+  {
+    using db = new DatabaseSync(filename);
+    db.prepare(
+      "UPDATE sync_receipts SET result = ? WHERE account_binding = 'alpha' AND submission_id = 'first'",
+    ).run(json);
+  }
+  await expect(verifySyncSnapshot(filename)).rejects.toThrow(
+    /^A stored sync receipt has an invalid terminal outcome$/,
+  );
+}, 20_000);
 
 test.each(["UTF-16le", "UTF-16be"])(
   "keeps a full historical conflict receipt in a %s snapshot after deletion",
