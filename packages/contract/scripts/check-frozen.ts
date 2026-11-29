@@ -9,7 +9,10 @@
  * the candidate. Until then nobody keeps real data in it, so changes to its material are reported
  * as warnings and the release can be frozen again.
  *
- * Base ref: FROZEN_BASE_REF, else origin/$GITHUB_BASE_REF in pull requests, else HEAD.
+ * Base ref: FROZEN_BASE_REF, else origin/$GITHUB_BASE_REF in pull requests, else the merge base
+ * with origin/main when it exists, else HEAD.
+ *
+ * CI copies this file alone and runs the base branch's version, so it imports only node: modules.
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
@@ -252,7 +255,15 @@ const invokedDirectly =
 
 if (invokedDirectly) {
   const cwd = gitText(process.cwd(), ["rev-parse", "--show-toplevel"]).trim();
-  const baseRef = defaultBaseRef();
+  let baseRef = defaultBaseRef();
+  if (baseRef === "HEAD") {
+    // Locally, compare a branch with where it left main so its own commits are checked too.
+    try {
+      baseRef = gitText(cwd, ["merge-base", "HEAD", "origin/main"]).trim() || baseRef;
+    } catch {
+      // Without origin/main, compare with HEAD.
+    }
+  }
   const { errors, warnings } = frozenReport(cwd, baseRef);
   if (warnings.length > 0) {
     console.warn(

@@ -56,7 +56,7 @@ Each release the app and server define is frozen before it ships. `pnpm contract
 
 The [release matrix](../packages/sync/test/release-registry.test.ts) is derived from the registry. Each archived peer runs against every server configuration this build supports, over HTTP and SQLite, and checks every request and reply against its frozen copy. It also exchanges records with today's sync client and device journal. A later release that no server offers must be refused without a write.
 
-[`frozen-paths.json`](../frozen-paths.json) lists the frozen paths and the shipped releases. `pnpm check:frozen` runs in `pnpm check` and compares the frozen files with the base branch. For pull requests, CI also runs the base branch's copy of the check. Until a release is listed under `shipped`, a change to its frozen files only produces a warning, and `pnpm contract:freeze <release> --refreeze` replaces them. Once it is listed, its files can never change.
+[`frozen-paths.json`](../frozen-paths.json) lists the frozen paths and the shipped releases. `pnpm check:frozen` runs in `pnpm check` and compares the frozen files with the base branch. For pull requests, CI first runs the base branch's copy of the check, before installing anything from the pull request. Changes to the CI workflow still need their own review, because a pull request runs its own copy of the workflow. Until a release is listed under `shipped`, a change to its frozen files only produces a warning, and `pnpm contract:freeze <release> --refreeze` replaces them. Once it is listed, its files can never change.
 
 ## Before publishing a release
 
