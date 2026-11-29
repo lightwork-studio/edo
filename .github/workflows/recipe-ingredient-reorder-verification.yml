@@ -1,8 +1,8 @@
-name: Android recipe ingredient order
+name: Android recipe stationary hold and deliberate drag
 
 on:
   push:
-    branches: [verify/native-recipe-ingredient-reorder]
+    branches: [verify/native-recipe-stationary-edge]
 
 permissions:
   contents: read
@@ -16,6 +16,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          fetch-depth: 8
+      - name: Verify the exact recipe source
+        run: |
+          source=3f0315b4f10d05c9954281df708a7d42a907287c
+          echo "Recipe app source: $source"
+          test "$(git diff --name-only "$source" HEAD)" = "$(printf '%s\n' \
+            .github/scripts/android-recipe-ingredient-reorder-smoke.py \
+            .github/workflows/recipe-ingredient-reorder-verification.yml \
+            apps/mobile/src/local-diary.ts)"
       - name: Prepare the Android emulator
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"

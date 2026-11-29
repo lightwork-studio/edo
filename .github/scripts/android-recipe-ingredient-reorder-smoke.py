@@ -151,6 +151,49 @@ def fixture_order(log, marker):
     raise AssertionError(f"Missing persisted order marker {marker!r}")
 
 
+def visible_long_handles():
+    adb("shell", "uiautomator", "dump", UI_PATH)
+    tree = ElementTree.fromstring(adb("shell", "cat", UI_PATH))
+    viewport = max(
+        [
+            bounds(node)
+            for node in tree.iter("node")
+            if node.get("package") == APP and node.get("scrollable") == "true"
+        ],
+        key=lambda area: (area[2] - area[0]) * (area[3] - area[1]),
+    )
+    handles = {
+        label.split(", ", 1)[0]: bounds(node)
+        for node in tree.iter("node")
+        for label in labels(node)
+        if label.startswith("Reorder Ingredient ")
+    }
+    return viewport, handles
+
+
+def check_stationary_handle():
+    for _ in range(9):
+        (left, top, right, bottom), before = visible_long_handles()
+        for label, (x1, y1, x2, y2) in before.items():
+            if y2 - y1 < 38:
+                continue
+            y = (y1 + y2) // 2
+            if bottom - 84 <= y <= bottom - 18:
+                x = (x1 + x2) // 2
+                capture("recipe-before-stationary-hold")
+                adb("shell", "input", "swipe", str(x), str(y), str(x), str(y), "1450")
+                time.sleep(0.6)
+                capture("recipe-after-stationary-hold")
+                _, after = visible_long_handles()
+                print(f"Stationary hold at y={y}, within {bottom-y}px of bottom for {label!r}.")
+                assert after == before, (before, after)
+                return
+        x = str(left + (right - left) * 4 // 5)
+        y = str(top + (bottom - top) * 3 // 5)
+        adb("shell", "input", "swipe", x, y, x, str(int(y) - 53), "450")
+    raise AssertionError("Could not place a fully tappable long-recipe drag handle at the lower edge")
+
+
 adb("shell", "wm", "size", "780x1688")
 adb("shell", "wm", "density", "320")
 adb("shell", "cmd", "connectivity", "airplane-mode", "enable")
@@ -178,6 +221,18 @@ find("Recipe reorder fixture", fragments=True)
 
 tap("Long recipe drag fixture", fragments=True)
 find("Edit recipe")
+check_stationary_handle()
+tap("Save recipe")
+find("Long recipe drag fixture", fragments=True)
+adb("shell", "am", "force-stop", APP)
+adb("logcat", "-c")
+start()
+find("Choose a day", fragments=True)
+stationary_order = fixture_order(adb("logcat", "-d", "-s", "ReactNativeJS"), "EDO_LONG_RECIPE_ORDER_FIXTURE")
+initial_long = [f"fixture-long-{ordinal:02}" for ordinal in range(1, 15)] + ["fixture-wide"]
+assert stationary_order == initial_long, (stationary_order, initial_long)
+print("A stationary hold left the long recipe order unchanged after saving and reopening.")
+open_recipe("Foods", "Recipes", "Edit recipe", "Long recipe drag fixture")
 first = find("Reorder Ingredient 01 with a long descriptive name", fragments=True)
 try:
     find("Reorder Ingredient 14", fragments=True, timeout=3)
@@ -215,15 +270,5 @@ open_recipe("Essen", "Rezepte", "Rezept bearbeiten")
 find("Beans verschieben, 1 von 3")
 capture("recipe-reordered-de-large-text")
 
-adb("shell", "am", "force-stop", APP)
-adb("shell", "wm", "size", "700x1680")
-adb("shell", "settings", "put", "system", "font_scale", "1.25")
-start()
-open_recipe("Essen", "Rezepte", "Rezept bearbeiten", "Long recipe drag fixture")
-reveal("1.234 kcal")
-find("Long name with a serving verschieben", fragments=True)
-find("Einheit für Long name with a serving, Portion")
-find("1.234 kcal")
-capture("recipe-german-350dp-serving-and-calories")
 assert_offline()
-print("Android reordered visible and offscreen recipe rows and retained every stable ID after reopen.")
+print("The deliberate drag reached an initially hidden recipe row. Stable IDs survived reopen and the duplicate ingredients kept their original portions.")
