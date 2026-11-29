@@ -1,7 +1,9 @@
 import {
   type DailyNutritionTarget,
+  type KnownNutrientTotal,
   manualNutritionTarget,
   type Nutrients,
+  sumKnownNutrient,
   sumNutrition,
   type WeighIn,
 } from "@edo/core";
@@ -23,10 +25,22 @@ export interface DiaryProgressStore {
   saveWeighIn(entry: WeighIn): void;
   listWeighIns(from: string, through: string): WeighIn[];
   /** Captured nutrient totals for logged days in an inclusive local date range. */
-  listDailyNutrition(from: string, through: string): { day: string; nutrition: Nutrients | null }[];
+  listDailyNutrition(
+    from: string,
+    through: string,
+  ): { day: string; nutrition: Nutrients | null; fiber: KnownNutrientTotal | null }[];
   /** Save a new revision. An exact retry preserves the existing save order. */
   saveNutritionTarget(entry: NutritionTargetRecord): void;
   nutritionTargetAt(day: string): NutritionTargetRecord | null;
+}
+
+function finiteTotal<T>(calculate: () => T): T | null {
+  try {
+    return calculate();
+  } catch (error) {
+    if (error instanceof RangeError) return null;
+    throw error;
+  }
 }
 
 function positive(value: unknown, field: string): number {
@@ -188,14 +202,11 @@ export function diaryProgress(db: DiarySqliteConnection): DiaryProgressStore {
           if (values) values.push(item);
           else byDay.set(day, [item]);
         }
-        return Array.from(byDay, ([day, values]) => {
-          try {
-            return { day, nutrition: sumNutrition(values) };
-          } catch (error) {
-            if (error instanceof RangeError) return { day, nutrition: null };
-            throw error;
-          }
-        });
+        return Array.from(byDay, ([day, values]) => ({
+          day,
+          nutrition: finiteTotal(() => sumNutrition(values)),
+          fiber: finiteTotal(() => sumKnownNutrient(values, "fiberG")),
+        }));
       });
     },
     saveNutritionTarget(entry) {

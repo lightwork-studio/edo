@@ -25,6 +25,9 @@ profile. Keep the internal TestFlight group and its scope stable. Expo manages t
 profile. TestFlight version 0.1.0 build 1 predates Expo Update. Install the first automated
 Preflight binary to receive subsequent updates.
 
+Check the installed beta on both platforms before external release.
+[Device smoke and recovery checklist](beta-smoke.md)
+
 ## Retry and rollback
 
 For a failed build, start a new run on the current checked revision. If the archive exists and

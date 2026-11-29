@@ -2,7 +2,16 @@ import { type CatalogDatabase, searchBls } from "@edo/catalog-import/bls-search"
 import { type Food, type Portion, type Recipe, roundNutritionForDisplay } from "@edo/core";
 import type { PackagedFoodCache } from "@edo/storage";
 import { useEffect, useRef, useState } from "react";
-import { Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import {
+  Keyboard,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { openFoodFactsLicenseUrl } from "./barcode";
 import { SourceLink } from "./catalog-source-link";
 import { readAmount } from "./diary-view";
@@ -114,6 +123,9 @@ export function RecipeEditor({
 }) {
   const t = strings[language];
   const words = copy[language];
+  const { width, fontScale } = useWindowDimensions();
+  const textScale = Math.max(1, fontScale);
+  const compact = width / textScale < 360;
   const [name, setName] = useState(current?.name ?? "");
   const [servingsText, setServingsText] = useState<string>();
   const [weightText, setWeightText] = useState<string>();
@@ -296,6 +308,8 @@ export function RecipeEditor({
                 }
                 language={language}
                 locale={locale}
+                compact={compact}
+                textScale={textScale}
                 onChange={(changes) =>
                   setIngredients((items) =>
                     items.map((item) =>
@@ -401,6 +415,8 @@ function IngredientRow({
   kcal,
   language,
   locale,
+  compact,
+  textScale,
   onChange,
   onRemove,
 }: {
@@ -408,6 +424,8 @@ function IngredientRow({
   kcal: number | null;
   language: Language;
   locale: string;
+  compact: boolean;
+  textScale: number;
   onChange: (changes: PortionChanges) => void;
   onRemove: () => void;
 }) {
@@ -418,10 +436,12 @@ function IngredientRow({
   const words = copy[language];
   const units = ingredientUnits(draft);
   const unitName = (unit: Portion["unit"]) => (unit === "portion" ? t.portion : unit);
+  const amount = draft.amount ?? displayAmount(original.portion.amount, locale);
+  const amountWidth = Math.ceil(Math.max(44, amount.length * 9 + 8) * textScale);
   return (
     <View style={local.ingredient}>
-      <View style={local.ingredientLine}>
-        <View style={styles.stretch}>
+      <View style={[local.ingredientLine, compact && local.ingredientLineCompact]}>
+        <View style={compact ? local.ingredientNameWide : styles.stretch}>
           <Text style={styles.body}>{name}</Text>
           {original.food.id.provider === "open-food-facts" && (
             <Text style={styles.meta}>{t.openFoodFactsCredit}</Text>
@@ -431,10 +451,10 @@ function IngredientRow({
           <TextInput
             accessibilityLabel={`${words.ingredientAmount(name)} (${unitName(unit)})`}
             inputMode="decimal"
-            value={draft.amount ?? displayAmount(original.portion.amount, locale)}
+            value={amount}
             onChangeText={(amount) => onChange({ amount })}
             selectTextOnFocus
-            style={local.amountInput}
+            style={[local.amountInput, { width: amountWidth }]}
           />
           {units.length === 1 ? (
             <Text style={styles.meta}>{unitName(unit)}</Text>
@@ -450,7 +470,9 @@ function IngredientRow({
             </Pressable>
           )}
         </View>
-        <Text style={[styles.meta, styles.numbers]}>{nutrientValue(kcal, locale, "kcal")}</Text>
+        <Text style={[styles.meta, styles.numbers, local.ingredientCalories]}>
+          {nutrientValue(kcal, locale, "kcal")}
+        </Text>
         <IconButton label={words.remove(name)} glyph="×" onPress={onRemove} />
       </View>
       {unitOpen && (
@@ -502,6 +524,7 @@ function IngredientSearch({
   const words = copy[language];
   const [query, setQuery] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const [cacheAttempt, setCacheAttempt] = useState(0);
   const [blsResult, setBlsResult] = useState<{
     catalog: CatalogDatabase;
     query: string;
@@ -512,7 +535,8 @@ function IngredientSearch({
   const [cachedResult, setCachedResult] = useState<{
     cache: PackagedFoodCache;
     query: string;
-    foods: Food[];
+    attempt: number;
+    foods: Food[] | null;
   }>();
   const term = query.trim();
   useEffect(() => {
@@ -521,11 +545,12 @@ function IngredientSearch({
       setCachedResult({
         cache: packagedCache,
         query: term,
+        attempt: cacheAttempt,
         foods: searchCachedPackagedFoods(packagedCache, term),
       });
     }, 150);
     return () => clearTimeout(timer);
-  }, [packagedCache, term]);
+  }, [packagedCache, term, cacheAttempt]);
 
   useEffect(() => {
     if (!catalog || catalog === "error" || !term) return;
@@ -555,9 +580,13 @@ function IngredientSearch({
       ? blsResult.foods
       : undefined;
   const cached =
-    term && cachedResult?.cache === packagedCache && cachedResult.query === term
-      ? cachedResult.foods
-      : [];
+    !term || !packagedCache
+      ? []
+      : cachedResult?.cache === packagedCache &&
+          cachedResult.query === term &&
+          cachedResult.attempt === cacheAttempt
+        ? cachedResult.foods
+        : undefined;
 
   return (
     <View style={styles.card}>
@@ -577,10 +606,10 @@ function IngredientSearch({
       {refreshing && (
         <Notice text={t.loading} pending action={{ label: t.useCachedFood, onPress: onUseSaved }} />
       )}
-      {showPackagedLicense && cached.length > 0 && (
+      {showPackagedLicense && cached && cached.length > 0 && (
         <SourceLink uri={openFoodFactsLicenseUrl} title={t.openFoodFactsLicense} />
       )}
-      {[...matches, ...cached, ...(bls ?? [])].map((food) => (
+      {[...matches, ...(cached ?? []), ...(bls ?? [])].map((food) => (
         <Pressable
           key={`${food.id.provider}:${food.id.sourceId}`}
           accessibilityRole="button"
@@ -608,16 +637,24 @@ function IngredientSearch({
           action={{ label: t.retry, onPress: onCatalogRetry }}
         />
       )}
-      {!refreshing && term !== "" && catalog !== "error" && bls === undefined && (
-        <Notice text={t.loading} pending />
-      )}
+      {!refreshing &&
+        term !== "" &&
+        ((catalog !== "error" && bls === undefined) || cached === undefined) && (
+          <Notice text={t.loading} pending />
+        )}
       {bls === null && (
         <Notice
           text={t.searchError}
           action={{ label: t.retry, onPress: () => setAttempt((value) => value + 1) }}
         />
       )}
-      {term !== "" && matches.length === 0 && bls?.length === 0 && cached.length === 0 && (
+      {cached === null && (
+        <Notice
+          text={t.packagedCacheSearchError}
+          action={{ label: t.retry, onPress: () => setCacheAttempt((value) => value + 1) }}
+        />
+      )}
+      {term !== "" && matches.length === 0 && bls?.length === 0 && cached?.length === 0 && (
         <Text style={styles.meta}>{t.noResults}</Text>
       )}
     </View>
@@ -658,16 +695,21 @@ const local = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   ingredientLine: { minHeight: 54, flexDirection: "row", alignItems: "center", gap: 8 },
+  ingredientLineCompact: { flexWrap: "wrap", justifyContent: "space-between", paddingVertical: 8 },
+  ingredientNameWide: { flexBasis: "100%" },
+  ingredientCalories: { flexShrink: 1 },
   amount: {
     minHeight: 44,
     backgroundColor: colors.field,
     borderRadius: 22,
     flexDirection: "row",
+    flexShrink: 1,
     alignItems: "center",
     paddingHorizontal: 8,
   },
   amountInput: {
-    width: 44,
+    minWidth: 44,
+    flexShrink: 1,
     minHeight: 44,
     textAlign: "right",
     paddingVertical: 6,
@@ -675,8 +717,20 @@ const local = StyleSheet.create({
     color: colors.text,
     fontSize: 15,
   },
-  unit: { minHeight: 44, minWidth: 44, justifyContent: "center", alignItems: "center" },
-  units: { flexDirection: "row", justifyContent: "flex-end", gap: 8, paddingBottom: 8 },
+  unit: {
+    minHeight: 44,
+    minWidth: 44,
+    flexShrink: 1,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  units: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "flex-end",
+    gap: 8,
+    paddingBottom: 8,
+  },
   unitOption: {
     minHeight: 44,
     paddingHorizontal: 14,
