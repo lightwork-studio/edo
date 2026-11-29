@@ -13,7 +13,7 @@ import {
   roundEnergyKcal,
 } from "@edo/core";
 import { openDiary } from "@edo/storage";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import {
   currentDayEntryTime,
   describeNutritionGoal,
@@ -33,6 +33,12 @@ import {
   totalNutrition,
 } from "../src/diary-view";
 import { foodKey, resolveFavoriteFoods } from "../src/favorite-foods";
+import {
+  type FoodSearchScope,
+  libraryFoodSource,
+  readSavedFoodSearchNames,
+  searchSavedFoods,
+} from "../src/food-library";
 import { editQuickKcal, isQuickKcalItem, quickKcalFood, quickKcalPortion } from "../src/quick-kcal";
 import { appLocale, strings } from "../src/strings";
 
@@ -156,6 +162,60 @@ function diaryConnection(db: DatabaseSync) {
     },
   });
 }
+
+test("filters saved custom foods and recipes independently and retries a failed collection", async () => {
+  using db = new DatabaseSync(":memory:");
+  const diary = await diaryConnection(db);
+  const apple: Food = {
+    id: { provider: "local", sourceId: "apple-yogurt" },
+    name: "Äpfel mit Joghurt",
+    release: null,
+    preparation: "prepared",
+    nutrition: {
+      basis: "per-100-g",
+      nutrients: { kcal: 60, proteinG: 4, availableCarbohydratesG: 8, fatG: 1, fiberG: 1 },
+    },
+  };
+  diary.saveCustomFood(apple);
+  diary.saveRecipe({
+    id: "apple-bowl",
+    name: "Äpfel Bowl",
+    servings: 2,
+    ingredients: [createDiaryItem("ingredient", apple, { amount: 200, unit: "g" })],
+  });
+  const reopened = await diaryConnection(db);
+  const search = (scope: FoodSearchScope, query: string) => {
+    const names = readSavedFoodSearchNames(reopened, scope, query.trim() !== "");
+    return searchSavedFoods(reopened, names, query, "de-DE");
+  };
+
+  const all = search("all", "apfel");
+  expect(all.foods).toEqual([apple]);
+  expect(
+    all.recipes.map(({ id, name, nutrition }) => [id.sourceId, name, nutrition.nutrients.kcal]),
+  ).toEqual([["recipe:apple-bowl", "Äpfel Bowl", 60]]);
+  expect(search("custom", " ").foods).toEqual([apple]);
+  expect(search("custom", "apfel").recipes).toEqual([]);
+  expect(search("recipes", "apfel").recipes).toEqual(all.recipes);
+  expect(search("recipes", "apfel").foods).toEqual([]);
+  expect(search("recipes", "birne").recipes).toEqual([]);
+  expect(search("recent", "apfel").foods).toEqual([]);
+  expect(search("all", " ").recipes).toEqual([]);
+  expect([...all.foods, ...all.recipes].map((food) => libraryFoodSource(food, strings.de))).toEqual(
+    ["Meine Lebensmittel", "Rezept"],
+  );
+
+  vi.spyOn(reopened, "listRecipeNames").mockImplementationOnce(() => {
+    throw new Error("Recipe read was interrupted");
+  });
+  expect(search("all", "apfel")).toEqual({
+    foods: [apple],
+    recipes: [],
+    customError: false,
+    recipeError: true,
+  });
+  expect(search("all", "apfel")).toEqual(all);
+});
 
 test("keeps a quick calorie entry on its captured diary day with unreported macros", async () => {
   using db = new DatabaseSync(":memory:");

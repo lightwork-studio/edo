@@ -18,12 +18,15 @@ import { openFoodFactsLicenseUrl } from "./barcode";
 import { BarcodeShortcut } from "./barcode-shortcut";
 import { SourceLink } from "./catalog-source-link";
 import { foodKey } from "./favorite-foods";
-import { libraryFoodReferenceDisplay, libraryFoodSource, matchLibraryName } from "./food-library";
+import {
+  type FoodSearchScope,
+  libraryFoodReferenceDisplay,
+  libraryFoodSource,
+  matchLibraryName,
+} from "./food-library";
 import { searchCachedPackagedFoods } from "./packaged-food-search";
 import type { Language, Strings } from "./strings";
 import { colors, displayNumber, fontFace, IconButton, Notice, styles } from "./ui";
-
-export type FoodSearchScope = "all" | "recent" | "custom" | "recipes";
 
 export function SearchScreen({
   t,
@@ -111,65 +114,32 @@ export function SearchScreen({
     packagedCache !== null ||
     (scope === "recent" && recentFoods?.some(({ id }) => id.provider === "open-food-facts"));
   const foodActions = (
-    <View style={local.footerActions}>
-      <View style={[local.foodActions, stackFoodActions && local.stackedFoodActions]}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t.createCustomFood}
-          onPress={onCreateFood}
-          style={({ pressed }) => [actionStyle, pressed && styles.pressed]}
-        >
-          <Text allowFontScaling={false} style={local.createIcon}>
-            +
-          </Text>
-          <Text style={[local.actionLabel, local.createLabel]}>{t.createCustomFood}</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t.quickKcal}
-          onPress={onQuickKcal}
-          style={({ pressed }) => [actionStyle, pressed && styles.pressed]}
-        >
-          <Image
-            source={require("../assets/search/quick-kcal-flame.png")}
-            accessible={false}
-            importantForAccessibility="no"
-            style={local.quickKcalIcon}
-          />
-          <Text style={[local.actionLabel, local.createLabel]}>{t.quickKcal}</Text>
-        </Pressable>
-      </View>
-      <View style={local.links}>
-        <Pressable accessibilityRole="button" style={styles.action} onPress={onMyFoods}>
-          <Text style={styles.actionText}>{t.searchManageLibrary}</Text>
-        </Pressable>
-        <Pressable
-          accessibilityLabel={credit ? t.closeSource : t.source}
-          accessibilityRole="button"
-          accessibilityState={{ expanded: credit }}
-          onPress={() => setCredit(!credit)}
-          style={styles.action}
-        >
-          <Text style={styles.actionText}>{t.source}</Text>
-        </Pressable>
-      </View>
-      {credit && (
-        <View style={styles.card}>
-          <Text style={styles.body}>{t.credit}</Text>
-          <Text style={styles.meta}>{t.creditChanges}</Text>
-          <SourceLink
-            uri="https://doi.org/10.25826/Data20251217-134202-0"
-            title="DOI 10.25826/Data20251217-134202-0"
-          />
-          <SourceLink uri="https://creativecommons.org/licenses/by/4.0/" title="CC BY 4.0" />
-          {showOpenFoodFactsCredit && (
-            <>
-              <Text style={styles.body}>{t.openFoodFactsCredit}</Text>
-              <SourceLink uri={openFoodFactsLicenseUrl} title={t.openFoodFactsLicense} />
-            </>
-          )}
-        </View>
-      )}
+    <View style={[local.foodActions, stackFoodActions && local.stackedFoodActions]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t.createCustomFood}
+        onPress={onCreateFood}
+        style={({ pressed }) => [actionStyle, pressed && styles.pressed]}
+      >
+        <Text allowFontScaling={false} style={local.createIcon}>
+          +
+        </Text>
+        <Text style={[local.actionLabel, local.createLabel]}>{t.createCustomFood}</Text>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t.quickKcal}
+        onPress={onQuickKcal}
+        style={({ pressed }) => [actionStyle, pressed && styles.pressed]}
+      >
+        <Image
+          source={require("../assets/search/quick-kcal-flame.png")}
+          accessible={false}
+          importantForAccessibility="no"
+          style={local.quickKcalIcon}
+        />
+        <Text style={[local.actionLabel, local.createLabel]}>{t.quickKcal}</Text>
+      </Pressable>
     </View>
   );
   const standaloneActions = (
@@ -240,6 +210,37 @@ export function SearchScreen({
             </Pressable>
           ))}
         </View>
+        <View style={local.links}>
+          <Pressable accessibilityRole="button" style={styles.action} onPress={onMyFoods}>
+            <Text style={styles.actionText}>{t.searchManageLibrary}</Text>
+          </Pressable>
+          <Pressable
+            accessibilityLabel={credit ? t.closeSource : t.source}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: credit }}
+            onPress={() => setCredit(!credit)}
+            style={styles.action}
+          >
+            <Text style={styles.actionText}>{t.source}</Text>
+          </Pressable>
+        </View>
+        {credit && (
+          <View style={styles.card}>
+            <Text style={styles.body}>{t.credit}</Text>
+            <Text style={styles.meta}>{t.creditChanges}</Text>
+            <SourceLink
+              uri="https://doi.org/10.25826/Data20251217-134202-0"
+              title="DOI 10.25826/Data20251217-134202-0"
+            />
+            <SourceLink uri="https://creativecommons.org/licenses/by/4.0/" title="CC BY 4.0" />
+            {showOpenFoodFactsCredit && (
+              <>
+                <Text style={styles.body}>{t.openFoodFactsCredit}</Text>
+                <SourceLink uri={openFoodFactsLicenseUrl} title={t.openFoodFactsLicense} />
+              </>
+            )}
+          </View>
+        )}
       </View>
       {scope === "recent" ? (
         recentFoods === null ? (
@@ -252,7 +253,7 @@ export function SearchScreen({
           </>
         ) : (
           <FoodResults
-            key="recent"
+            key={query.trim()}
             foods={matchRecent ? recentFoods.filter(({ name }) => matchRecent(name)) : recentFoods}
             heading={t.searchRecent}
             empty={matchRecent ? t.noResults : t.searchRecentEmpty}
@@ -268,7 +269,7 @@ export function SearchScreen({
             <Notice text={saved.error} action={{ label: t.retry, onPress: onPersonalFoodRetry }} />
           )}
           <FoodResults
-            key={scope}
+            key={`${scope}:${query.trim()}`}
             foods={saved.foods}
             heading={saved.heading}
             empty={saved.error ? undefined : query.trim() !== "" ? t.noResults : saved.empty}
@@ -563,7 +564,6 @@ const local = StyleSheet.create({
   selectedLabel: { color: colors.background },
   actionLabel: { ...fontFace("600"), color: colors.text, fontSize: 14 },
   createContainer: { paddingHorizontal: 16, paddingTop: 16 },
-  footerActions: { gap: 8 },
   links: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   foodActions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   stackedFoodActions: { flexDirection: "column", flexWrap: "nowrap" },

@@ -14,7 +14,6 @@ import {
   type DiaryProgressStore,
   type DiaryStore,
   mealFromTemplate,
-  type SavedFoodName,
   type SavedMealTemplate,
 } from "@edo/storage";
 import { fetch } from "expo/fetch";
@@ -67,7 +66,12 @@ import { foodKey } from "./src/favorite-foods";
 import { FddbImportScreen } from "./src/fddb-import-screen";
 import { loadFiberGoal, saveFiberGoal } from "./src/fiber-preference";
 import { FoodDetail } from "./src/food-detail";
-import { matchLibraryName } from "./src/food-library";
+import {
+  type FoodSearchScope,
+  matchLibraryName,
+  readSavedFoodSearchNames,
+  searchSavedFoods,
+} from "./src/food-library";
 import { type HomeTab, HomeTabs } from "./src/home-tabs";
 import { openLocalCatalog } from "./src/local-catalog";
 import { openLocalDiary } from "./src/local-diary";
@@ -82,7 +86,7 @@ import { recentDiaryFoods, recentShortcutDay, recentShortcutFoods } from "./src/
 import { RecipeEditor } from "./src/recipe-editor";
 import { RecipeList } from "./src/recipe-list";
 import { SavedMealEditor, SavedMealList } from "./src/saved-meals";
-import { type FoodSearchScope, SearchScreen } from "./src/search";
+import { SearchScreen } from "./src/search";
 import { appLocale, type Language, strings } from "./src/strings";
 import { SyncBlockerNotice, SyncBlockerScreen } from "./src/sync-blocker-screen";
 import { syncBlockerNotice } from "./src/sync-blockers";
@@ -279,61 +283,16 @@ function DiaryApp({
   }, [diary, libraryUsageOpen, today, refresh]);
   const searchScope = route.kind === "search" ? (route.searchScope ?? "all") : null;
   const personalQuery = route.kind === "search" ? route.query.trim() : "";
-  const searchAll = searchScope === "all" && personalQuery !== "";
-  const searchCustomFoods = searchAll || searchScope === "custom";
-  const searchRecipes = searchAll || searchScope === "recipes";
+  const searchHasQuery = searchScope === "all" && personalQuery !== "";
   // biome-ignore lint/correctness/useExhaustiveDependencies: Local writes and retry invalidate the saved names.
-  const personalNames = useMemo(() => {
-    let foods: SavedFoodName[] | null = null;
-    let recipes: SavedFoodName[] | null = null;
-    if (searchCustomFoods) {
-      try {
-        foods = diary.listCustomFoodNames();
-      } catch {
-        // A custom food read failure leaves recipes and catalog search usable.
-      }
-    }
-    if (searchRecipes) {
-      try {
-        recipes = diary.listRecipeNames();
-      } catch {
-        // A recipe read failure leaves custom foods and catalog search usable.
-      }
-    }
-    return { foods, recipes };
-  }, [diary, refresh, searchCustomFoods, searchRecipes]);
-  const personalMatches = useMemo(() => {
-    const match = matchLibraryName(personalQuery, locale);
-    if (!match && personalQuery !== "") {
-      return { foods: [], recipes: [], customError: false, recipeError: false };
-    }
-    const matchingIds = (names: SavedFoodName[]) =>
-      (match ? names.filter(({ name }) => match(name)) : names).map(({ id }) => id);
-    let foods: Food[] = [];
-    let recipes: Food[] = [];
-    let customError = searchCustomFoods && personalNames.foods === null;
-    let recipeError = searchRecipes && personalNames.recipes === null;
-    if (personalNames.foods !== null) {
-      try {
-        foods = diary.listCustomFoods(matchingIds(personalNames.foods));
-      } catch {
-        customError = true;
-      }
-    }
-    if (personalNames.recipes !== null) {
-      try {
-        recipes = diary.listRecipes(matchingIds(personalNames.recipes)).map(foodForRecipe);
-      } catch {
-        recipeError = true;
-      }
-    }
-    return {
-      foods: match ? foods.filter(({ name }) => match(name)) : foods,
-      recipes: match ? recipes.filter(({ name }) => match(name)) : recipes,
-      customError,
-      recipeError,
-    };
-  }, [diary, locale, personalNames, personalQuery, searchCustomFoods, searchRecipes]);
+  const personalNames = useMemo(
+    () => readSavedFoodSearchNames(diary, searchScope, searchHasQuery),
+    [diary, refresh, searchScope, searchHasQuery],
+  );
+  const personalMatches = useMemo(
+    () => searchSavedFoods(diary, personalNames, personalQuery, locale),
+    [diary, locale, personalNames, personalQuery],
+  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: Library writes and retry actions invalidate these SQLite reads.
   const library = useMemo(() => {
     let foods: Food[] | null = null;
