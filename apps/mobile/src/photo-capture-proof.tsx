@@ -2,7 +2,15 @@ import { Camera, CameraView, type PictureRef } from "expo-camera";
 import { Directory, Paths } from "expo-file-system";
 import { Image } from "expo-image";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppState, BackHandler, Button, ScrollView, StyleSheet, Text } from "react-native";
+import {
+  AppState,
+  BackHandler,
+  Button,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+} from "react-native";
 
 type Phase =
   | "idle"
@@ -96,6 +104,11 @@ export default function PhotoCaptureProof() {
 
   async function launchCamera() {
     const attempt = ++generation.current;
+    // The hosted fixture uses Expo Camera's native Simulator-generated image.
+    if (Platform.OS === "ios" && process.env.EXPO_PUBLIC_EDO_SIMULATED_PHOTO === "1") {
+      setScene({ phase: "opening", message: "Waiting for camera" });
+      return;
+    }
     setScene({ phase: "permission", message: "Checking camera permission" });
     try {
       const known = await Camera.getCameraPermissionsAsync();
@@ -149,6 +162,9 @@ export default function PhotoCaptureProof() {
   }
 
   const attempt = generation.current;
+  function markDecoded() {
+    if (activePicture.current === scene.picture) setPreviewStatus("Decoded photo visible");
+  }
   const showCamera = ["opening", "ready", "taking"].includes(scene.phase);
   return (
     <ScrollView contentContainerStyle={styles.content}>
@@ -183,10 +199,8 @@ export default function PhotoCaptureProof() {
             cachePolicy="none"
             contentFit="contain"
             style={styles.camera}
-            onLoad={() => {
-              if (activePicture.current === scene.picture)
-                setPreviewStatus("Decoded photo visible");
-            }}
+            onLoad={Platform.OS === "android" ? markDecoded : undefined}
+            onDisplay={Platform.OS === "ios" ? markDecoded : undefined}
             onError={() => {
               if (activePicture.current === scene.picture) {
                 setPreviewStatus("Could not render decoded photo");
