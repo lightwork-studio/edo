@@ -39,33 +39,23 @@ their own release paths.
   the same supervised step after they merge, with
   `pnpm exec wrangler triggers deploy --config apps/catalog-edge/wrangler.jsonc --env=""`.
 
-## Install or rotate the Worker credential
+## Worker and publisher credentials
 
-From Cloudflare **Manage Account → Account API Tokens**, create a short-lived account-owned
-token with **Account API Tokens Write** on the Edo account. Use Node 24 and the GitHub CLI,
-signed in as a repository admin for `lightwork-studio/edo` that can set environment secrets:
-the script creates the Cloudflare token before it writes the GitHub secret. Pass the token in a
-private file and use a Workers metadata-read credential as `CLOUDFLARE_API_TOKEN` for this step.
+The infrastructure repository mints both CI credentials and writes them into their GitHub
+environments. Don't create or set them by hand.
 
-```sh
-node infra/catalog/rotate-worker-token.mjs "$BOOTSTRAP_TOKEN_FILE"
-```
+- `EDO_CATALOG_WORKER_DEPLOY_TOKEN` in `catalog-worker-production`: an account-owned token
+  that can edit only the `edo-catalog` Worker. It is minted on the first apply after the
+  Worker exists, so create the Worker as [bootstrap access](#bootstrap-access) describes first.
+- `EDO_R2_ACCESS_KEY_ID` and `EDO_R2_SECRET_ACCESS_KEY` in `catalog-production`: an R2 key
+  that can read and write objects in `edo-catalogs` only. See
+  [catalog refresh operations](open-food-facts-refresh.md) for its independent enable switch and
+  recovery procedure.
 
-The command issues a 90-day account-owned Editor token scoped to `edo-catalog`, checks that
-it can read versions there and is denied access to `edo-catalog-staging`, and sends it to
-the `EDO_CATALOG_WORKER_DEPLOY_TOKEN` secret in the Worker environment. Keep the token ID
-and expiry for the next rotation. Revoke the bootstrap token and remove its temporary file
-after setup.
-
-The previous Worker token stays valid until you revoke it, but GitHub can't return its value,
-so recovery issues a new token rather than restoring the old one. After rotating, request a
-deployment and confirm it activated. Then revoke the previous token ID in Cloudflare. If the
-replacement can't deploy, revoke the replacement, fix the cause, and run the command again.
-
-For the R2 publisher, use a separate Cloudflare R2 credential with Object Read & Write on
-`edo-catalogs` and set `EDO_R2_ACCESS_KEY_ID` and `EDO_R2_SECRET_ACCESS_KEY` in
-`catalog-production`. See [catalog refresh operations](open-food-facts-refresh.md) for its
-independent enable switch and recovery procedure.
+To rotate either one, delete the token in Cloudflare and have the maintainer apply the
+infrastructure configuration again, which mints a replacement and rewrites the secret. Then
+check that the job using it still works: request a Worker deployment as below and confirm it
+activated, or run the catalog refresh.
 
 ## Activate and verify
 
