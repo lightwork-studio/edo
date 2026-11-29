@@ -80,6 +80,14 @@ export function TodayScreen({
   const { width } = useWindowDimensions();
   const weekMinWidth = week.length * 44;
   const weekPadding = Math.min(12, Math.max(0, (width - weekMinWidth) / 2));
+  const duplicateRecentNames =
+    recentFoods?.length === 2 && recentFoods[0]?.name === recentFoods[1]?.name;
+  const recentSources = {
+    bls: t.bls,
+    "open-food-facts": t.openFoodFactsCredit,
+    local: t.myFoods,
+    usda: "USDA",
+  };
   return (
     <>
       <View style={[styles.header, local.dateHeader]}>
@@ -233,31 +241,36 @@ export function TodayScreen({
           style={local.recentScroller}
           contentContainerStyle={local.recentFoods}
         >
-          {recentFoods.map((food) => (
-            <Pressable
-              key={foodKey(food.id)}
-              accessibilityRole="button"
-              accessibilityLabel={food.name}
-              accessibilityHint={t.addFood}
-              onPress={() => onRecentFood(food)}
-              style={({ pressed }) => [
-                local.recentFood,
-                { maxWidth: Math.max(44, width - 32) },
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text
-                importantForAccessibility="no"
-                accessibilityElementsHidden
-                style={local.recentPlus}
+          {recentFoods.map((food) => {
+            const label = duplicateRecentNames
+              ? `${food.name} · ${recentSources[food.id.provider]}`
+              : food.name;
+            return (
+              <Pressable
+                key={foodKey(food.id)}
+                accessibilityRole="button"
+                accessibilityLabel={label}
+                accessibilityHint={t.addFood}
+                onPress={() => onRecentFood(food)}
+                style={({ pressed }) => [
+                  local.recentFood,
+                  { maxWidth: Math.max(44, width - 32) },
+                  pressed && styles.pressed,
+                ]}
               >
-                +
-              </Text>
-              <Text numberOfLines={2} style={local.recentName}>
-                {food.name}
-              </Text>
-            </Pressable>
-          ))}
+                <Text
+                  importantForAccessibility="no"
+                  accessibilityElementsHidden
+                  style={local.recentPlus}
+                >
+                  +
+                </Text>
+                <Text numberOfLines={2} style={local.recentName}>
+                  {label}
+                </Text>
+              </Pressable>
+            );
+          })}
         </ScrollView>
       ) : null}
     </>
