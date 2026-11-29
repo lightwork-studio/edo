@@ -49,6 +49,7 @@ import {
 } from "./src/custom-food-list";
 import { CustomFoodScreen } from "./src/custom-food-screen";
 import { diaryWeekDates } from "./src/diary-calendar";
+import { fddbPickerAvailable } from "./src/diary-file-picker";
 import {
   addDays,
   currentDayEntryTime,
@@ -108,21 +109,24 @@ type FoodSelection = SearchContext & {
 type BarcodeCapture = { state: BarcodeState; fromToday?: true; scanNext?: true };
 type DeviceContext = { today: string; language: Language; locale: string };
 type SettingsParent = "progress" | "profile";
-type Route =
+type ArchiveRoute = { kind: "archive"; returnTo: SettingsParent };
+type SyncReviewParent =
   | { kind: "diary" }
-  | { kind: "sync-blockers"; returnTo: "diary" | "progress" }
   | { kind: "progress" }
   | { kind: "profile" }
+  | ({ kind: "my-foods" } & SearchContext);
+type Route =
+  | SyncReviewParent
+  | { kind: "sync-blockers"; returnTo: SyncReviewParent }
   | { kind: "weigh-in" }
   | { kind: "targets"; returnTo: SettingsParent }
   | { kind: "save-meal-template"; day: string; templateId: string; options: MealTemplateOption[] }
   | ({ kind: "repeat-meal" } & EntryTime)
-  | { kind: "archive"; returnTo: SettingsParent }
-  | { kind: "fddb-import"; returnTo: SettingsParent }
+  | ArchiveRoute
+  | { kind: "fddb-import"; returnTo: ArchiveRoute | { kind: "profile" } }
   | ({ kind: "search" } & SearchContext)
   | ({ kind: "quick-kcal"; mealId: string } & SearchContext)
   | ({ kind: "barcode"; openCameraInitially?: true } & SearchContext & BarcodeCapture)
-  | ({ kind: "my-foods" } & SearchContext)
   | ({
       kind: "custom-food";
       current: Food | null;
@@ -237,15 +241,19 @@ function DiaryApp({
   const t = strings[language];
   const { diary } = connection;
   const cachedProducts = packagedCache.value === "error" ? null : packagedCache.value?.cache;
-  const reviewFrom =
-    route.kind === "progress" || route.kind === "weigh-in"
-      ? "progress"
-      : route.kind === "diary"
-        ? "diary"
+  const reviewFrom: SyncReviewParent | null =
+    route.kind === "weigh-in"
+      ? { kind: "progress" }
+      : route.kind === "diary" ||
+          route.kind === "progress" ||
+          route.kind === "profile" ||
+          (route.kind === "my-foods" && route.fromFoodsTab)
+        ? route
         : null;
+  const reviewTab = reviewFrom?.kind;
   const syncNoticeState = useMemo(
-    () => (reviewFrom ? syncBlockerNotice(diary.sync.journal) : "clear"),
-    [diary, reviewFrom],
+    () => (reviewTab ? syncBlockerNotice(diary.sync.journal) : "clear"),
+    [diary, reviewTab],
   );
   const syncNotice =
     reviewFrom && syncNoticeState !== "clear" ? (
@@ -555,9 +563,9 @@ function DiaryApp({
         returnToTab,
       });
     } else if (route.kind === "fddb-import") {
-      setRoute({ kind: "archive", returnTo: route.returnTo });
+      setRoute(route.returnTo);
     } else if (route.kind === "sync-blockers") {
-      setRoute({ kind: route.returnTo });
+      setRoute(route.returnTo);
     } else if (route.kind === "targets" || route.kind === "archive") {
       setRoute({ kind: route.returnTo });
     } else if (route.kind === "weigh-in") {
@@ -800,7 +808,13 @@ function DiaryApp({
         t={t}
         locale={locale}
         target={readTarget(diary, today)?.target ?? null}
+        syncNotice={syncNotice}
         onTargets={() => setRoute({ kind: "targets", returnTo: "profile" })}
+        onFddbImport={
+          fddbPickerAvailable
+            ? () => setRoute({ kind: "fddb-import", returnTo: { kind: "profile" } })
+            : undefined
+        }
         onDiaryFiles={() => setRoute({ kind: "archive", returnTo: "profile" })}
       />,
     );
@@ -811,7 +825,7 @@ function DiaryApp({
         t={t}
         archive={diary}
         onBack={goBack}
-        onFddbImport={() => setRoute({ kind: "fddb-import", returnTo: route.returnTo })}
+        onFddbImport={() => setRoute({ kind: "fddb-import", returnTo: route })}
       />
     );
   }
@@ -953,6 +967,7 @@ function DiaryApp({
         locale={locale}
         date={date}
         foods={foods}
+        syncNotice={syncNotice}
         browse={browse}
         match={match}
         favorites={

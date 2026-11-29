@@ -478,3 +478,230 @@ it("reviews captured recipe yields and ingredients without changing the saved co
     recipe: { account: { state: "deleted" } },
   });
 });
+
+it("reviews both saved meal copies without recalculating or modifying their captured items", async () => {
+  using db = new DatabaseSync(":memory:");
+  const {
+    sync: { journal },
+  } = await open(db);
+  const key = { kind: "meal-template", id: "template" };
+  const food = {
+    id: { provider: "bls", sourceId: "fixture-oats" },
+    name: "Captured oats",
+    release: "fixture-release",
+    preparation: "raw",
+    nutrition: {
+      basis: "per-100-g",
+      nutrients: { kcal: 100, proteinG: 0, availableCarbohydratesG: null, fatG: 1, fiberG: 2 },
+    },
+  } as const;
+  const captured = createDiaryItem("extra-item", food, { unit: "g", amount: 89.125 });
+  const phoneItems = Array.from({ length: 21 }, (_, index) => ({
+    ...captured,
+    id: `item-${index + 1}`,
+    nutrients: { ...captured.nutrients, kcal: index === 20 ? 0 : 92.125 },
+  }));
+  const accountItems = [{ ...captured, nutrients: { ...captured.nutrients, kcal: null } }];
+  const phone = {
+    id: key.id,
+    name: "Latest phone breakfast",
+    items: phoneItems.map((item) => ({ ...item, opaque: "not a displayed field" })),
+    opaque: "private fixture",
+  };
+  const account = {
+    ...key,
+    revision: 3,
+    state: "live",
+    content: { id: key.id, name: "Latest account breakfast", items: accountItems },
+  };
+  const blocked = {
+    key,
+    baseRevision: 1,
+    base: null,
+    pending: { op: "put", submissionId: "latest-phone", content: phone },
+    attempt: null,
+    blocked: {
+      submission: {
+        ...key,
+        baseRevision: 1,
+        submissionId: "original-phone",
+        op: "put",
+        content: { ...phone, name: "Previous phone breakfast" },
+      },
+      result: {
+        submissionId: "original-phone",
+        status: "conflict",
+        reason: "stale",
+        current: {
+          ...account,
+          revision: 2,
+          content: { ...account.content, name: "Previous account breakfast" },
+        },
+      },
+    },
+  };
+  db.exec(`INSERT INTO edo_sync_binding
+    VALUES (1, 'https://example.test', 'fixture-account', 'fixture-lineage', 3, 3)`);
+  db.prepare("INSERT INTO edo_sync_outbox VALUES (?, ?, NULL, NULL, ?)").run(
+    key.kind,
+    key.id,
+    JSON.stringify(blocked),
+  );
+  db.prepare("INSERT INTO edo_sync_remote VALUES (?, ?, ?, ?)").run(
+    key.kind,
+    key.id,
+    account.revision,
+    JSON.stringify(account),
+  );
+  db.exec("PRAGMA query_only = ON");
+  const review = readSyncBlocker(journal, null);
+  if (review.state !== "blocked" || review.savedMeal?.phone.state !== "live") {
+    throw new Error("Expected a saved meal comparison");
+  }
+  expect(review.savedMeal).toEqual({
+    phone: { state: "live", template: { name: phone.name, items: phoneItems } },
+    account: { state: "live", template: { name: account.content.name, items: accountItems } },
+  });
+  expect(reviewItemPage(review.savedMeal.phone.template.items, 1).items).toEqual(
+    phoneItems.slice(20),
+  );
+  expect(db.prepare("SELECT content FROM edo_sync_outbox").get()).toEqual({
+    content: JSON.stringify(blocked),
+  });
+  expect(db.prepare("SELECT content FROM edo_sync_remote").get()).toEqual({
+    content: JSON.stringify(account),
+  });
+  db.exec("PRAGMA query_only = OFF");
+
+  const updateRemote = db.prepare("UPDATE edo_sync_remote SET revision = ?, content = ?");
+  updateRemote.run(3, JSON.stringify({ ...account, content: { ...account.content, id: "other" } }));
+  expect(readSyncBlocker(journal, null)).toMatchObject({
+    savedMeal: { account: { state: "unavailable" } },
+  });
+  db.exec("UPDATE edo_sync_binding SET observed_revision = 4, cursor = 4");
+  updateRemote.run(4, JSON.stringify({ ...key, revision: 4, state: "deleted" }));
+  expect(readSyncBlocker(journal, null)).toMatchObject({
+    savedMeal: { account: { state: "deleted" } },
+  });
+  db.exec("DELETE FROM edo_sync_remote");
+  db.prepare("UPDATE edo_sync_outbox SET content = ?").run(
+    JSON.stringify({
+      ...blocked,
+      pending: { op: "delete", submissionId: "remove-phone" },
+      blocked: {
+        ...blocked.blocked,
+        result: {
+          submissionId: "original-phone",
+          status: "rejected",
+          code: "invalid-content",
+          message: "Fixture refusal detail",
+        },
+      },
+    }),
+  );
+  expect(readSyncBlocker(journal, null)).toMatchObject({
+    savedMeal: { phone: { state: "deleted" }, account: { state: "unknown" } },
+  });
+});
+
+it("compares captured nutrition target revisions with their original dates and precision", async () => {
+  using db = new DatabaseSync(":memory:");
+  const {
+    sync: { journal },
+  } = await open(db);
+  const key = { kind: "nutrition-target", id: "target-revision" };
+  const phone = {
+    effectiveDay: "2026-11-04",
+    configuredAt: Date.UTC(2026, 10, 3, 23, 30, 0, 3),
+    mode: "manual",
+    target: { kcal: 2150.125, proteinG: 125.03125, fatG: 0, availableCarbohydratesG: 412.5 },
+  };
+  const account = {
+    effectiveDay: "2026-11-05",
+    configuredAt: Date.UTC(2026, 10, 4, 23, 30, 0, 4),
+    mode: "calculated",
+    target: { kcal: 2020.5, proteinG: 120.125, fatG: 50, availableCarbohydratesG: 272.5 },
+  };
+  const deviceContent = {
+    id: key.id,
+    ...phone,
+    input: "private calculation fixture",
+    target: { ...phone.target, future: "private nutrient fixture" },
+  };
+  const latest = { ...key, revision: 3, state: "live", content: { id: key.id, ...account } };
+  const entry = {
+    key,
+    baseRevision: 1,
+    base: null,
+    pending: { op: "put", submissionId: "latest-target", content: deviceContent },
+    attempt: null,
+    blocked: {
+      submission: {
+        ...key,
+        baseRevision: 1,
+        submissionId: "previous-target",
+        op: "put",
+        content: { ...deviceContent, effectiveDay: "2026-11-03" },
+      },
+      result: {
+        submissionId: "previous-target",
+        status: "conflict",
+        reason: "stale",
+        current: { ...latest, revision: 2, content: { id: key.id, ...phone } },
+      },
+    },
+  };
+  db.exec(`INSERT INTO edo_sync_binding
+    VALUES (1, 'https://example.test', 'fixture-account', 'fixture-lineage', 3, 3)`);
+  db.prepare("INSERT INTO edo_sync_outbox VALUES (?, ?, NULL, NULL, ?)").run(
+    key.kind,
+    key.id,
+    JSON.stringify(entry),
+  );
+  db.prepare("INSERT INTO edo_sync_remote VALUES (?, ?, ?, ?)").run(
+    key.kind,
+    key.id,
+    latest.revision,
+    JSON.stringify(latest),
+  );
+  db.exec("PRAGMA query_only = ON");
+  expect(readSyncBlocker(journal, null)).toEqual({
+    state: "blocked",
+    kind: "nutrition-target",
+    reason: "stale",
+    operation: "put",
+    next: null,
+    nutritionTarget: {
+      phone: { state: "live", snapshot: phone },
+      account: { state: "live", snapshot: account },
+    },
+  });
+  expect(db.prepare("SELECT content FROM edo_sync_outbox").get()).toEqual({
+    content: JSON.stringify(entry),
+  });
+  expect(db.prepare("SELECT content FROM edo_sync_remote").get()).toEqual({
+    content: JSON.stringify(latest),
+  });
+  db.exec("PRAGMA query_only = OFF");
+
+  const update = db.prepare("UPDATE edo_sync_remote SET revision = ?, content = ?");
+  update.run(3, JSON.stringify({ ...latest, content: { ...latest.content, id: "other" } }));
+  expect(readSyncBlocker(journal, null)).toMatchObject({
+    nutritionTarget: { account: { state: "unavailable" } },
+  });
+  update.run(
+    3,
+    JSON.stringify({
+      ...latest,
+      content: { ...latest.content, target: { ...account.target, proteinG: -1 } },
+    }),
+  );
+  expect(readSyncBlocker(journal, null)).toMatchObject({
+    nutritionTarget: { account: { state: "unavailable" } },
+  });
+  db.exec("UPDATE edo_sync_binding SET observed_revision = 4, cursor = 4");
+  update.run(4, JSON.stringify({ ...key, revision: 4, state: "deleted" }));
+  expect(readSyncBlocker(journal, null)).toMatchObject({
+    nutritionTarget: { account: { state: "deleted" } },
+  });
+});

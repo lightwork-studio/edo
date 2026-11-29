@@ -5,10 +5,12 @@ import { type Language, strings } from "./strings";
 import {
   type BlockerJournal,
   type MealReviewSide,
+  type NutritionTargetReviewSide,
   type RecipeReviewSide,
   readSyncBlocker,
   reviewItemPage,
   reviewQuantityFormatter,
+  type SavedMealReviewSide,
   type syncBlockerNotice,
   type WeighInReviewSide,
 } from "./sync-blockers";
@@ -52,6 +54,14 @@ const copy = {
       cookedWeight: "Cooked weight",
       unknownWeight: "Cooked weight unknown",
       ingredients: "Ingredients",
+    },
+    savedMealUnavailable: "Saved meal contents unavailable",
+    nutritionTarget: {
+      unavailable: "Nutrition targets unavailable",
+      localDay: "Effective day",
+      instant: "Configured time",
+      manual: "Manual target",
+      calculated: "Calculated target",
     },
     items: {
       previousPage: "Previous items",
@@ -113,6 +123,14 @@ const copy = {
       cookedWeight: "Gewicht nach dem Kochen",
       unknownWeight: "Gewicht nach dem Kochen unbekannt",
       ingredients: "Zutaten",
+    },
+    savedMealUnavailable: "Gespeicherte Mahlzeit nicht verfügbar",
+    nutritionTarget: {
+      unavailable: "Ernährungsziele nicht verfügbar",
+      localDay: "Gültig ab",
+      instant: "Zeitpunkt der Einstellung",
+      manual: "Manuelles Ziel",
+      calculated: "Berechnetes Ziel",
     },
     items: {
       previousPage: "Vorherige Einträge",
@@ -256,6 +274,38 @@ export function SyncBlockerScreen({
                   language={language}
                 />
               </>
+            ) : issue.savedMeal ? (
+              <>
+                <SavedMealSide
+                  key={`${generation}-${position}-phone`}
+                  title={words.weighIn.phone}
+                  side={issue.savedMeal.phone}
+                  locale={locale}
+                  language={language}
+                />
+                <SavedMealSide
+                  key={`${generation}-${position}-account`}
+                  title={words.weighIn.account}
+                  side={issue.savedMeal.account}
+                  locale={locale}
+                  language={language}
+                />
+              </>
+            ) : issue.nutritionTarget ? (
+              <>
+                <NutritionTargetSide
+                  title={words.weighIn.phone}
+                  side={issue.nutritionTarget.phone}
+                  locale={locale}
+                  language={language}
+                />
+                <NutritionTargetSide
+                  title={words.weighIn.account}
+                  side={issue.nutritionTarget.account}
+                  locale={locale}
+                  language={language}
+                />
+              </>
             ) : (
               <Text style={styles.meta}>{words[issue.operation]}</Text>
             )}
@@ -322,7 +372,7 @@ function CapturedTime({
   localDay: string;
   occurredAt: number;
   locale: string;
-  words: Pick<(typeof copy)[Language]["weighIn"], "localDay" | "instant">;
+  words: { readonly localDay: string; readonly instant: string };
 }) {
   return (
     <>
@@ -454,6 +504,104 @@ function RecipeSide({
         locale={locale}
         language={language}
       />
+    </View>
+  );
+}
+
+function SavedMealSide({
+  title,
+  side,
+  locale,
+  language,
+}: {
+  title: string;
+  side: SavedMealReviewSide;
+  locale: string;
+  language: Language;
+}) {
+  const words = copy[language];
+  return (
+    <View>
+      <Text accessibilityRole="header" style={styles.title}>
+        {title}
+      </Text>
+      {side.state === "live" ? (
+        <>
+          <Text style={styles.body}>{side.template.name}</Text>
+          <CapturedItems
+            title={title}
+            entries={side.template.items}
+            locale={locale}
+            language={language}
+          />
+        </>
+      ) : (
+        <Text style={styles.meta}>
+          {side.state === "unavailable" ? words.savedMealUnavailable : words.weighIn[side.state]}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+function NutritionTargetSide({
+  title,
+  side,
+  locale,
+  language,
+}: {
+  title: string;
+  side: NutritionTargetReviewSide;
+  locale: string;
+  language: Language;
+}) {
+  const words = copy[language];
+  const labels = strings[language];
+  const formatQuantity = reviewQuantityFormatter(locale);
+  const heading = (
+    <Text accessibilityRole="header" style={styles.title}>
+      {title}
+    </Text>
+  );
+  if (side.state !== "live") {
+    return (
+      <View>
+        {heading}
+        <Text style={styles.meta}>
+          {side.state === "unavailable"
+            ? words.nutritionTarget.unavailable
+            : words.weighIn[side.state]}
+        </Text>
+      </View>
+    );
+  }
+  const { effectiveDay, configuredAt, mode, target } = side.snapshot;
+  const quantities = [
+    { label: labels.energy, amount: target.kcal, unit: "kcal" },
+    ...macros.map(({ label, nutrient }) => ({
+      label: labels[label],
+      amount: target[nutrient],
+      unit: "g",
+    })),
+  ];
+  return (
+    <View>
+      {heading}
+      <Text style={styles.body}>{words.nutritionTarget[mode]}</Text>
+      <CapturedTime
+        localDay={effectiveDay}
+        occurredAt={configuredAt}
+        locale={locale}
+        words={words.nutritionTarget}
+      />
+      {quantities.map(({ label, amount, unit }) => (
+        <View key={label} style={styles.row}>
+          <Text style={[styles.meta, styles.stretch]}>{label}</Text>
+          <Text style={[styles.body, styles.numbers, { maxWidth: "60%", textAlign: "right" }]}>
+            {formatQuantity(amount)} {unit}
+          </Text>
+        </View>
+      ))}
     </View>
   );
 }
