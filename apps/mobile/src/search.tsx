@@ -179,8 +179,29 @@ export function SearchScreen({
       )}
     </View>
   );
+  const allSourceNotices = (
+    <>
+      {(personalFoodError || recipeError) && (
+        <Notice
+          text={t.searchPersonalError}
+          action={{ label: t.retry, onPress: onPersonalFoodRetry }}
+        />
+      )}
+      {onPackagedCacheRetry && (
+        <Notice
+          text={t.favoriteCacheUnavailable}
+          action={{ label: t.retry, onPress: onPackagedCacheRetry }}
+        />
+      )}
+      {catalog === null && <Notice text={t.loading} pending />}
+      {catalog === "error" && (
+        <Notice text={t.catalogError} action={{ label: t.retry, onPress: onCatalogRetry }} />
+      )}
+    </>
+  );
   const standaloneActions = (
     <ScrollView contentContainerStyle={local.createContainer} keyboardShouldPersistTaps="handled">
+      {scope === "all" && allSourceNotices}
       {foodActions}
     </ScrollView>
   );
@@ -285,51 +306,33 @@ export function SearchScreen({
             footer={foodActions}
           />
         </>
+      ) : (catalog && catalog !== "error") || packagedCache ? (
+        <Results
+          db={catalog === "error" ? null : catalog}
+          packagedCache={packagedCache}
+          t={t}
+          locale={locale}
+          language={language}
+          query={query.trim()}
+          personalFoods={allPersonalFoods}
+          onPick={onPick}
+          notices={allSourceNotices}
+          footer={foodActions}
+        />
+      ) : allPersonalFoods.length > 0 ? (
+        <FoodResults
+          key={query.trim()}
+          foods={[]}
+          personalFoods={allPersonalFoods}
+          heading={t.databaseFoods}
+          t={t}
+          locale={locale}
+          onPick={onPick}
+          notices={allSourceNotices}
+          footer={foodActions}
+        />
       ) : (
-        <>
-          {(personalFoodError || recipeError) && (
-            <Notice
-              text={t.searchPersonalError}
-              action={{ label: t.retry, onPress: onPersonalFoodRetry }}
-            />
-          )}
-          {onPackagedCacheRetry && (
-            <Notice
-              text={t.favoriteCacheUnavailable}
-              action={{ label: t.retry, onPress: onPackagedCacheRetry }}
-            />
-          )}
-          {catalog === null && <Notice text={t.loading} pending />}
-          {catalog === "error" && (
-            <Notice text={t.catalogError} action={{ label: t.retry, onPress: onCatalogRetry }} />
-          )}
-          {(catalog && catalog !== "error") || packagedCache ? (
-            <Results
-              db={catalog === "error" ? null : catalog}
-              packagedCache={packagedCache}
-              t={t}
-              locale={locale}
-              language={language}
-              query={query.trim()}
-              personalFoods={allPersonalFoods}
-              onPick={onPick}
-              footer={foodActions}
-            />
-          ) : allPersonalFoods.length > 0 ? (
-            <FoodResults
-              key={query.trim()}
-              foods={[]}
-              personalFoods={allPersonalFoods}
-              heading={t.databaseFoods}
-              t={t}
-              locale={locale}
-              onPick={onPick}
-              footer={foodActions}
-            />
-          ) : (
-            standaloneActions
-          )}
-        </>
+        standaloneActions
       )}
     </>
   );
@@ -350,6 +353,7 @@ function Results({
   query,
   personalFoods,
   onPick,
+  notices,
   footer,
 }: {
   db: SQLiteDatabase | null;
@@ -360,6 +364,7 @@ function Results({
   query: string;
   personalFoods: readonly Food[];
   onPick: (food: Food) => void;
+  notices: ReactElement;
   footer: ReactElement;
 }) {
   const [result, setResult] = useState<{
@@ -400,6 +405,7 @@ function Results({
   if (!query) {
     return (
       <ScrollView contentContainerStyle={local.createContainer} keyboardShouldPersistTaps="handled">
+        {notices}
         {footer}
       </ScrollView>
     );
@@ -413,26 +419,29 @@ function Results({
       ? result
       : null;
   return (
-    <>
-      {!current && <Notice text={t.loading} pending />}
-      {current?.blsFailure && current.foods.length === 0 && (
-        <Notice
-          text={t.searchError}
-          action={{ label: t.retry, onPress: () => setAttempt((attempt) => attempt + 1) }}
-        />
-      )}
-      <FoodResults
-        key={query}
-        foods={current?.foods ?? []}
-        personalFoods={personalFoods}
-        heading={t.databaseFoods}
-        empty={current && !current.blsFailure ? t.noResults : undefined}
-        t={t}
-        locale={locale}
-        onPick={onPick}
-        footer={footer}
-      />
-    </>
+    <FoodResults
+      key={query}
+      foods={current?.foods ?? []}
+      personalFoods={personalFoods}
+      heading={t.databaseFoods}
+      empty={current && !current.blsFailure ? t.noResults : undefined}
+      t={t}
+      locale={locale}
+      onPick={onPick}
+      notices={
+        <>
+          {notices}
+          {!current && <Notice text={t.loading} pending />}
+          {current?.blsFailure && current.foods.length === 0 && (
+            <Notice
+              text={t.searchError}
+              action={{ label: t.retry, onPress: () => setAttempt((attempt) => attempt + 1) }}
+            />
+          )}
+        </>
+      }
+      footer={footer}
+    />
   );
 }
 
@@ -444,6 +453,7 @@ function FoodResults({
   t,
   locale,
   onPick,
+  notices,
   footer,
 }: {
   foods: readonly Food[];
@@ -453,6 +463,7 @@ function FoodResults({
   t: Strings;
   locale: string;
   onPick: (food: Food) => void;
+  notices?: ReactElement;
   footer: ReactElement;
 }) {
   const { width, fontScale } = useWindowDimensions();
@@ -475,6 +486,7 @@ function FoodResults({
       keyboardDismissMode="on-drag"
       stickySectionHeadersEnabled={false}
       contentContainerStyle={local.results}
+      ListHeaderComponent={notices}
       ListFooterComponent={<View style={local.resultsFooter}>{footer}</View>}
       renderSectionHeader={({ section }) => (
         <View
