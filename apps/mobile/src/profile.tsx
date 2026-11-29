@@ -45,12 +45,14 @@ export function ProfileScreen({
   locale,
   target,
   onTargets,
+  onFddbImport,
   onDiaryFiles,
 }: {
   t: Strings;
   locale: string;
   target: DailyNutritionTarget | null;
   onTargets: () => void;
+  onFddbImport: () => void;
   onDiaryFiles: () => void;
 }) {
   const energy = target ? nutrientValue(target.kcal, locale, "kcal") : null;
@@ -104,7 +106,16 @@ export function ProfileScreen({
           {t.profileData}
         </Text>
         <ProfileRow
-          label={t.diaryFiles}
+          label={t.fddbImport}
+          value="CSV"
+          icon={<Text style={styles.actionText}>↓</Text>}
+          onPress={onFddbImport}
+        >
+          <Text style={styles.body}>{t.fddbImport}</Text>
+          <Text style={styles.meta}>CSV</Text>
+        </ProfileRow>
+        <ProfileRow
+          label={t.profileArchive}
           icon={
             <View style={local.fileIcon}>
               <View style={local.fileLine} />
@@ -113,7 +124,7 @@ export function ProfileScreen({
           }
           onPress={onDiaryFiles}
         >
-          <Text style={styles.body}>{t.diaryFiles}</Text>
+          <Text style={styles.body}>{t.profileArchive}</Text>
         </ProfileRow>
       </ScrollView>
     </>
