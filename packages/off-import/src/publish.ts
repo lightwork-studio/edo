@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import {
+  type CatalogActivationState,
   type CatalogManifest,
   matchesCatalogDatabaseMetadata,
   publishCatalog,
@@ -96,7 +97,7 @@ export interface OpenFoodFactsImport extends OpenFoodFactsRelease {
 
 interface OpenFoodFactsRefresh extends OpenFoodFactsRelease {
   prepareInput(destination: string): Promise<void>;
-  expectedActiveSha256?: string;
+  expectedActivation?: CatalogActivationState;
   minimumAccepted?: number;
 }
 

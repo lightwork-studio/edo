@@ -29,12 +29,17 @@ export * from "./manifest.ts";
 export { matchesCatalogDatabaseMetadata } from "./metadata.ts";
 export { listPublishedCatalogReleases } from "./publication-history.ts";
 
+/** Observed identity of the local pointer, including a pointer that needs repair. */
+export type CatalogActivationState = "missing" | "symlink" | { readonly sha256: string };
+
 interface CatalogImportMetadata
   extends Pick<CatalogManifest, "provider" | "schemaVersion" | "importerVersion" | "attribution"> {
   root: string;
   source: Omit<CatalogManifest["source"], "sha256">;
   /** Reject a derived release if the active manifest changed since its baseline was selected. */
   expectedActiveSha256?: string;
+  /** Fence an observed repair state before preparing a replacement catalog. */
+  expectedActivation?: CatalogActivationState;
 }
 
 export interface CatalogImportInput extends CatalogImportMetadata {
@@ -318,6 +323,20 @@ export async function recordCatalogSourceLastModified(
   }
 }
 
+async function matchesCatalogActivation(
+  providerRoot: string,
+  expected: CatalogActivationState,
+): Promise<boolean> {
+  const path = join(providerRoot, "active.json");
+  const entry = await lstat(path).catch((error: unknown) => {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (expected === "missing") return entry === null;
+  if (expected === "symlink") return entry?.isSymbolicLink() === true;
+  return entry?.isFile() === true && (await fileDigest(path)).sha256 === expected.sha256;
+}
+
 /** Serialize writers per provider. Independent providers use separate activation pointers. */
 export async function publishCatalog(
   input: CatalogImportInput | PreparedCatalogImportInput,
@@ -333,12 +352,11 @@ export async function publishCatalog(
     await requireCatalogDirectory(directory);
   }
   using _lock = lockPublisher(root);
-  if (input.expectedActiveSha256 !== undefined) {
-    const active = join(root, "active.json");
-    const entry = await lstat(active);
-    if (!entry.isFile() || (await fileDigest(active)).sha256 !== input.expectedActiveSha256) {
-      throw new Error("Active catalog changed before publication");
-    }
+  const expected =
+    input.expectedActivation ??
+    (input.expectedActiveSha256 === undefined ? undefined : { sha256: input.expectedActiveSha256 });
+  if (expected !== undefined && !(await matchesCatalogActivation(root, expected))) {
+    throw new Error("Active catalog changed before publication");
   }
   await ensureCatalogReceiptDirectory(root);
   const stage = await mkdtemp(join(root, ".stage-"));
