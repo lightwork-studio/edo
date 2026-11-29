@@ -1514,7 +1514,8 @@ test("replays a lost receipt on its original release after the HTTP service star
   const accountFile = join(root, "account.sqlite");
   try {
     // This unpublished newer offer exercises negotiation only.
-    const offered = [{ ...syncCandidate, release: "0.2" }, syncCandidate];
+    const nextRelease = { ...syncCandidate, release: "0.2" };
+    const offered = [nextRelease, syncCandidate];
     const authorize = (request: { headers: { authorization?: string } }) =>
       request.headers.authorization === "Bearer synthetic"
         ? { accountBinding: "account", sessionKey: "same-phone" }
@@ -1535,7 +1536,7 @@ test("replays a lost receipt on its original release after the HTTP service star
       authorization: () => "Bearer synthetic",
       allowLoopbackHttp: true,
     };
-    const lost = { request: "", receipt: "" };
+    const lost = { request: "", receipt: new Uint8Array() };
     let port: number;
     {
       using store = openSyncStore(accountFile, { applyContent: applyRecordContent });
@@ -1554,7 +1555,7 @@ test("replays a lost receipt on its original release after the HTTP service star
           expect(response.ok).toBe(true);
           if (typeof init?.body !== "string") throw new Error("Expected the encoded push body");
           lost.request = init.body;
-          lost.receipt = await response.text();
+          lost.receipt = new Uint8Array(await response.arrayBuffer());
           throw new TypeError("The fixture lost the committed reply");
         },
       });
@@ -1566,19 +1567,24 @@ test("replays a lost receipt on its original release after the HTTP service star
         code: "unavailable",
       });
       expect(store.history("account")?.revision).toBe(1);
-      expect(JSON.parse(lost.receipt).results).toEqual([
+      expect(JSON.parse(new TextDecoder().decode(lost.receipt)).results).toEqual([
         { status: "accepted", submissionId: "before-upgrade", revision: 1 },
       ]);
       local.journal.commitLocal(key, edit("during-upgrade", 75), () => local.set(75));
     }
 
-    using store = openSyncStore(accountFile, { applyContent: applyRecordContent });
+    const projectReopenedRecord = vi.fn(applyRecordContent);
+    using store = openSyncStore(accountFile, { applyContent: projectReopenedRecord });
     expect(store.history("account")?.revision).toBe(1);
     await using upgraded = await listen(store, offered, port);
     expect(upgraded.address()).toMatchObject({ port });
     using reopened = diary(file, false);
     const origin = `http://127.0.0.1:${port}`;
-    const modern = createSyncClient({ ...credentials, origin, releases: offered });
+    const modern = createSyncClient({
+      ...credentials,
+      origin,
+      releases: [syncCandidate, nextRelease],
+    });
     const next = await modern.connect(reopened.journal.history() ?? undefined);
     expect(next.release).toBe("0.2");
     reopened.journal.bind(next);
@@ -1591,7 +1597,7 @@ test("replays a lost receipt on its original release after the HTTP service star
     ]);
     const required = reopened.journal.requiredRelease();
     expect(required).toBe(syncCandidate.release);
-    const replay = { request: "", receipt: "" };
+    const replay = { request: "", receipt: new Uint8Array() };
     const pinned = createSyncClient({
       ...credentials,
       origin,
@@ -1601,7 +1607,7 @@ test("replays a lost receipt on its original release after the HTTP service star
         if (new URL(String(input)).pathname.endsWith("/sync/push")) {
           if (typeof init?.body !== "string") throw new Error("Expected the encoded replay body");
           replay.request = init.body;
-          replay.receipt = await response.clone().text();
+          replay.receipt = new Uint8Array(await response.clone().arrayBuffer());
         }
         return response;
       },
@@ -1611,6 +1617,7 @@ test("replays a lost receipt on its original release after the HTTP service star
     reopened.journal.bind(resumed);
     const receipt = await pinned.push(resumed, reopened.journal.prepare(resumed));
     expect(replay).toEqual(lost);
+    expect(projectReopenedRecord).not.toHaveBeenCalled();
     reopened.journal.applyResults(resumed, receipt, reopened.receive);
     expect(store.history("account")?.revision).toBe(1);
     expect(reopened.journal.history()).toMatchObject({ revision: 1, cursor: 0 });
