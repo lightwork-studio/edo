@@ -125,8 +125,15 @@ jobs:
           node-version-file: .node-version
       - if: vars.EDO_PREFLIGHT_ENABLED == 'true'
         run: pnpm install --frozen-lockfile
-      - name: Build the exact signed iOS archive on macOS
+      - name: Recover this run's existing archive before any rebuild
         if: vars.EDO_PREFLIGHT_ENABLED == 'true' && needs.expo.outputs.action == 'build-local'
+        id: recovery
+        working-directory: apps/mobile
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish-preflight.sh recover-local
+      - name: Build the exact signed iOS archive on macOS
+        if: vars.EDO_PREFLIGHT_ENABLED == 'true' && needs.expo.outputs.action == 'build-local' && steps.recovery.outputs.local_archive == ''
         id: build
         working-directory: apps/mobile
         env:
@@ -151,21 +158,35 @@ jobs:
           path: ${{ runner.temp }}/local-archive.json
           if-no-files-found: error
           retention-days: 90
-      - name: Submit or verify the exact local archive
-        if: vars.EDO_PREFLIGHT_ENABLED == 'true' && (steps.handoff.outputs.artifact-id != '' || needs.expo.outputs.action == 'verify-local')
+      - name: Schedule the exact local archive for internal TestFlight
+        if: steps.handoff.outputs.artifact-id != ''
+        id: submit
         working-directory: apps/mobile
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
-          PREFLIGHT_LOCAL_EXISTING: ${{ needs.expo.outputs.local_archive }}
-        run: |
-          if [[ -n "$PREFLIGHT_LOCAL_EXISTING" ]]; then
-            bash scripts/publish-preflight.sh verify-local
-          else
-            bash scripts/publish-preflight.sh submit-local
-          fi
+        run: bash scripts/publish-preflight.sh submit-local
+      - name: Record the EAS submission ID bound to the exact archive
+        if: steps.submit.outputs.submitted == 'true'
+        id: receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: edo-preflight-local-submitted-${{ needs.expo.outputs.runtime }}
+          path: ${{ runner.temp }}/local-submission.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Verify the recorded EAS submission and exact internal TestFlight build
+        if: vars.EDO_PREFLIGHT_ENABLED == 'true' && (steps.receipt.outputs.artifact-id != '' || steps.recovery.outputs.local_archive != '' || needs.expo.outputs.action == 'verify-local')
+        working-directory: apps/mobile
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          PREFLIGHT_LOCAL_EXISTING: ${{ steps.recovery.outputs.local_archive || needs.expo.outputs.local_archive }}
+        run: bash scripts/publish-preflight.sh verify-local
       - name: Remove the signed archive from the runner
         if: always()
         run: rm -f -- "$RUNNER_TEMP/edo-preflight.ipa"

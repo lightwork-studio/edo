@@ -28,6 +28,7 @@ export type ExpoBuild = {
 };
 
 type ExpoSubmission = {
+  readonly id?: string;
   readonly status: string;
   readonly platform: string;
   readonly app?: { readonly id?: string };
@@ -55,6 +56,7 @@ export type LocalPreflightArchive = {
   readonly archiveSha256: string;
   readonly runId: string;
   readonly preparedAt: number;
+  readonly submissionId?: string;
 };
 
 export type DeliveryEvidence = {
@@ -79,8 +81,16 @@ const buildNumberPattern = /^\d+(?:\.\d+){0,2}$/;
 
 export function validLocalPreflightArchive(archive: unknown): archive is LocalPreflightArchive {
   if (!archive || typeof archive !== "object") return false;
-  const { revision, runtime, marketingVersion, buildNumber, archiveSha256, runId, preparedAt } =
-    archive as Partial<LocalPreflightArchive>;
+  const {
+    revision,
+    runtime,
+    marketingVersion,
+    buildNumber,
+    archiveSha256,
+    runId,
+    preparedAt,
+    submissionId,
+  } = archive as Partial<LocalPreflightArchive>;
   return (
     typeof revision === "string" &&
     commitHash.test(revision) &&
@@ -96,7 +106,8 @@ export function validLocalPreflightArchive(archive: unknown): archive is LocalPr
     /^[1-9]\d*$/.test(runId) &&
     typeof preparedAt === "number" &&
     Number.isSafeInteger(preparedAt) &&
-    preparedAt > 0
+    preparedAt > 0 &&
+    (submissionId === undefined || (typeof submissionId === "string" && uuid.test(submissionId)))
   );
 }
 
@@ -133,6 +144,20 @@ export function targetsPreflightSubmission(submission: ExpoSubmission, buildId: 
     submission.app?.id === expoProject &&
     submission.iosConfig?.ascAppIdentifier === appStoreApp &&
     submission.submittedBuild?.id === buildId
+  );
+}
+
+export function targetsLocalPreflightSubmission(
+  submission: ExpoSubmission,
+  archive: LocalPreflightArchive,
+) {
+  return (
+    archive.submissionId !== undefined &&
+    submission?.id === archive.submissionId &&
+    submission.platform === "IOS" &&
+    submission.app?.id === expoProject &&
+    submission.iosConfig?.ascAppIdentifier === appStoreApp &&
+    submission.submittedBuild === null
   );
 }
 
@@ -217,7 +242,14 @@ export function findDeliveredPreflightBuild(evidence: DeliveryEvidence) {
     throw new Error("Conflicting local Preflight archives.");
   }
   for (const archive of localArchives) {
-    if (archive.runtime !== runtime) continue;
+    if (
+      archive.runtime !== runtime ||
+      !submissions.some(
+        (submission) =>
+          targetsLocalPreflightSubmission(submission, archive) && submission.status === "FINISHED",
+      )
+    )
+      continue;
     const available = availableBuild(archive, archive);
     if (available) {
       return {

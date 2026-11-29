@@ -11,6 +11,7 @@ vi.setConfig({ testTimeout: 30_000 });
 const revision = "a".repeat(40);
 const runtime = "b".repeat(40);
 const buildId = "719fd3d0-36c3-4a54-8015-febf597839a8";
+const localSubmissionId = "339c33ef-18de-442e-8619-cbad7df21a0c";
 const expoProject = "fd9dba15-d0b8-4594-a2b0-aed4cc0a0b7a";
 const signedBuild = {
   id: buildId,
@@ -34,6 +35,7 @@ const submission = {
   status: "FINISHED",
   submittedBuild: { id: buildId },
 };
+const localSubmission = { ...submission, id: localSubmissionId, submittedBuild: null };
 const receipt = {
   id: "86848d23-8f82-437a-8bb3-43a06c083d91",
   marketingVersion: "0.1.0",
@@ -68,6 +70,7 @@ function run(
     | "await"
     | "ota"
     | "submit"
+    | "recover-local"
     | "build-local"
     | "prepare-local"
     | "submit-local"
@@ -110,6 +113,7 @@ function run(
     knownBuilds: [uploaded],
     builds: [uploaded],
   };
+  const handoff = options.localHandoff ? JSON.parse(options.localHandoff) : null;
   try {
     mkdirSync(join(mobile, "scripts"), { recursive: true });
     mkdirSync(bin);
@@ -144,7 +148,8 @@ function run(
       [
         'test "$GH_TOKEN" = "synthetic Actions value" || exit 1',
         'test "$PREFLIGHT_LOCAL_RUNTIME" = "$MOCK_RUNTIME" || exit 1',
-        'printf "%s\\n" "$MOCK_LOCAL_ARCHIVES"',
+        'if [ "$PREFLIGHT_LOCAL_SUBMITTED" = true ]; then printf "%s\\n" "$MOCK_LOCAL_SUBMISSIONS";',
+        'else printf "%s\\n" "$MOCK_LOCAL_ARCHIVES"; fi',
       ].join("\n"),
     );
     writeFileSync(
@@ -176,12 +181,16 @@ function run(
       { mode: 0o700 },
     );
     writeFileSync(join(bin, "sleep"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o700 });
+    writeFileSync(join(bin, "eas-cli-local-build-plugin"), "#!/usr/bin/env bash\nexit 0\n", {
+      mode: 0o700,
+    });
     writeFileSync(
       join(bin, "pnpm"),
       [
         "#!/usr/bin/env node",
         'const fs = require("node:fs");',
         "const args = process.argv.slice(2);",
+        'if (args[0] === "bin" && args[1] === "-w") { console.log(process.env.MOCK_BIN); process.exit(0); }',
         'if (args.shift() !== "exec") process.exit(4);',
         "const cli = args.shift();",
         'if (cli === "expo-updates") {',
@@ -205,18 +214,24 @@ function run(
         '  case "build:list": console.log(process.env.MOCK_DELIVERED === "yes" ? "[" + process.env.MOCK_BUILD + "]" : "[]"); break;',
         '  case "build:view": console.log(process.env.MOCK_BUILD); break;',
         '  case "build":',
+        '    if (process.env.EAS_LOCAL_BUILD_PLUGIN_PATH !== process.env.MOCK_BIN + "/eas-cli-local-build-plugin") process.exit(15);',
         '    if (!args.includes("--local") || !args.includes("--freeze-credentials") || args.some(arg => arg.startsWith("--auto-submit"))) process.exit(7);',
         '    fs.writeFileSync(args[args.indexOf("--output") + 1], "synthetic archive"); break;',
         '  case "channel:list":',
         '    if (process.env.MOCK_STALE === "yes") fs.writeFileSync(process.env.MOCK_MOVED, "moved");',
         "    console.log(process.env.MOCK_CHANNELS); break;",
         '  case "submit:list":',
+        '    if (process.env.MOCK_STAGE === "verify-local" || process.env.MOCK_LOCAL_SUBMISSIONS !== "[]") {',
+        '      console.log("[" + process.env.MOCK_LOCAL_SUBMISSION + "]"); break;',
+        "    }",
         '    console.log(process.env.MOCK_DELIVERED === "yes" || fs.existsSync(process.env.MOCK_STATE) ? "[" + process.env.MOCK_SUBMISSION + "]" : "[]"); break;',
         '  case "submit": {',
         "    const key = process.env.ASC_API_KEY_PATH;",
         '    if (!["submit", "submit-local"].includes(process.env.MOCK_STAGE) || !key || key.startsWith(process.cwd() + "/") ||',
         '      !fs.readFileSync(key,"utf8").includes("synthetic") || !args.includes("--no-auto-testflight-setup")) process.exit(8);',
-        "    fs.writeFileSync(process.env.MOCK_STATE, key); break;",
+        "    fs.writeFileSync(process.env.MOCK_STATE, key);",
+        '    if (process.env.MOCK_STAGE === "submit-local") console.log("Submission details: https://expo.dev/accounts/webertim/projects/edo/submissions/" + JSON.parse(process.env.MOCK_LOCAL_SUBMISSION).id);',
+        "    break;",
         "  }",
         '  case "update":',
         '    if (!args.includes("--skip-bundler") || args[args.indexOf("--branch") + 1] !== "preflight" ||',
@@ -243,15 +258,23 @@ function run(
         TARGET: revision,
         FORCE_BUILD: "false",
         EXPO_TOKEN: "synthetic Expo value",
-        GH_TOKEN: stage === "expo" || stage === "ota" ? "synthetic Actions value" : "",
+        GH_TOKEN: ["expo", "ota", "recover-local"].includes(stage) ? "synthetic Actions value" : "",
         ASC_API_KEY_P8: ["submit", "prepare-local", "submit-local", "verify-local"].includes(stage)
           ? "synthetic Apple value"
           : "",
-        TESTFLIGHT_EVIDENCE: JSON.stringify(options.delivered ? available : unavailable),
+        TESTFLIGHT_EVIDENCE: JSON.stringify(
+          options.delivered || options.appleKnowsArchive ? available : unavailable,
+        ),
         PREFLIGHT_NATIVE:
           options.nativeHandoff ?? JSON.stringify({ id: buildId, revision, runtime }),
         PREFLIGHT_LOCAL_RUNTIME: runtime,
-        PREFLIGHT_LOCAL_EXISTING: JSON.stringify({ ...localArchive, preparedAt: observedAt }),
+        PREFLIGHT_LOCAL_EXISTING:
+          options.localHandoff ??
+          JSON.stringify({
+            ...localArchive,
+            preparedAt: observedAt,
+            submissionId: localSubmissionId,
+          }),
         PREFLIGHT_TRUSTED_FILE: trustedFile,
         PREFLIGHT_OTA_DIR: expoBundle,
         PREFLIGHT_OTA_RUNTIME: runtime,
@@ -267,7 +290,10 @@ function run(
         MOCK_STAGE: stage,
         MOCK_RUNTIME: runtime,
         MOCK_LOCAL_ARCHIVE: JSON.stringify(localArchive),
-        MOCK_LOCAL_ARCHIVES: options.localHandoff ? `[${options.localHandoff}]` : "[]",
+        MOCK_BIN: bin,
+        MOCK_LOCAL_ARCHIVES: handoff && !handoff.submissionId ? JSON.stringify([handoff]) : "[]",
+        MOCK_LOCAL_SUBMISSIONS: handoff?.submissionId ? JSON.stringify([handoff]) : "[]",
+        MOCK_LOCAL_SUBMISSION: JSON.stringify(localSubmission),
         MOCK_BUILD: JSON.stringify({
           ...signedBuild,
           gitCommitHash: options.buildCommit ?? revision,
@@ -299,6 +325,9 @@ function run(
       output: readFileSync(output, "utf8"),
       recorded: readFileSync(output, "utf8").includes("ready=true")
         ? JSON.parse(readFileSync(localFile, "utf8"))
+        : null,
+      scheduled: readFileSync(output, "utf8").includes("submitted=true")
+        ? JSON.parse(readFileSync(join(root, "local-submission.json"), "utf8"))
         : null,
     };
   } finally {
@@ -391,8 +420,16 @@ test("attests an unused Apple identity and submits only the exact signed archive
   const submitted = run("submit-local");
   expect(submitted.status, submitted.diagnostic).toBe(0);
   expect(submitted.commands.filter(([command]) => command === "submit")).toEqual([
-    expect.arrayContaining(["--path", expect.stringMatching(/\/edo-preflight\.ipa$/), "--wait"]),
+    expect.arrayContaining(["--path", expect.stringMatching(/\/edo-preflight\.ipa$/), "--no-wait"]),
   ]);
+  expect(submitted.scheduled).toEqual({
+    ...localArchive,
+    preparedAt: expect.any(Number),
+    submissionId: localSubmissionId,
+  });
+  const alreadyUploaded = run("submit-local", { appleKnowsArchive: true });
+  expect(alreadyUploaded.status).not.toBe(0);
+  expect(alreadyUploaded.commands.some(([command]) => command === "submit")).toBe(false);
 });
 
 test("refuses an altered archive and never reuploads a verified local handoff", () => {
@@ -408,6 +445,33 @@ test("refuses an altered archive and never reuploads a verified local handoff", 
   const recovered = run("verify-local", { appleKnowsArchive: true });
   expect(recovered.status, recovered.diagnostic).toBe(0);
   expect(recovered.commands.some(([command]) => command === "submit")).toBe(false);
+  const prepared = { ...localArchive, preparedAt: Date.now() };
+  const interrupted = run("verify-local", {
+    appleKnowsArchive: true,
+    localHandoff: JSON.stringify(prepared),
+  });
+  expect(interrupted.status).not.toBe(0);
+  expect(interrupted.diagnostic).toContain("no confirmed EAS receipt");
+  expect(interrupted.commands.some(([command]) => command === "submit")).toBe(false);
+  const rerun = run("recover-local", {
+    localHandoff: JSON.stringify({ ...prepared, submissionId: localSubmissionId }),
+  });
+  expect(rerun.status, rerun.diagnostic).toBe(0);
+  expect(rerun.output).toContain(`"submissionId":"${localSubmissionId}"`);
+  expect(rerun.commands).toEqual([]);
+});
+
+test("publishes OTA for a finished local submission and rejects preparation-only evidence", () => {
+  const prepared = { ...localArchive, preparedAt: Date.now() - 60_000 };
+  const rejected = run("ota", { appleKnowsArchive: true, localHandoff: JSON.stringify(prepared) });
+  expect(rejected.status).not.toBe(0);
+  expect(rejected.commands.some(([command]) => command === "update")).toBe(false);
+  const published = run("ota", {
+    appleKnowsArchive: true,
+    localHandoff: JSON.stringify({ ...prepared, submissionId: localSubmissionId }),
+  });
+  expect(published.status, published.diagnostic).toBe(0);
+  expect(published.commands.at(-1)).toContain("update");
 });
 
 test("refuses a different source revision or build number in the Apple submission handoff", () => {

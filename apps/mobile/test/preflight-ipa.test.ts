@@ -11,6 +11,7 @@ const runtime = "b".repeat(40);
 const runId = "101";
 const info = "Payload/Edo Preflight.app/Info.plist";
 const expo = "Payload/Edo Preflight.app/Expo.plist";
+const fingerprint = "Payload/Edo Preflight.app/EXUpdates.bundle/fingerprint";
 const fixture = {
   [info]: {
     CFBundleIdentifier: "studio.lightwork.edo",
@@ -25,7 +26,7 @@ const fixture = {
   },
 };
 
-function describeArchive(entries: Record<string, object>) {
+function describeArchive(entries: Record<string, object | string>) {
   const root = mkdtempSync(join(tmpdir(), "edo-preflight-ipa-test-"));
   const bin = join(root, "bin");
   const ipa = join(root, "test.ipa");
@@ -41,7 +42,8 @@ const [command, first, second] = process.argv.slice(2);
 if (command === "-Z" && first === "-1") {
   console.log(Object.keys(JSON.parse(readFileSync(second, "utf8"))).join("\n"));
 } else if (command === "-p") {
-  console.log(JSON.stringify(JSON.parse(readFileSync(first, "utf8"))[second]));
+  const value = JSON.parse(readFileSync(first, "utf8"))[second];
+  process.stdout.write(typeof value === "string" ? value : JSON.stringify(value));
 } else {
   process.exit(2);
 }
@@ -86,6 +88,30 @@ test("describes the exact packaged iOS app, update configuration and archive dig
     buildNumber: "8",
   });
 });
+
+const fingerprintPolicy = {
+  ...fixture,
+  [expo]: { ...fixture[expo], EXUpdatesRuntimeVersion: "file:fingerprint" },
+};
+
+test("resolves Expo's packaged fingerprint file byte for byte", () => {
+  const correct = describeArchive({ ...fingerprintPolicy, [fingerprint]: runtime });
+  expect(correct.status, correct.stderr).toBe(0);
+}, 15_000);
+
+test.each([
+  fingerprintPolicy,
+  { ...fingerprintPolicy, [fingerprint]: revision },
+  { ...fingerprintPolicy, [fingerprint]: `${runtime}\n` },
+])(
+  "rejects a missing or different packaged fingerprint",
+  (entries) => {
+    const invalid = describeArchive(entries);
+    expect(invalid.status).not.toBe(0);
+    expect(invalid.stdout).toBe("");
+  },
+  15_000,
+);
 
 test.each([
   { ...fixture, "Payload/Other.app/Info.plist": fixture[info] },

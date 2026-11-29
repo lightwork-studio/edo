@@ -6,6 +6,7 @@ import {
   matchesLocalArchiveUpload,
   matchesPreflightStoreBuild,
   type TestFlightBuild,
+  targetsLocalPreflightSubmission,
   targetsPreflightSubmission,
 } from "./preflight-delivery.mts";
 
@@ -104,12 +105,25 @@ export function planPreflight(input: PlanInput) {
       "An EAS build exists without a verified native handoff. Inspect its publishing run before retrying.",
     );
   }
-  for (const archive of input.localArchives ?? []) {
+  const localArchives = input.localArchives ?? [];
+  const scheduled = localArchives
+    .filter((archive) => archive.submissionId !== undefined)
+    .sort((first, second) => second.preparedAt - first.preparedAt);
+  const prepared = localArchives.filter((archive) => archive.submissionId === undefined);
+  for (const archive of [...scheduled, ...prepared]) {
     if (
       archive.runtime !== input.runtime ||
       (input.forceBuild && (archive.runId !== input.runId || archive.revision !== input.revision))
     ) {
       continue;
+    }
+    const submission = input.submissions.find((candidate) =>
+      targetsLocalPreflightSubmission(candidate, archive),
+    );
+    if (submission?.status === "ERRORED" || submission?.status === "CANCELED") {
+      throw new Error(
+        "EAS did not deliver the exact local submission. Inspect its status before retrying.",
+      );
     }
     const apple = input.testFlight.knownBuilds.find(
       (receipt) =>
@@ -137,7 +151,7 @@ if (import.meta.main) {
   } catch (error) {
     if (
       error instanceof Error &&
-      /^(Apple rejected|Apple has the build|Apple build identity|An EAS build exists)/.test(
+      /^(Apple rejected|Apple has the build|Apple build identity|An EAS build exists|EAS did not deliver)/.test(
         error.message,
       )
     ) {

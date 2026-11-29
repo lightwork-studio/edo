@@ -8,10 +8,13 @@ if [[ "${GITHUB_ACTIONS:-}" != true || "${GITHUB_REPOSITORY:-}" != lightwork-stu
   echo "Preflight requires a clean checkout of the verified Edo main revision." >&2
   exit 1
 fi
-: "${EXPO_TOKEN:?Configure EXPO_TOKEN in the Edo Preflight environment.}"
+if [[ "$1" != recover-local ]]; then
+  : "${EXPO_TOKEN:?Configure EXPO_TOKEN in the Edo Preflight environment.}"
+fi
 : "${RUNNER_TEMP:?GitHub runner temporary storage is required.}"
 local_ipa="$RUNNER_TEMP/edo-preflight.ipa"
 local_archive_file="$RUNNER_TEMP/local-archive.json"
+local_submission_file="$RUNNER_TEMP/local-submission.json"
 actions_token="${GH_TOKEN:-}"
 unset GH_TOKEN
 umask 077
@@ -25,7 +28,7 @@ submit_preflight_archive() {
   export ASC_API_KEY_PATH="$work/app-store-connect.p8"
   node -e 'require("node:fs").writeFileSync(process.env.ASC_API_KEY_PATH,
     process.env.ASC_API_KEY_P8.replaceAll("\\n", "\n").trim() + "\n", {mode:0o600})'
-  eas submit --platform ios --profile preflight "$@" --wait --no-auto-testflight-setup --non-interactive
+  eas submit --platform ios --profile preflight "$@" --no-auto-testflight-setup --non-interactive
   rm -f -- "$ASC_API_KEY_PATH"
   unset ASC_API_KEY_PATH
 }
@@ -64,11 +67,12 @@ read_submissions() {
   local offset=0 count
   : > "$work/submission-pages"
   while true; do
-    eas submit:list --platform ios --limit 20 --offset "$offset" --json --non-interactive > "$work/page.json"
+    eas submit:list --platform ios --limit 20 --offset "$offset" --json --non-interactive > "$work/page.json" || return
     jq -ec 'if type != "array" then error("Invalid EAS submissions") else
-      map({platform,status,app:{id:.app.id},iosConfig:{ascAppIdentifier:.iosConfig.ascAppIdentifier},
-           submittedBuild:{id:.submittedBuild.id}}) end' "$work/page.json" >> "$work/submission-pages"
-    count="$(jq -er 'length' "$work/page.json")"
+      map({id,platform,status,app:{id:.app.id},iosConfig:{ascAppIdentifier:.iosConfig.ascAppIdentifier},
+           submittedBuild:(if .submittedBuild == null then null else {id:.submittedBuild.id} end)}) end' \
+      "$work/page.json" >> "$work/submission-pages" || return
+    count="$(jq -er 'length' "$work/page.json")" || return
     if (( count < 20 )); then break; fi
     offset=$((offset + count))
   done
@@ -143,12 +147,23 @@ wait_for_build() {
   done
 }
 
+read_local_archives() {
+  GH_TOKEN="${actions_token:?GitHub Actions read access is required.}" PREFLIGHT_LOCAL_RUNTIME="$runtime" \
+    PREFLIGHT_LOCAL_SUBMITTED=false bash scripts/load-preflight-native-handoffs.sh > "$work/prepared.json"
+  GH_TOKEN="$actions_token" PREFLIGHT_LOCAL_RUNTIME="$runtime" \
+    PREFLIGHT_LOCAL_SUBMITTED=true bash scripts/load-preflight-native-handoffs.sh > "$work/submitted.json"
+  jq -se 'add | group_by(del(.submissionId)) | map(
+    map(select(has("submissionId"))) as $submitted
+    | if ($submitted|length) <= 1 then ($submitted[0] // .[0])
+      else error("Conflicting EAS receipts for the same local archive") end
+  )' "$work/prepared.json" "$work/submitted.json" > "$work/local-archives.json"
+}
+
 read_runtime_evidence() {
   printf '%s' "${TESTFLIGHT_EVIDENCE:?Fresh TestFlight evidence is required.}" > "$work/testflight.json"
   check_preview_profile
   runtime="$(resolve_runtime)"
-  GH_TOKEN="${actions_token:?GitHub Actions read access is required.}" PREFLIGHT_LOCAL_RUNTIME="$runtime" \
-    bash scripts/load-preflight-native-handoffs.sh > "$work/local-archives.json"
+  read_local_archives
   eas build:list --platform ios --channel preflight --runtime-version "$runtime" \
     --app-identifier studio.lightwork.edo --distribution store --limit 50 --json --non-interactive > "$work/builds.json"
   read_submissions
@@ -159,14 +174,30 @@ describe_local_ipa() {
     bash scripts/describe-preflight-ipa.sh "$local_ipa" "$TARGET" "$runtime" "$GITHUB_RUN_ID"
 }
 
+if [[ "$1" == recover-local ]]; then
+  runtime="$(resolve_runtime)"
+  test "$runtime" = "$PREFLIGHT_LOCAL_RUNTIME"
+  read_local_archives
+  archive="$(jq -cer --arg run "$GITHUB_RUN_ID" --arg revision "$TARGET" '
+    [.[] | select(.runId == $run and .revision == $revision)]
+    | if length > 1 then error("Conflicting archives for this Preflight run")
+      else .[0] // "" end
+  ' "$work/local-archives.json")"
+  if [[ -n "$archive" ]]; then printf 'local_archive=%s\n' "$archive" >> "$GITHUB_OUTPUT"; fi
+  exit 0
+fi
+
 if [[ "$1" == build-local ]]; then
   test ! -e "$local_ipa"
   check_preview_profile
   require_preflight_channel true
   runtime="$(resolve_runtime)"
   test "$runtime" = "$PREFLIGHT_LOCAL_RUNTIME"
+  local_build_plugin="$(pnpm bin -w)/eas-cli-local-build-plugin"
+  test -x "$local_build_plugin"
   require_current_main
-  eas build --platform ios --profile preflight --local --non-interactive --freeze-credentials \
+  EAS_LOCAL_BUILD_PLUGIN_PATH="$local_build_plugin" eas build \
+    --platform ios --profile preflight --local --non-interactive --freeze-credentials \
     --output "$local_ipa" --message "$message"
   require_current_main
   test -z "$(git status --porcelain)"
@@ -194,40 +225,63 @@ if [[ "$1" == prepare-local ]]; then
   exit 0
 fi
 
-if [[ "$1" == submit-local || "$1" == verify-local ]]; then
+if [[ "$1" == submit-local ]]; then
   runtime="$(resolve_runtime)"
   test "$runtime" = "$PREFLIGHT_LOCAL_RUNTIME"
-  if [[ "$1" == submit-local ]]; then
-    describe_local_ipa > "$work/draft.json"
-    jq -e --slurpfile draft "$work/draft.json" 'del(.preparedAt) == $draft[0]' \
-      "$local_archive_file" >/dev/null
-    cp "$local_archive_file" "$work/local-archive.json"
+  describe_local_ipa > "$work/draft.json"
+  jq -e --slurpfile draft "$work/draft.json" 'del(.preparedAt) == $draft[0]' \
+    "$local_archive_file" >/dev/null
+  require_preflight_channel false
+  node scripts/preflight-apple.mts > "$work/testflight.json"
+  jq -e --slurpfile archive "$local_archive_file" '
+    (.knownBuilds | type) == "array" and all(.knownBuilds[];
+      .platform != "IOS" or .marketingVersion != $archive[0].marketingVersion
+      or .buildNumber != $archive[0].buildNumber)
+  ' "$work/testflight.json" >/dev/null || {
+    echo "Apple already knows this version and build number or its build list is invalid." >&2
+    exit 1
+  }
+  require_current_main
+  FORCE_COLOR=0 FORCE_HYPERLINK=0 submit_preflight_archive --path "$local_ipa" --no-wait \
+    | tee "$work/eas-submit.log"
+  submission_id="$(sed -nE 's|^Submission details: https://expo\.dev/accounts/webertim/projects/edo/submissions/([0-9a-f-]+)$|\1|p' \
+    "$work/eas-submit.log")"
+  [[ "$submission_id" =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ ]] || {
+    echo "EAS did not return one verifiable submission ID. Inspect this run before retrying." >&2
+    exit 1
+  }
+  jq -ce --arg id "$submission_id" '. + {submissionId:$id}' "$local_archive_file" > "$local_submission_file"
+  printf 'submitted=true\n' >> "$GITHUB_OUTPUT"
+  exit 0
+fi
+
+if [[ "$1" == verify-local ]]; then
+  runtime="$(resolve_runtime)"
+  test "$runtime" = "$PREFLIGHT_LOCAL_RUNTIME"
+  if [[ -n "${PREFLIGHT_LOCAL_EXISTING:-}" ]]; then
+    printf '%s\n' "$PREFLIGHT_LOCAL_EXISTING" > "$work/local-archive.json"
   else
-    printf '%s\n' "${PREFLIGHT_LOCAL_EXISTING:?A verified archive is required.}" > "$work/local-archive.json"
+    cp "$local_submission_file" "$work/local-archive.json"
   fi
   jq -se --arg runtime "$runtime" 'select(length == 1 and .[0].runtime == $runtime)' \
     "$work/local-archive.json" > "$work/local-archives.json"
   printf '[]\n' > "$work/builds.json"
-  printf '[]\n' > "$work/submissions.json"
   printf '[]\n' > "$work/trusted.json"
-  marketing_version="$(jq -er '.marketingVersion' "$work/local-archive.json")"
   build_number="$(jq -er '.buildNumber' "$work/local-archive.json")"
+  jq -e '.submissionId != null' "$work/local-archive.json" >/dev/null || {
+    echo "The prepared archive has no confirmed EAS receipt. Inspect the original submission before requesting a new build." >&2
+    exit 1
+  }
   require_preflight_channel false
 
   local_apple_plan() {
+    read_submissions || return
     node scripts/preflight-apple.mts > "$work/testflight.json" || return
     plan || return
     jq -er '.action | select(. == "ota" or . == "verify-local")' "$work/plan.json"
   }
 
   action="$(local_apple_plan)"
-  if [[ "$1" == submit-local && "$action" != ota ]] &&
-    jq -e --arg version "$marketing_version" --arg number "$build_number" '
-      all(.knownBuilds[]; .platform != "IOS" or .marketingVersion != $version or .buildNumber != $number)
-    ' "$work/testflight.json" >/dev/null; then
-    require_current_main
-    submit_preflight_archive --path "$local_ipa"
-  fi
   deadline=$((SECONDS + 1500))
   while [[ "$action" != ota ]]; do
     if (( SECONDS >= deadline )); then
@@ -337,7 +391,7 @@ while true; do
   fi
   if [[ "$action" == submit && "$did_submit" == false ]]; then
     require_current_main
-    submit_preflight_archive --id "$build_id"
+    submit_preflight_archive --id "$build_id" --wait
     did_submit=true
   elif [[ "$action" != verify-delivery && "$action" != submit ]]; then
     echo "The exact EAS build is no longer eligible for TestFlight submission." >&2

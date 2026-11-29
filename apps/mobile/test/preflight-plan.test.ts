@@ -185,13 +185,16 @@ test("recovers the recorded local build without starting another upload", () => 
     preparedAt,
   };
   const local = { ...input, builds: [], localArchives: [archive], runId: "52" };
+  const submissionId = "e80da343-ecaa-4ce8-8a5e-55eee55aa1be";
+  const scheduled = { ...archive, submissionId };
+  const exactSubmission = { ...submission, id: submissionId, submittedBuild: null };
   const uploaded = { ...receipt, uploadedDate: new Date(preparedAt + 1000).toISOString() };
   expect(planPreflight(local)).toEqual({ action: "verify-local", archive });
   expect(planPreflight({ ...local, forceBuild: true })).toEqual({ action: "build" });
   expect(
     planPreflight({ ...local, forceBuild: true, runId: archive.runId, revision: archive.revision }),
   ).toEqual({ action: "verify-local", archive });
-  const delivered = {
+  const appStoreMatch = {
     ...local,
     testFlight: {
       ...testFlight,
@@ -200,10 +203,36 @@ test("recovers the recorded local build without starting another upload", () => 
       knownBuilds: [uploaded],
     },
   };
+  expect(planPreflight(appStoreMatch)).toEqual({ action: "verify-local", archive });
+  const delivered = {
+    ...appStoreMatch,
+    localArchives: [scheduled],
+    submissions: [exactSubmission],
+  };
   expect(planPreflight(delivered)).toMatchObject({ action: "ota", buildId: uploaded.id });
+  for (const unrelated of [
+    { ...exactSubmission, id: buildId },
+    { ...exactSubmission, submittedBuild: { id: buildId } },
+    { ...exactSubmission, status: "IN_PROGRESS" },
+  ]) {
+    expect(planPreflight({ ...delivered, submissions: [unrelated] })).toEqual({
+      action: "verify-local",
+      archive: scheduled,
+    });
+  }
+  expect(() =>
+    planPreflight({ ...delivered, submissions: [{ ...exactSubmission, status: "ERRORED" }] }),
+  ).toThrow("EAS did not deliver the exact local submission");
   expect(
     planPreflight({ ...delivered, testFlight: { ...delivered.testFlight, memberBuildIds: [] } }),
-  ).toEqual({ action: "verify-local", archive });
+  ).toEqual({ action: "verify-local", archive: scheduled });
+  expect(
+    planPreflight({
+      ...local,
+      localArchives: [{ ...archive, buildNumber: "2" }, scheduled],
+      submissions: [{ ...exactSubmission, status: "IN_PROGRESS" }],
+    }),
+  ).toEqual({ action: "verify-local", archive: scheduled });
   expect(planPreflight({ ...delivered, runtime: "d".repeat(40) })).toEqual({ action: "build" });
   const earlierUpload = { ...uploaded, uploadedDate: new Date(preparedAt - 2000).toISOString() };
   expect(() =>

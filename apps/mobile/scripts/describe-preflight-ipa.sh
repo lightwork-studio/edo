@@ -25,7 +25,14 @@ test "$(plist CFBundleIdentifier Info)" = studio.lightwork.edo
 test "$(plist DTPlatformName Info)" = iphoneos
 test "$(plist EXUpdatesURL Expo)" = https://u.expo.dev/fd9dba15-d0b8-4594-a2b0-aed4cc0a0b7a
 test "$(plist EXUpdatesRequestHeaders.expo-channel-name Expo)" = preflight
-test "$(plist EXUpdatesRuntimeVersion Expo)" = "$runtime"
+packaged_runtime="$(plist EXUpdatesRuntimeVersion Expo)"
+if [[ "$packaged_runtime" == file:fingerprint ]]; then
+  fingerprint="${info%/Info.plist}/EXUpdates.bundle/fingerprint"
+  test "$(grep -Fxc "$fingerprint" "$work/files")" -eq 1
+  unzip -p "$ipa" "$fingerprint" | cmp -s - <(printf '%s' "$runtime")
+else
+  test "$packaged_runtime" = "$runtime"
+fi
 version="$(plist CFBundleShortVersionString Info)"
 build="$(plist CFBundleVersion Info)"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$build" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]

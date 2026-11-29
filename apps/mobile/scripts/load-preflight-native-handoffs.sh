@@ -33,6 +33,10 @@ payload_file=native-archive.json
 if [[ -n "$local_runtime" ]]; then
   artifact_name="edo-preflight-local-$local_runtime"
   payload_file=local-archive.json
+  if [[ "${PREFLIGHT_LOCAL_SUBMITTED:-}" == true ]]; then
+    artifact_name="edo-preflight-local-submitted-$local_runtime"
+    payload_file=local-submission.json
+  fi
 fi
 page_size=100
 max_pages=5
@@ -108,12 +112,18 @@ while IFS= read -r candidate; do
   fi
   # Read the JSON key paths so repeated keys are rejected before constructing the object.
   if [[ -n "$local_runtime" ]]; then
-    jq --stream -cse --arg revision "$revision" --arg runtime "$local_runtime" --arg run "$run_id" '
-      select(length == 8 and (.[-1] | length == 1))
+    jq --stream -cse --arg revision "$revision" --arg runtime "$local_runtime" --arg run "$run_id" \
+      --arg filename "$payload_file" '
+      ($filename == "local-submission.json") as $submitted
+      | (["archiveSha256", "buildNumber", "marketingVersion", "preparedAt", "revision", "runId", "runtime"]
+        + if $submitted then ["submissionId"] else [] end) as $keys
+      | select(length == (($keys | length) + 1) and (.[-1] | length == 1))
       | [.[] | select(length == 2 and (.[0] | length == 1)) | {key: .[0][0], value: .[1]}]
-      | select((map(.key) | sort) == ["archiveSha256", "buildNumber", "marketingVersion", "preparedAt", "revision", "runId", "runtime"])
+      | select((map(.key) | sort) == $keys)
       | from_entries
       | select(.revision == $revision and .runtime == $runtime and .runId == $run
+        and (if $submitted then (.submissionId | type == "string"
+          and test("\\A[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\z")) else true end)
         and (.archiveSha256 | type == "string" and test("\\A[0-9a-f]{64}\\z"))
         and (.preparedAt | type == "number" and . == floor and . > 0 and . <= 9007199254740991)
         and (.marketingVersion | type == "string" and test("\\A[0-9]+\\.[0-9]+\\.[0-9]+\\z"))

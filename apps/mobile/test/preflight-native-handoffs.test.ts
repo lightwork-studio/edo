@@ -42,7 +42,7 @@ const archive = (id: string) => ({
   content: JSON.stringify({ id, revision, runtime }),
 });
 
-function lookup(responses: Record<string, unknown>, localRuntime = "") {
+function lookup(responses: Record<string, unknown>, localRuntime = "", submitted = false) {
   const root = mkdtempSync(join(tmpdir(), "edo-preflight-native-handoffs-test-"));
   const bin = join(root, "bin");
   const trace = join(root, "trace");
@@ -88,7 +88,7 @@ if (args.length !== 3) process.exit(2);
 if (args[0] === "-Z" && args[1] === "-1") {
   const archive = JSON.parse(fs.readFileSync(args[2], "utf8"));
   console.log(archive.files.join("\n"));
-} else if (args[0] === "-p" && ["native-archive.json", "local-archive.json"].includes(args[2])) {
+} else if (args[0] === "-p" && ["native-archive.json", "local-archive.json", "local-submission.json"].includes(args[2])) {
   const archive = JSON.parse(fs.readFileSync(args[1], "utf8"));
   process.stdout.write(archive.content);
 } else {
@@ -111,6 +111,7 @@ if (args[0] === "-Z" && args[1] === "-1") {
         GITHUB_REPOSITORY_ID: String(repositoryId),
         TARGET: revision,
         PREFLIGHT_LOCAL_RUNTIME: localRuntime,
+        PREFLIGHT_LOCAL_SUBMITTED: String(submitted),
         RUNNER_TEMP: root,
         MOCK_TRACE: trace,
         MOCK_FIXTURES: fixtures,
@@ -281,6 +282,47 @@ test("loads local metadata from an earlier approved main run for the same runtim
     const invalid = lookup({ ...responses, "actions/artifacts/1/zip": payload(value) }, runtime);
     expect(invalid.status).toBe(1);
     expect(invalid.stdout).toBe("");
+    expect(invalid.stderr).toContain("Invalid payload");
+  }
+});
+
+test("requires the confirmed submission ID in a separate approved workflow artifact", () => {
+  const localName = `edo-preflight-local-submitted-${runtime}`;
+  const receipt = {
+    revision,
+    runtime,
+    runId: "101",
+    marketingVersion: "0.1.0",
+    buildNumber: "7",
+    archiveSha256: "f".repeat(64),
+    preparedAt: Date.now(),
+  };
+  const responses = {
+    [`actions/artifacts?name=${localName}&per_page=100&page=1`]: {
+      total_count: 1,
+      artifacts: [{ ...row, name: localName }],
+    },
+    "actions/runs/101": run,
+  };
+  const find = (content: object) =>
+    lookup(
+      {
+        ...responses,
+        "actions/artifacts/1/zip": {
+          files: ["local-submission.json"],
+          content: JSON.stringify(content),
+        },
+      },
+      runtime,
+      true,
+    );
+  const scheduled = { ...receipt, submissionId: otherBuildId };
+  const loaded = find(scheduled);
+  expect(loaded.status, loaded.stderr).toBe(0);
+  expect(JSON.parse(loaded.stdout)).toEqual([scheduled]);
+  for (const candidate of [receipt, { ...receipt, submissionId: "unverified" }]) {
+    const invalid = find(candidate);
+    expect(invalid.status).toBe(1);
     expect(invalid.stderr).toContain("Invalid payload");
   }
 });
