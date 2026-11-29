@@ -77,3 +77,42 @@ test("uses ordinary measurements when the declared serving exceeds the editable 
     foodPortionShortcuts(oversized, "g", "en-US", strings.en).map(({ amount }) => amount),
   ).toEqual([50, 100, 150, 250]);
 });
+
+test("uses a readable amount as the saved measurement for decimal and repeating serving sizes", () => {
+  const small: FoodNutrition = { ...yogurt, portionSize: { amount: 37.2, unit: "g" } };
+  const threeQuarters = foodPortionShortcuts(small, "g", "de-DE", strings.de)[2];
+  expect(threeQuarters).toEqual({
+    amount: 27.9,
+    input: "27,9",
+    label: "¾ Portion",
+    spoken: "0,75 Portionen · 27,9 g",
+  });
+  const dense: FoodNutrition = {
+    ...yogurt,
+    portionSize: { amount: 125, unit: "g" },
+    gramsPerMilliliter: 1.03,
+  };
+  const half = foodPortionShortcuts(dense, "ml", "de-DE", strings.de)[1];
+  expect(half?.input).toBe("60,68");
+  expect(half?.amount).toBe(readAmount("60,68"));
+});
+
+test("keeps accurate portion counts when the measured fractions cannot be represented", () => {
+  for (const amount of [5 * Number.MIN_VALUE, 21 * Number.MIN_VALUE, 0.007]) {
+    const tiny: FoodNutrition = {
+      ...yogurt,
+      basis: "per-portion",
+      portionSize: { amount, unit: "g" },
+      gramsPerMilliliter: 5,
+    };
+    expect(
+      foodPortionShortcuts(tiny, "g", "en-US", strings.en).map((preset) => preset.amount),
+    ).toEqual([50, 100, 150, 250]);
+    expect(
+      foodPortionShortcuts(tiny, "ml", "en-US", strings.en).map((preset) => preset.amount),
+    ).toEqual([50, 100, 150, 250]);
+    expect(
+      foodPortionShortcuts(tiny, "portion", "en-US", strings.en).map((preset) => preset.amount),
+    ).toEqual([0.25, 0.5, 0.75, 1]);
+  }
+});

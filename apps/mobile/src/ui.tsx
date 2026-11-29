@@ -223,19 +223,21 @@ export function TargetRing({
   color,
   fraction,
   baseline,
+  overflow,
   children,
 }: {
   size: number;
   color: string;
   fraction: number | undefined;
   baseline?: number;
+  overflow?: { fraction: number; baseline: number };
   children: ReactNode;
 }) {
   const segmented = baseline !== undefined;
   const rim = segmented ? 6 : size >= 100 ? 13 : size >= 40 ? 4 : 3;
   const circle = { width: size, height: size, borderRadius: size / 2, borderWidth: rim };
-  const amount = fraction ?? 0;
-  const start = Math.min(baseline ?? 0, amount);
+  const overflowInset = rim + 1;
+  const overflowSize = size - overflowInset * 2;
   return (
     <View style={[ringStyles.shell, { width: size, height: size }]}>
       <View
@@ -244,20 +246,66 @@ export function TargetRing({
         style={StyleSheet.absoluteFill}
       >
         <View style={[circle, ringStyles.paint, { borderColor: colors.field }]} />
-        {start > 0 && <TargetArc size={size} rim={rim} color={color} amount={start} dim />}
-        {amount > start && (
-          <TargetArc
-            size={size}
-            rim={rim}
-            color={color}
-            amount={amount - start}
-            start={start}
-            rounded={!segmented}
-          />
+        <TargetSegments
+          size={size}
+          rim={rim}
+          color={color}
+          amount={fraction ?? 0}
+          baseline={baseline}
+        />
+        {overflow && (
+          <View
+            style={{
+              position: "absolute",
+              top: overflowInset,
+              left: overflowInset,
+              width: overflowSize,
+              height: overflowSize,
+            }}
+          >
+            <TargetSegments
+              size={overflowSize}
+              rim={3}
+              color={color}
+              amount={overflow.fraction}
+              baseline={overflow.baseline}
+            />
+          </View>
         )}
       </View>
       {children}
     </View>
+  );
+}
+
+function TargetSegments({
+  size,
+  rim,
+  color,
+  amount,
+  baseline,
+}: {
+  size: number;
+  rim: number;
+  color: string;
+  amount: number;
+  baseline?: number;
+}) {
+  const start = Math.min(baseline ?? 0, amount);
+  return (
+    <>
+      {start > 0 && <TargetArc size={size} rim={rim} color={color} amount={start} dim />}
+      {amount > start && (
+        <TargetArc
+          size={size}
+          rim={rim}
+          color={color}
+          amount={amount - start}
+          start={start}
+          rounded={baseline === undefined}
+        />
+      )}
+    </>
   );
 }
 
