@@ -29,7 +29,7 @@ import { checkOpenFoodFactsHealth, refreshOpenFoodFactsCatalog } from "../src/re
 
 vi.mock("node:fs/promises", async (original) => {
   const fs = await original<typeof import("node:fs/promises")>();
-  return { ...fs, open: vi.fn(fs.open) };
+  return { ...fs, lstat: vi.fn(fs.lstat), open: vi.fn(fs.open) };
 });
 
 const product = {
@@ -783,6 +783,64 @@ it("rebuilds an active manifest with invalid UTF-8 instead of trusting a decoded
   expect(requests.map(({ method }) => method)).toEqual(["HEAD", "GET", "HEAD"]);
   expect((await readFile(activePath)).includes(0xff)).toBe(false);
 });
+
+it.each(["missing", "malformed", "linked", "dangling"] as const)(
+  "preserves a completed restore when repairing a %s active pointer",
+  async (pointer) => {
+    await refreshOpenFoodFactsCatalog(directory, fetchExport);
+    const original = await readFile(activePath);
+    const releaseDigest = createHash("sha256").update(original).digest("hex");
+    const immutable = join(providerRoot, "releases", `${releaseDigest}.json`);
+    async function damagePointer() {
+      await rm(activePath, { force: true });
+      if (pointer === "malformed") await writeFile(activePath, "{invalid");
+      if (pointer === "linked" || pointer === "dangling") {
+        await symlink(
+          pointer === "linked" ? immutable : join(providerRoot, "unavailable.json"),
+          activePath,
+        );
+      }
+    }
+
+    await damagePointer();
+    etag = '"repair"';
+    source = compressed({ ...product, product_name_de: "Repaired release" });
+    requests.length = 0;
+    const preparing = deferred<void>();
+    const resume = deferred<void>();
+    const real = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    let providerReads = 0;
+    vi.mocked(lstat).mockImplementation(async (...args) => {
+      const result = await real.lstat(...args);
+      if (args[0] === providerRoot && ++providerReads === 2) {
+        // Recover after reading the pointer and before the publisher takes its lock.
+        preparing.resolve();
+        await resume.promise;
+      }
+      return result;
+    });
+
+    const refresh = refreshOpenFoodFactsCatalog(directory, fetchExport).catch((error) => error);
+    try {
+      await preparing.promise;
+      await restoreOpenFoodFactsRelease(directory, releaseDigest);
+      expect(await readFile(activePath)).toEqual(original);
+    } finally {
+      resume.resolve();
+      vi.mocked(lstat).mockImplementation(real.lstat);
+    }
+    expect(await refresh).toMatchObject({ message: "Active catalog changed before publication" });
+    expect(await readFile(activePath)).toEqual(original);
+    expect(requests).toEqual([{ method: "HEAD", condition: undefined }]);
+
+    await damagePointer();
+    requests.length = 0;
+    expect((await refreshOpenFoodFactsCatalog(directory, fetchExport)).status).toBe("published");
+    expect(requests.map(({ method }) => method)).toEqual(["HEAD", "GET", "HEAD"]);
+    expect((await lstat(activePath)).isFile()).toBe(true);
+    expect(await readFile(immutable)).toEqual(original);
+  },
+);
 
 it("rejects competing refresh and public manual publication under the same lock", async () => {
   await refreshOpenFoodFactsCatalog(directory, fetchExport);

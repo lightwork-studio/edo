@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pipeline } from "node:stream/promises";
 import {
+  type CatalogActivationState,
   type CatalogManifest,
   clearPreparedCatalogSource,
   confirmCatalogActivation,
@@ -183,34 +184,41 @@ function missingFile(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 
-async function readActiveRelease(
-  providerRoot: string,
-): Promise<(ActiveRelease & { sha256: string }) | null> {
+async function readActiveRelease(providerRoot: string): Promise<{
+  activation: CatalogActivationState;
+  release: (ActiveRelease & { sha256: string }) | null;
+}> {
+  let activation: CatalogActivationState = "missing";
   try {
     const activePath = join(providerRoot, "active.json");
     const entry = await lstat(activePath);
-    if (entry.isSymbolicLink()) return null;
+    if (entry.isSymbolicLink()) return { activation: "symlink", release: null };
     if (!entry.isFile()) throw new Error("Open Food Facts active.json must be a regular file");
 
     await using active = await open(activePath, "r");
     const bytes = await active.readFile();
-    const manifestText = bytes.toString("utf8");
-    if (!Buffer.from(manifestText).equals(bytes)) return null;
-    const manifest = compatibleOpenFoodFactsManifest(JSON.parse(manifestText));
-    if (!manifest) return null;
-
     const manifestDigest = createHash("sha256").update(bytes).digest("hex");
+    activation = { sha256: manifestDigest };
+
+    const manifestText = bytes.toString("utf8");
+    if (!Buffer.from(manifestText).equals(bytes)) return { activation, release: null };
+    const manifest = compatibleOpenFoodFactsManifest(JSON.parse(manifestText));
+    if (!manifest) return { activation, release: null };
+
     const immutableManifest = join(providerRoot, "releases", `${manifestDigest}.json`);
-    if (!(await lstat(immutableManifest)).isFile()) return null;
-    if (!(await readFile(immutableManifest)).equals(bytes)) return null;
+    if (!(await lstat(immutableManifest)).isFile()) return { activation, release: null };
+    if (!(await readFile(immutableManifest)).equals(bytes)) return { activation, release: null };
 
     return {
-      manifest,
-      activatedAt: (await active.stat()).mtime.toISOString(),
-      sha256: manifestDigest,
+      activation,
+      release: {
+        manifest,
+        activatedAt: (await active.stat()).mtime.toISOString(),
+        sha256: manifestDigest,
+      },
     };
   } catch (error) {
-    if (error instanceof SyntaxError || missingFile(error)) return null;
+    if (error instanceof SyntaxError || missingFile(error)) return { activation, release: null };
     throw error;
   }
 }
@@ -250,7 +258,7 @@ export async function checkOpenFoodFactsHealth(
 
   const checkedAt = now.toISOString();
   const providerRoot = join(root, provider);
-  const active = await readActiveRelease(providerRoot);
+  const { release: active } = await readActiveRelease(providerRoot);
   if (!active || !(await verifyActiveArtifact(providerRoot, active.manifest))) {
     return { status: "unverified" as const, checkedAt, maxSourceAgeHours };
   }
@@ -289,7 +297,7 @@ export async function refreshOpenFoodFactsCatalog(
     if (sourceTime !== null && sourceTime > checked.getTime()) {
       throw new Error("Open Food Facts export has a future source timestamp");
     }
-    const active = await readActiveRelease(providerRoot);
+    const { activation, release: active } = await readActiveRelease(providerRoot);
     const previous =
       active && (await verifyActiveArtifact(providerRoot, active.manifest)) ? active : null;
     const previousTimestamp = previous?.manifest.source.lastModified;
@@ -336,7 +344,7 @@ export async function refreshOpenFoodFactsCatalog(
       root,
       release: upstream.release,
       lastModified: upstream.lastModified,
-      expectedActiveSha256: active?.sha256,
+      expectedActivation: activation,
       minimumAccepted: previous ? Math.ceil(previous.manifest.counts.accepted / 2) : undefined,
       async prepareInput(destination) {
         await downloadExport(upstream, destination, fetchExport);
