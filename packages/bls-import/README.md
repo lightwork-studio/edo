@@ -18,6 +18,11 @@ The [mobile seed](../../apps/mobile/assets/bls.sqlite) comes from the pinned rel
 SHA-256 is `de019d3c43f8836e678d6eb32584ba1280fc2b0fe9c2ee6fb033af73c17cdf05`.
 The seed was generated with Node.js 24.22.3 and SQLite 3.54.1.
 
+New manifests record importer version `2` for the bundled seed's preparation rules.
+These rules recognize additional cooking terms and distinguish raw ingredients from raw foods.
+The publisher release and SQLite schema stay at `4.0-2025` and `1`, respectively.
+Previously published version `1` manifests remain readable by their recorded checksums.
+
 The revision, source and attribution are available in `catalog_metadata`. `food` contains the source ID, German `name`, English `alternate_name` and nutrients per 100 g edible portion. Open the file read-only and search both names with `food_search`:
 
 ```sql

@@ -29,6 +29,10 @@ async function openCatalogFile(path: string, label: "manifest" | "artifact") {
 }
 
 export async function readCatalogManifestFile(path: string): Promise<Buffer> {
+  return (await readCatalogManifestSnapshot(path)).bytes;
+}
+
+export async function readCatalogManifestSnapshot(path: string) {
   await using file = await openCatalogFile(path, "manifest");
   const metadata = await file.stat({ bigint: true });
   if (!metadata.isFile())
@@ -48,7 +52,7 @@ export async function readCatalogManifestFile(path: string): Promise<Buffer> {
   ) {
     throw new Error("Open Food Facts catalog manifest changed while being read");
   }
-  return buffer.subarray(0, bytesRead);
+  return { bytes: buffer.subarray(0, bytesRead), identity: metadata };
 }
 
 export async function copyVerifiedCatalog(
