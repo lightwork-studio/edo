@@ -96,7 +96,12 @@ type SearchContext = EntryTime & {
   fromFoodsTab?: boolean;
   returnToTab?: HomeTab;
 };
-type FoodSelection = SearchContext & { food: Food; mealId: string; fromCustomFoods?: boolean };
+type FoodSelection = SearchContext & {
+  food: Food;
+  mealId: string;
+  fromCustomFoods?: boolean;
+  fromTodayRecent?: true;
+};
 type BarcodeCapture = { state: BarcodeState; fromToday?: true; scanNext?: true };
 type DeviceContext = { today: string; language: Language; locale: string };
 type SettingsParent = "progress" | "profile";
@@ -227,16 +232,6 @@ function DiaryApp({
   const packagedCache = useDatabase(openLocalPackagedCache, false);
   const t = strings[language];
   const { diary } = connection;
-  const recentSearchOpen = route.kind === "search" && route.recentOnly;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: A committed write or retry invalidates the SQLite read.
-  const recentFoods = useMemo(() => {
-    if (!recentSearchOpen) return [];
-    try {
-      return recentDiaryFoods(diary, today);
-    } catch {
-      return null;
-    }
-  }, [diary, recentSearchOpen, today, refresh]);
   const cachedProducts = packagedCache.value === "error" ? null : packagedCache.value?.cache;
   const reviewFrom =
     route.kind === "progress" || route.kind === "weigh-in"
@@ -365,6 +360,17 @@ function DiaryApp({
   }, [diary, weekStart, lastDay, refresh]);
   const selectedWeekDay = week.find((entry) => entry?.day === day);
   const meals = selectedWeekDay?.meals ?? null;
+  const todayRecentOpen = route.kind === "diary" && day === today && meals !== null;
+  const readRecent = todayRecentOpen || (route.kind === "search" && route.recentOnly === true);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A committed write or retry invalidates the SQLite read.
+  const recentFoods = useMemo(() => {
+    if (!readRecent) return [];
+    try {
+      return recentDiaryFoods(diary, today);
+    } catch {
+      return null;
+    }
+  }, [diary, readRecent, today, refresh]);
 
   useEffect(() => {
     if (route.kind !== "revalidate-packaged") return;
@@ -419,7 +425,9 @@ function DiaryApp({
     if (route.kind === "barcode" && route.scanNext) {
       setSelectedDay(route.day === localDay(new Date()) ? null : route.day);
     }
-    if (route.kind === "add" || route.kind === "revalidate-packaged") {
+    if (route.kind === "add" && route.fromTodayRecent) {
+      setRoute({ kind: "diary" });
+    } else if (route.kind === "add" || route.kind === "revalidate-packaged") {
       const {
         day,
         occurredAt,
@@ -562,6 +570,12 @@ function DiaryApp({
         target={selectedWeekDay?.target ?? null}
         feedback={feedback?.day === day ? t[feedback.kind] : null}
         syncNotice={syncNotice}
+        recentFoods={todayRecentOpen ? recentFoods?.slice(0, 2) : undefined}
+        onRecentFood={(food) => {
+          setFeedback(null);
+          const context = { ...entryTime(null, new Date()), query: "" };
+          setRoute({ ...newFoodSelection(context, food), kind: "add", fromTodayRecent: true });
+        }}
         onDay={chooseDay}
         onScan={
           day <= today
