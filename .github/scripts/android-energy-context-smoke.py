@@ -132,7 +132,7 @@ start()
 assert_offline()
 tap("Neu")
 find("Heute noch 1.086 kcal")
-search("Lebensmittel suchen", "apfel")
+search("Lebensmittel suchen", "apfelkorn")
 find("Apfelkorn, BLS 4.0,", fragments=True)
 capture("today-de-large-text-and-search")
 

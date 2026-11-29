@@ -22,7 +22,7 @@ jobs:
           fetch-depth: 3
       - name: Record the integrated source under test
         run: |
-          expected=292933b264f07f966f958a8a3992bd003def6d6a
+          expected=790d2fc21c01eabf09357144d6e9c001aaa85af1
           git merge-base --is-ancestor "$expected" HEAD
           git diff --exit-code "$expected" HEAD -- apps packages pnpm-lock.yaml .node-version ':(exclude)apps/mobile/src/local-diary.ts'
           echo "Integrated app source $expected"
