@@ -108,7 +108,7 @@ function needsRevision(
 test("keeps the saved target revision when only fibre or a reverted field changes", () => {
   expect(needsRevision(saved, savedDraft, savedDraft, true)).toBe(false);
   expect(needsRevision(saved, savedDraft, savedDraft, false)).toBe(false);
-  // Switching modes and back, or typing and restoring a value, leaves the target unchanged.
+  // Retyping a value in another form leaves the target unchanged.
   expect(needsRevision(saved, savedDraft, { ...savedDraft, protein: "120,0" }, true)).toBe(false);
   expect(needsRevision(saved, savedDraft, { ...savedDraft, protein: "130" }, true)).toBe(true);
   expect(needsRevision(saved, savedDraft, { ...savedDraft, mode: "calculated" }, true)).toBe(true);
@@ -118,8 +118,26 @@ test("keeps the saved target revision when only fibre or a reverted field change
 
 test("lets a user without a target save a fibre goal alone", () => {
   expect(needsRevision(null, emptyDraft, emptyDraft, true)).toBe(false);
-  expect(needsRevision(null, emptyDraft, { ...emptyDraft }, true)).toBe(false);
+  // Switching modes and back restores the starting form.
+  const switched = { ...emptyDraft, mode: "manual" as const };
+  expect(needsRevision(null, emptyDraft, { ...switched, mode: "calculated" }, true)).toBe(false);
+  expect(needsRevision(null, emptyDraft, switched, true)).toBe(true);
   // Without a fibre change, Save still validates the empty target form.
   expect(needsRevision(null, emptyDraft, emptyDraft, false)).toBe(true);
   expect(needsRevision(null, emptyDraft, { ...emptyDraft, kcal: "1800" }, true)).toBe(true);
+});
+
+test("keeps a saved calculated target when the mode is switched away and back", () => {
+  const calculated: NutritionTargetRecord = { ...saved, mode: "calculated" };
+  const opened: TargetsDraft = {
+    ...emptyDraft,
+    mode: "calculated",
+    kcal: "2000",
+    savedCalculatedKcal: 2000,
+    protein: "120",
+    fat: "70",
+  };
+  const toManual = { ...opened, mode: "manual" as const };
+  expect(needsRevision(calculated, opened, toManual, true)).toBe(true);
+  expect(needsRevision(calculated, opened, { ...toManual, mode: "calculated" }, true)).toBe(false);
 });

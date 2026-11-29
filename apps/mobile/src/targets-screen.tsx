@@ -198,6 +198,8 @@ export function TargetsScreen({
   }));
   const [weightEdited, setWeightEdited] = useState(false);
   const [draft, setDraft] = useState(initialDraft);
+  // Compare with the target the form started from, even if a sync replaces it meanwhile.
+  const [openedTarget] = useState(current);
   const [fibre, setFibre] = useState(() => ({
     enabled: fiberGoal !== null,
     goal: displayAmount(fiberGoal ?? suggestedFiberGoalG, locale),
@@ -257,7 +259,7 @@ export function TargetsScreen({
       return;
     }
     const saveTarget = targetNeedsRevision({
-      current,
+      current: openedTarget,
       initialDraft,
       draft,
       target,
