@@ -26,7 +26,7 @@ def labels(node):
     return [label for name in ("text", "content-desc") if (label := node.get(name))]
 
 
-def find(expected, fragments=False, widget=None, resource=None, timeout=55):
+def find(expected, fragments=False, widget=None, resource=None, timeout=55, selected=None):
     deadline = time.monotonic() + timeout
     visible = []
     while time.monotonic() < deadline:
@@ -37,6 +37,8 @@ def find(expected, fragments=False, widget=None, resource=None, timeout=55):
             visible = sorted({label for node in tree.iter("node") for label in labels(node)})
             for node in tree.iter("node"):
                 node_labels = labels(node)
+                if selected is not None and node.get("selected") != str(selected).lower():
+                    continue
                 if widget and node.get('class') != widget:
                     continue
                 if not expected and widget and not resource:
@@ -135,6 +137,20 @@ def ime_visible():
     return bool(re.search(r"(?:mInputShown|mIsInputViewShown)=true", adb("shell", "dumpsys", "input_method")))
 
 
+def keyboard_top():
+    displays = adb("shell", "dumpsys", "window", "displays")
+    for line in displays.splitlines():
+        if not re.search(r"(?:type|mType)=ime\b", line, re.IGNORECASE):
+            continue
+        if not re.search(r"(?:visible|mVisible)=true\b", line, re.IGNORECASE):
+            continue
+        frame = re.search(r"(?:frame|mFrame)=\[\d+,(\d+)\]", line, re.IGNORECASE)
+        if frame and int(frame.group(1)) > 0:
+            return int(frame.group(1)) - 8
+    print("Using the conservative 730px bound from the 754px IME baseline screenshot.")
+    return 730
+
+
 def scroll_area(starting_at, child_label=None):
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
@@ -166,16 +182,16 @@ right = str(filter_right - 24)
 for _ in range(2):
     adb("shell", "input", "swipe", right, filter_y, left, filter_y, "320")
 find("Rezepte")
-for _ in range(2):
-    adb("shell", "input", "swipe", left, filter_y, right, filter_y, "320")
-find("Alle")
 assert ime_visible(), "Horizontal filter gestures should keep the keyboard open."
+tap("Rezepte")
+find("Rezepte", selected=True)
+assert ime_visible(), "Selecting a scope should keep the keyboard open."
 find("apfelkorn", widget="android.widget.EditText")
 
 # Use the visible area above Gboard, rather than the unoccluded accessibility frame.
 results = scroll_area(filter_bottom)
 result_left, result_top, result_right, result_bottom = bounds(results)
-visible_bottom = min(result_bottom, 730)
+visible_bottom = min(result_bottom, keyboard_top())
 assert visible_bottom - result_top >= 54, (results.attrib["bounds"], filters.attrib["bounds"])
 capture("german-320dp-200-filter-strip-and-visible-results")
 middle = str((result_left + result_right) // 2)
@@ -185,7 +201,9 @@ while ime_visible() and time.monotonic() < deadline:
     time.sleep(.4)
 assert not ime_visible(), "Dragging the visible results should dismiss the Android keyboard."
 find("apfelkorn", widget="android.widget.EditText")
-assert bounds(find("Rezepte"))[1] > bounds(find("Alle"))[1], "The German tabs should wrap after closing the keyboard."
+assert bounds(find("Rezepte", selected=True))[1] > bounds(find("Alle"))[1], "The German tabs should wrap and keep the selected Recipes scope after closing the keyboard."
+tap("Alle")
+find("Alle", selected=True)
 notice = "Der Produktcache konnte nicht geladen werden."
 find(notice)
 tap("Erneut versuchen")
