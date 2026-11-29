@@ -2,8 +2,9 @@ import type { DailyNutritionTarget } from "@edo/core";
 import type { NutritionTargetRecord } from "@edo/storage";
 import { useRef, useState } from "react";
 import { Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { maximumFiberGoalG, suggestedFiberGoalG } from "./fiber";
 import type { Language } from "./strings";
-import { previewTarget, type TargetsDraft } from "./targets-form";
+import { previewFiberGoal, previewTarget, type TargetsDraft } from "./targets-form";
 import {
   colors,
   displayAmount,
@@ -56,6 +57,12 @@ const copy = {
     invalidMacros: "Enter zero or more grams for both protein and fat.",
     overBudget: "Protein and fat exceed your calorie target.",
     saveFailed: "Couldn’t save your targets. Try again.",
+    fibre: "Fibre",
+    fibreInitial: "Fi",
+    trackFibre: "Track fibre",
+    fibreHint: "Adds a fibre circle to Today, food details and Progress on this device.",
+    fibreGoal: "Fibre goal",
+    invalidFibre: `Enter a fibre goal above 0 and up to ${maximumFiberGoalG} g.`,
   },
   de: {
     back: "Zurück",
@@ -99,6 +106,13 @@ const copy = {
     invalidMacros: "Gib für Eiweiß und Fett jeweils null oder mehr Gramm ein.",
     overBudget: "Eiweiß und Fett überschreiten dein Kalorienziel.",
     saveFailed: "Die Ziele konnten nicht gespeichert werden. Versuche es erneut.",
+    fibre: "Ballaststoffe",
+    fibreInitial: "B",
+    trackFibre: "Ballaststoffe verfolgen",
+    fibreHint:
+      "Zeigt auf diesem Gerät einen Ballaststoffkreis in Heute, Lebensmitteln und Verlauf.",
+    fibreGoal: "Ballaststoffziel",
+    invalidFibre: `Gib ein Ballaststoffziel über 0 und bis ${maximumFiberGoalG} g ein.`,
   },
 };
 
@@ -147,6 +161,7 @@ export function TargetsScreen({
   language,
   locale,
   current,
+  fiberGoal,
   suggestedWeightKg,
   onBack,
   onSave,
@@ -154,9 +169,14 @@ export function TargetsScreen({
   language: Language;
   locale: string;
   current: NutritionTargetRecord | null;
+  fiberGoal: number | null;
   suggestedWeightKg: number | null;
   onBack: () => void;
-  onSave: (mode: NutritionTargetRecord["mode"], target: DailyNutritionTarget) => void;
+  onSave: (
+    mode: NutritionTargetRecord["mode"],
+    target: DailyNutritionTarget,
+    fiberGoal: number | null,
+  ) => void | Promise<void>;
 }) {
   const t = copy[language];
   const [draft, setDraft] = useState<TargetsDraft>(() => ({
@@ -176,11 +196,16 @@ export function TargetsScreen({
     fat: current ? displayAmount(current.target.fatG, locale) : "",
   }));
   const [weightEdited, setWeightEdited] = useState(false);
-  const [error, setError] = useState<ReturnType<typeof previewTarget>["error"] | "saveFailed">(
-    null,
-  );
+  const [fibre, setFibre] = useState(() => ({
+    enabled: fiberGoal !== null,
+    goal: displayAmount(fiberGoal ?? suggestedFiberGoalG, locale),
+  }));
+  const [error, setError] = useState<
+    ReturnType<typeof previewTarget>["error"] | "invalidFibre" | "saveFailed"
+  >(null);
   const submitted = useRef(false);
   const { target, maintenanceKcal, kcal, weightKg, error: invalid } = previewTarget(draft);
+  const nextFiberGoal = fibre.enabled ? previewFiberGoal(fibre.goal) : null;
   const proteinPerKg = target && weightKg !== null ? target.proteinG / weightKg : null;
   const macroRows = [
     {
@@ -218,15 +243,24 @@ export function TargetsScreen({
     setError(null);
   }
 
-  function submit() {
+  function changeFibre(next: Partial<typeof fibre>) {
+    setFibre((previous) => ({ ...previous, ...next }));
+    setError(null);
+  }
+
+  async function submit() {
     if (submitted.current) return;
     if (invalid) {
       setError(invalid);
       return;
     }
+    if (fibre.enabled && nextFiberGoal === null) {
+      setError("invalidFibre");
+      return;
+    }
     submitted.current = true;
     try {
-      onSave(draft.mode, target);
+      await onSave(draft.mode, target, nextFiberGoal);
       Keyboard.dismiss();
     } catch {
       submitted.current = false;
@@ -444,6 +478,55 @@ export function TargetsScreen({
             </>
           )}
         </View>
+        <View style={[styles.card, local.card]}>
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityLabel={t.trackFibre}
+            accessibilityHint={t.fibreHint}
+            accessibilityState={{ checked: fibre.enabled }}
+            onPress={() => {
+              Keyboard.dismiss();
+              changeFibre({ enabled: !fibre.enabled });
+            }}
+            style={({ pressed }) => [styles.row, local.macroRow, pressed && styles.pressed]}
+          >
+            <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+              <Ring size={38} color={fibre.enabled ? colors.fibre : colors.border}>
+                <Text
+                  style={[
+                    local.macroInitial,
+                    { color: fibre.enabled ? colors.fibre : colors.muted },
+                  ]}
+                >
+                  {t.fibreInitial}
+                </Text>
+              </Ring>
+            </View>
+            <View style={styles.stretch}>
+              <Text style={local.macroLabel}>{t.trackFibre}</Text>
+              <Text style={local.fieldLabel}>{t.fibreHint}</Text>
+            </View>
+            <View
+              importantForAccessibility="no-hide-descendants"
+              accessibilityElementsHidden
+              style={[local.switchTrack, fibre.enabled && local.switchOn]}
+            >
+              <View style={[local.switchThumb, fibre.enabled && local.switchThumbOn]} />
+            </View>
+          </Pressable>
+          {fibre.enabled && (
+            <View style={[styles.row, local.macroRow, local.divider]}>
+              <Text style={[local.macroLabel, styles.stretch]}>{t.fibreGoal}</Text>
+              <NumberField
+                compact
+                label={t.fibreGoal}
+                value={fibre.goal}
+                unit="g"
+                onChangeText={(goal) => changeFibre({ goal })}
+              />
+            </View>
+          )}
+        </View>
       </ScrollView>
       <View style={[styles.footer, local.footer]}>
         {error && (
@@ -530,4 +613,16 @@ const local = StyleSheet.create({
   breakdown: { height: 8, flexDirection: "row", gap: 2, marginTop: 4 },
   breakdownSegment: { borderRadius: 4 },
   footer: { borderTopColor: colors.surface, borderTopWidth: 1, gap: 8 },
+  switchTrack: {
+    width: 44,
+    height: 26,
+    borderRadius: 13,
+    padding: 3,
+    backgroundColor: colors.field,
+    borderColor: colors.border,
+    borderWidth: 1,
+  },
+  switchOn: { backgroundColor: colors.fibre, borderColor: colors.fibre },
+  switchThumb: { width: 18, height: 18, borderRadius: 9, backgroundColor: colors.muted },
+  switchThumbOn: { backgroundColor: colors.background, transform: [{ translateX: 18 }] },
 });
