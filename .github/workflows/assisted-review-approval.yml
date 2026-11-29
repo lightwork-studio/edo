@@ -19,11 +19,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 4
       - name: Confirm the isolated prototype
         run: |
           expected=c8ca48951088fe28595fe19b8709510cf91406b7
-          test "$(git rev-parse HEAD^)" = "$expected"
+          git merge-base --is-ancestor "$expected" HEAD
           git diff --exit-code "$expected" HEAD -- apps packages pnpm-lock.yaml .node-version ':(exclude)apps/mobile/App.tsx' ':(exclude)apps/mobile/src/assisted-review-fixture.tsx'
       - name: Prepare the Android emulator
         run: |

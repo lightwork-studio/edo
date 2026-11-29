@@ -51,12 +51,23 @@ def find(expected, fragments=False, widget=None, resource=None, timeout=55):
     raise AssertionError(f"Expected {expected!r}. Last visible labels: {visible}")
 
 
-def tap(label, fragments=False, widget=None, resource=None):
-    node = find(label, fragments=fragments, widget=widget, resource=resource)
-    left, top, right, bottom = map(int, re.findall(r"\d+", node.attrib["bounds"]))
-    if right <= left or bottom <= top:
-        raise AssertionError(f"Cannot tap empty bounds {node.attrib['bounds']}")
-    adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+def tap(label, fragments=False, widget=None, resource=None, scroll=False):
+    for _ in range(4 if scroll else 1):
+        try:
+            node = find(
+                label, fragments=fragments, widget=widget, resource=resource,
+                timeout=5 if scroll else 55,
+            )
+            left, top, right, bottom = map(int, re.findall(r"-?\d+", node.attrib["bounds"]))
+            if right > left and bottom > top:
+                adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+                return
+        except AssertionError:
+            if not scroll:
+                raise
+        if scroll:
+            adb("shell", "input", "swipe", "476", "1000", "476", "690", "380")
+    raise AssertionError(f"Could not reach the visible control {label!r}")
 
 
 def start():
@@ -128,16 +139,17 @@ def review_edited_meal():
     find("Mahlzeit prüfen")
     find("etwas Vollkornbrot", fragments=True)
     tap("Geschätzte Menge prüfen für Vollkornbrot, 75,5 g")
-    tap("Menge ändern für Vollkornbrot", widget="android.widget.EditText")
-    adb("shell", "input", "keycombination", "113", "29")
+    tap("Menge ändern für Vollkornbrot", widget="android.widget.EditText", scroll=True)
+    adb("shell", "input", "keyevent", "123")
+    adb("shell", "input", "keyevent", "67", "67", "67", "67")
     adb("shell", "input", "text", "125,5")
     find("125,5", widget="android.widget.EditText")
     adb("shell", "input", "keyevent", "4")
-    tap("Speichern")
+    tap("Speichern", scroll=True)
     find("Menge ändern für Vollkornbrot, 125,5 g")
     find("2 Zutaten eintragen · 343 kcal")
     capture("german-reviewed-amount")
-    tap("2 Zutaten eintragen · 343 kcal")
+    tap("2 Zutaten eintragen · 343 kcal", scroll=True)
     find("Banane roh, 100 g, 79 kcal")
     find("Vollkornbrot, 125,5 g, 264 kcal")
     find("Quick kcal, 60 kcal")
