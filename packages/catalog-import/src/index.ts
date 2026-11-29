@@ -252,6 +252,28 @@ export async function restoreCatalogRelease(
   }
 }
 
+/** Confirm the expected activation and read its timestamp while publication and restore are excluded. */
+export async function confirmCatalogActivation(
+  root: string,
+  provider: CatalogManifest["provider"],
+  expectedActiveSha256: string,
+): Promise<string> {
+  if (!isCatalogProvider(provider)) throw new Error("Unknown catalog provider");
+  const providerRoot = join(root, provider);
+  await requireCatalogDirectory(providerRoot);
+  using _lock = lockPublisher(providerRoot);
+  const path = join(providerRoot, "active.json");
+  if (!(await lstat(path)).isFile()) throw new Error("Catalog activation must be a regular file");
+  await using active = await open(path, "r");
+  const digest = createHash("sha256")
+    .update(await active.readFile())
+    .digest("hex");
+  if (digest !== expectedActiveSha256) {
+    throw new Error("Active catalog changed during activation check");
+  }
+  return (await active.stat()).mtime.toISOString();
+}
+
 /** Record a source timestamp on the expected active release without rebuilding its database. */
 export async function recordCatalogSourceLastModified(
   root: string,
