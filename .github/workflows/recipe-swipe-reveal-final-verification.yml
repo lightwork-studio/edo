@@ -46,7 +46,7 @@ jobs:
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
           ./gradlew :app:assembleRelease \
-            --console=plain -PreactNativeArchitectures=x86_64
+            --console=plain --stacktrace -PreactNativeArchitectures=x86_64
       - name: Swipe, cancel, and save deletion in airplane mode
         run: |
           set -o pipefail
