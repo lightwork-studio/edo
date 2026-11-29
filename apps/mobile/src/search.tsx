@@ -5,7 +5,9 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import { type ComponentRef, type ReactElement, useEffect, useRef, useState } from "react";
 import {
   Image,
+  Keyboard,
   Pressable,
+  ScrollView,
   SectionList,
   StyleSheet,
   Text,
@@ -17,7 +19,12 @@ import { openFoodFactsLicenseUrl } from "./barcode";
 import { BarcodeShortcut } from "./barcode-shortcut";
 import { SourceLink } from "./catalog-source-link";
 import { foodKey } from "./favorite-foods";
-import { libraryFoodReferenceDisplay, libraryFoodSource, matchLibraryName } from "./food-library";
+import {
+  type FoodSearchScope,
+  libraryFoodReferenceDisplay,
+  libraryFoodSource,
+  matchLibraryName,
+} from "./food-library";
 import { searchCachedPackagedFoods } from "./packaged-food-search";
 import type { Language, Strings } from "./strings";
 import { colors, displayNumber, fontFace, IconButton, Notice, styles } from "./ui";
@@ -30,12 +37,14 @@ export function SearchScreen({
   catalog,
   query,
   onQuery,
-  recentOnly,
+  scope,
   recentFoods,
   personalFoods,
+  personalRecipes,
   personalFoodError,
+  recipeError,
   onPersonalFoodRetry,
-  onRecentChange,
+  onScopeChange,
   onRecentRetry,
   packagedCache,
   onBarcode,
@@ -54,12 +63,14 @@ export function SearchScreen({
   catalog: SQLiteDatabase | "error" | null;
   query: string;
   onQuery: (query: string) => void;
-  recentOnly: boolean;
+  scope: FoodSearchScope;
   recentFoods: readonly Food[] | null;
   personalFoods: readonly Food[];
+  personalRecipes: readonly Food[];
   personalFoodError: boolean;
+  recipeError: boolean;
   onPersonalFoodRetry: () => void;
-  onRecentChange: (recentOnly: boolean) => void;
+  onScopeChange: (scope: FoodSearchScope) => void;
   onRecentRetry: () => void;
   packagedCache: PackagedFoodCache | null;
   onBarcode: () => void;
@@ -78,10 +89,31 @@ export function SearchScreen({
   const stackFoodActions = width < Math.max(304, 296 * fontScale);
   const actionStyle = [local.createAction, !stackFoodActions && local.sideAction];
   const searchInput = useRef<ComponentRef<typeof TextInput>>(null);
-  const matchRecent = recentOnly ? matchLibraryName(query, locale) : undefined;
+  const scopes: { id: FoodSearchScope; label: string }[] = [
+    { id: "all", label: t.searchAll },
+    { id: "recent", label: t.searchRecent },
+    { id: "custom", label: t.myFoods },
+    { id: "recipes", label: t.recipes },
+  ];
+  const matchRecent = scope === "recent" ? matchLibraryName(query, locale) : undefined;
+  const saved =
+    scope === "custom"
+      ? {
+          foods: personalFoods,
+          error: personalFoodError ? t.myFoodsError : undefined,
+          heading: t.myFoods,
+          empty: t.noCustomFoods,
+        }
+      : {
+          foods: personalRecipes,
+          error: recipeError ? t.recipeReadError : undefined,
+          heading: t.recipes,
+          empty: t.libraryNoRecipes,
+        };
+  const allPersonalFoods = [...personalFoods, ...personalRecipes];
   const showOpenFoodFactsCredit =
     packagedCache !== null ||
-    (recentOnly && recentFoods?.some(({ id }) => id.provider === "open-food-facts"));
+    (scope === "recent" && recentFoods?.some(({ id }) => id.provider === "open-food-facts"));
   const foodActions = (
     <View style={[local.foodActions, stackFoodActions && local.stackedFoodActions]}>
       <Pressable
@@ -111,7 +143,11 @@ export function SearchScreen({
       </Pressable>
     </View>
   );
-  const standaloneActions = <View style={local.createContainer}>{foodActions}</View>;
+  const standaloneActions = (
+    <ScrollView contentContainerStyle={local.createContainer} keyboardShouldPersistTaps="handled">
+      {foodActions}
+    </ScrollView>
+  );
 
   return (
     <>
@@ -138,7 +174,10 @@ export function SearchScreen({
               placeholder={t.searchPlaceholder}
               placeholderTextColor={colors.muted}
               value={query}
-              onChangeText={onQuery}
+              onChangeText={(value) => {
+                setCredit(false);
+                onQuery(value);
+              }}
               onFocus={() => setFocused(true)}
               onBlur={() => setFocused(false)}
               maxLength={120}
@@ -151,6 +190,7 @@ export function SearchScreen({
                 accessibilityLabel={t.clearSearch}
                 accessibilityRole="button"
                 onPress={() => {
+                  setCredit(false);
                   onQuery("");
                   searchInput.current?.focus();
                 }}
@@ -162,36 +202,42 @@ export function SearchScreen({
           </View>
           <BarcodeShortcut label={t.scanBarcode} onPress={onBarcode} />
         </View>
-        <View style={[styles.row, local.actions]}>
-          <View accessibilityRole="tablist" style={[styles.row, local.scopes]}>
-            {([false, true] as const).map((recent) => (
-              <Pressable
-                key={recent ? "recent" : "database"}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: recentOnly === recent }}
-                onPress={() => onRecentChange(recent)}
-                style={[local.source, recentOnly === recent && local.selectedScope]}
-              >
-                <Text style={[local.actionLabel, recentOnly === recent && local.selectedLabel]}>
-                  {recent ? t.searchRecent : t.searchAll}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-          <Pressable accessibilityRole="button" style={local.source} onPress={onMyFoods}>
-            <Text style={local.actionLabel}>{t.myFoods}</Text>
+        <View accessibilityRole="tablist" style={local.scopes}>
+          {scopes.map(({ id, label }) => (
+            <Pressable
+              key={id}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: scope === id }}
+              onPress={() => {
+                setCredit(false);
+                onScopeChange(id);
+              }}
+              style={[local.scope, scope === id && local.selectedScope]}
+            >
+              <Text style={[local.actionLabel, scope === id && local.selectedLabel]}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <View style={local.links}>
+          <Pressable accessibilityRole="button" style={styles.action} onPress={onMyFoods}>
+            <Text style={styles.actionText}>{t.searchManageLibrary}</Text>
           </Pressable>
           <Pressable
             accessibilityLabel={credit ? t.closeSource : t.source}
             accessibilityRole="button"
             accessibilityState={{ expanded: credit }}
-            onPress={() => setCredit(!credit)}
-            style={local.source}
+            onPress={() => {
+              Keyboard.dismiss();
+              setCredit(!credit);
+            }}
+            style={styles.action}
           >
-            <Text style={local.actionLabel}>{t.source}</Text>
+            <Text style={styles.actionText}>{t.source}</Text>
           </Pressable>
         </View>
-        {credit && (
+      </View>
+      {credit ? (
+        <ScrollView style={styles.stretch} contentContainerStyle={local.results}>
           <View style={styles.card}>
             <Text style={styles.body}>{t.credit}</Text>
             <Text style={styles.meta}>{t.creditChanges}</Text>
@@ -207,9 +253,8 @@ export function SearchScreen({
               </>
             )}
           </View>
-        )}
-      </View>
-      {recentOnly ? (
+        </ScrollView>
+      ) : scope === "recent" ? (
         recentFoods === null ? (
           <>
             <Notice
@@ -220,6 +265,7 @@ export function SearchScreen({
           </>
         ) : (
           <FoodResults
+            key={query.trim()}
             foods={matchRecent ? recentFoods.filter(({ name }) => matchRecent(name)) : recentFoods}
             heading={t.searchRecent}
             empty={matchRecent ? t.noResults : t.searchRecentEmpty}
@@ -229,9 +275,25 @@ export function SearchScreen({
             footer={foodActions}
           />
         )
+      ) : scope === "custom" || scope === "recipes" ? (
+        <>
+          {saved.error && (
+            <Notice text={saved.error} action={{ label: t.retry, onPress: onPersonalFoodRetry }} />
+          )}
+          <FoodResults
+            key={`${scope}:${query.trim()}`}
+            foods={saved.foods}
+            heading={saved.heading}
+            empty={saved.error ? undefined : query.trim() !== "" ? t.noResults : saved.empty}
+            t={t}
+            locale={locale}
+            onPick={onPick}
+            footer={foodActions}
+          />
+        </>
       ) : (
         <>
-          {personalFoodError && (
+          {(personalFoodError || recipeError) && (
             <Notice
               text={t.searchPersonalError}
               action={{ label: t.retry, onPress: onPersonalFoodRetry }}
@@ -249,15 +311,15 @@ export function SearchScreen({
               locale={locale}
               language={language}
               query={query.trim()}
-              personalFoods={personalFoods}
+              personalFoods={allPersonalFoods}
               onPick={onPick}
               footer={foodActions}
             />
-          ) : personalFoods.length > 0 ? (
+          ) : allPersonalFoods.length > 0 ? (
             <FoodResults
               key={query.trim()}
               foods={[]}
-              personalFoods={personalFoods}
+              personalFoods={allPersonalFoods}
               heading={t.databaseFoods}
               t={t}
               locale={locale}
@@ -329,7 +391,13 @@ function Results({
     };
   }, [db, packagedCache, query, language, attempt]);
 
-  if (!query) return <View style={local.createContainer}>{footer}</View>;
+  if (!query) {
+    return (
+      <ScrollView contentContainerStyle={local.createContainer} keyboardShouldPersistTaps="handled">
+        {footer}
+      </ScrollView>
+    );
+  }
   const current =
     result?.query === query &&
     result.language === language &&
@@ -493,21 +561,22 @@ const local = StyleSheet.create({
   },
   clear: { width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
   clearText: { color: colors.muted, fontSize: 22, lineHeight: 26 },
-  actions: { flexWrap: "wrap", gap: 8 },
-  source: {
+  scope: {
     minHeight: 44,
     alignSelf: "flex-start",
     justifyContent: "center",
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
+    maxWidth: "100%",
     borderRadius: 22,
     borderWidth: 1,
     borderColor: colors.border,
   },
-  scopes: { flexWrap: "wrap", gap: 6 },
-  selectedScope: { backgroundColor: colors.accentSoft, borderColor: colors.accent },
-  selectedLabel: { color: colors.accent },
+  scopes: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  selectedScope: { backgroundColor: colors.text, borderColor: colors.text },
+  selectedLabel: { color: colors.background },
   actionLabel: { ...fontFace("600"), color: colors.text, fontSize: 14 },
   createContainer: { paddingHorizontal: 16, paddingTop: 16 },
+  links: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   foodActions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   stackedFoodActions: { flexDirection: "column", flexWrap: "nowrap" },
   sideAction: { flexGrow: 1, flexBasis: 0, minWidth: 132 },

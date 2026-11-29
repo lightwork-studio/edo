@@ -14,7 +14,6 @@ import {
   type DiaryProgressStore,
   type DiaryStore,
   mealFromTemplate,
-  type SavedFoodName,
   type SavedMealTemplate,
 } from "@edo/storage";
 import { fetch } from "expo/fetch";
@@ -67,7 +66,12 @@ import { foodKey } from "./src/favorite-foods";
 import { FddbImportScreen } from "./src/fddb-import-screen";
 import { loadFiberGoal, saveFiberGoal } from "./src/fiber-preference";
 import { FoodDetail } from "./src/food-detail";
-import { matchLibraryName } from "./src/food-library";
+import {
+  type FoodSearchScope,
+  matchLibraryName,
+  readSavedFoodSearchNames,
+  searchSavedFoods,
+} from "./src/food-library";
 import { type HomeTab, HomeTabs } from "./src/home-tabs";
 import { openLocalCatalog } from "./src/local-catalog";
 import { openLocalDiary } from "./src/local-diary";
@@ -96,7 +100,7 @@ import { WeighInScreen } from "./src/weigh-in";
 type LocalDiary = Awaited<ReturnType<typeof openLocalDiary>>;
 type SearchContext = EntryTime & {
   query: string;
-  recentOnly?: boolean;
+  searchScope?: FoodSearchScope;
   fromFoodsTab?: boolean;
   returnToTab?: HomeTab;
 };
@@ -277,46 +281,18 @@ function DiaryApp({
       return null;
     }
   }, [diary, libraryUsageOpen, today, refresh]);
-  const personalQuery = route.kind === "search" && !route.recentOnly ? route.query.trim() : "";
-  const searchPersonal = personalQuery !== "";
+  const searchScope = route.kind === "search" ? (route.searchScope ?? "all") : null;
+  const personalQuery = route.kind === "search" ? route.query.trim() : "";
+  const searchHasQuery = searchScope === "all" && personalQuery !== "";
   // biome-ignore lint/correctness/useExhaustiveDependencies: Local writes and retry invalidate the saved names.
-  const personalNames = useMemo(() => {
-    let foods: SavedFoodName[] | null = null;
-    let recipes: SavedFoodName[] | null = null;
-    if (searchPersonal) {
-      try {
-        foods = diary.listCustomFoodNames();
-      } catch {
-        // A custom food read failure leaves recipes and catalog search usable.
-      }
-      try {
-        recipes = diary.listRecipeNames();
-      } catch {
-        // A recipe read failure leaves custom foods and catalog search usable.
-      }
-    }
-    return { foods, recipes };
-  }, [diary, refresh, searchPersonal]);
-  const personalMatches = useMemo(() => {
-    const match = matchLibraryName(personalQuery, locale);
-    if (!match) return { foods: [], error: false };
-    const matchingIds = (names: SavedFoodName[] | null) =>
-      names?.filter(({ name }) => match(name)).map(({ id }) => id) ?? [];
-    let foods: Food[] = [];
-    let recipes: Food[] = [];
-    let error = personalNames.foods === null || personalNames.recipes === null;
-    try {
-      foods = diary.listCustomFoods(matchingIds(personalNames.foods));
-    } catch {
-      error = true;
-    }
-    try {
-      recipes = diary.listRecipes(matchingIds(personalNames.recipes)).map(foodForRecipe);
-    } catch {
-      error = true;
-    }
-    return { foods: [...foods, ...recipes].filter(({ name }) => match(name)), error };
-  }, [diary, locale, personalNames, personalQuery]);
+  const personalNames = useMemo(
+    () => readSavedFoodSearchNames(diary, searchScope, searchHasQuery),
+    [diary, refresh, searchScope, searchHasQuery],
+  );
+  const personalMatches = useMemo(
+    () => searchSavedFoods(diary, personalNames, personalQuery, locale),
+    [diary, locale, personalNames, personalQuery],
+  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: Library writes and retry actions invalidate these SQLite reads.
   const library = useMemo(() => {
     let foods: Food[] | null = null;
@@ -378,7 +354,7 @@ function DiaryApp({
       return false;
     }
   }, [diary, refresh, todayRecentDay]);
-  const recentSearchOpen = route.kind === "search" && route.recentOnly === true;
+  const recentSearchOpen = searchScope === "recent";
   // biome-ignore lint/correctness/useExhaustiveDependencies: A committed write or retry invalidates the SQLite read.
   const recentFoods = useMemo(() => {
     if (!recentSearchOpen) return [];
@@ -478,7 +454,7 @@ function DiaryApp({
         occurredAt,
         utcOffsetMinutes,
         query,
-        recentOnly,
+        searchScope,
         fromCustomFoods,
         fromFoodsTab,
         returnToTab,
@@ -489,7 +465,7 @@ function DiaryApp({
         occurredAt,
         utcOffsetMinutes,
         query,
-        recentOnly,
+        searchScope,
         fromFoodsTab,
         returnToTab,
       };
@@ -513,7 +489,7 @@ function DiaryApp({
       route.kind === "recipe" ||
       route.kind === "quick-kcal"
     ) {
-      const { day, occurredAt, utcOffsetMinutes, query, recentOnly, fromFoodsTab, returnToTab } =
+      const { day, occurredAt, utcOffsetMinutes, query, searchScope, fromFoodsTab, returnToTab } =
         route;
       const returnToLibrary =
         route.kind === "recipe" || (route.kind === "custom-food" && !route.fromSearch);
@@ -523,7 +499,7 @@ function DiaryApp({
         occurredAt,
         utcOffsetMinutes,
         query,
-        recentOnly,
+        searchScope,
         fromFoodsTab,
         returnToTab,
       });
@@ -1148,12 +1124,14 @@ function DiaryApp({
         packagedCache={cachedProducts ?? null}
         query={route.query}
         onQuery={(query) => setRoute({ ...route, query })}
-        recentOnly={route.recentOnly ?? false}
+        scope={route.searchScope ?? "all"}
         recentFoods={recentFoods}
         personalFoods={personalMatches.foods}
-        personalFoodError={personalMatches.error}
+        personalRecipes={personalMatches.recipes}
+        personalFoodError={personalMatches.customError}
+        recipeError={personalMatches.recipeError}
         onPersonalFoodRetry={() => setRefresh((revision) => revision + 1)}
-        onRecentChange={(recentOnly) => setRoute({ ...route, recentOnly })}
+        onScopeChange={(searchScope) => setRoute({ ...route, searchScope })}
         onRecentRetry={() => setRefresh((revision) => revision + 1)}
         onBarcode={() => {
           Keyboard.dismiss();
@@ -1226,7 +1204,7 @@ function DiaryApp({
             occurredAt,
             utcOffsetMinutes,
             query,
-            recentOnly,
+            searchScope,
             fromFoodsTab,
             returnToTab,
           } = route;
@@ -1240,7 +1218,7 @@ function DiaryApp({
             occurredAt,
             utcOffsetMinutes,
             query,
-            recentOnly,
+            searchScope,
             fromFoodsTab,
             returnToTab,
             fromToday,
