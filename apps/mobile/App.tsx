@@ -107,6 +107,7 @@ type FoodSelection = SearchContext & {
 type BarcodeCapture = { state: BarcodeState; fromToday?: true; scanNext?: true };
 type DeviceContext = { today: string; language: Language; locale: string };
 type SettingsParent = "progress" | "profile";
+type ArchiveRoute = { kind: "archive"; returnTo: SettingsParent };
 type SyncReviewParent =
   | { kind: "diary" }
   | { kind: "progress" }
@@ -119,8 +120,8 @@ type Route =
   | { kind: "targets"; returnTo: SettingsParent }
   | { kind: "save-meal-template"; day: string; templateId: string; options: MealTemplateOption[] }
   | ({ kind: "repeat-meal" } & EntryTime)
-  | { kind: "archive"; returnTo: SettingsParent }
-  | { kind: "fddb-import"; returnTo: SettingsParent }
+  | ArchiveRoute
+  | { kind: "fddb-import"; returnTo: ArchiveRoute | { kind: "profile" } }
   | ({ kind: "search" } & SearchContext)
   | ({ kind: "quick-kcal"; mealId: string } & SearchContext)
   | ({ kind: "barcode"; openCameraInitially?: true } & SearchContext & BarcodeCapture)
@@ -531,7 +532,7 @@ function DiaryApp({
         returnToTab,
       });
     } else if (route.kind === "fddb-import") {
-      setRoute({ kind: "archive", returnTo: route.returnTo });
+      setRoute(route.returnTo);
     } else if (route.kind === "sync-blockers") {
       setRoute(route.returnTo);
     } else if (route.kind === "targets" || route.kind === "archive") {
@@ -778,6 +779,7 @@ function DiaryApp({
         target={readTarget(diary, today)?.target ?? null}
         syncNotice={syncNotice}
         onTargets={() => setRoute({ kind: "targets", returnTo: "profile" })}
+        onFddbImport={() => setRoute({ kind: "fddb-import", returnTo: { kind: "profile" } })}
         onDiaryFiles={() => setRoute({ kind: "archive", returnTo: "profile" })}
       />,
     );
@@ -788,7 +790,7 @@ function DiaryApp({
         t={t}
         archive={diary}
         onBack={goBack}
-        onFddbImport={() => setRoute({ kind: "fddb-import", returnTo: route.returnTo })}
+        onFddbImport={() => setRoute({ kind: "fddb-import", returnTo: route })}
       />
     );
   }
