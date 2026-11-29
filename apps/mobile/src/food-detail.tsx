@@ -363,8 +363,12 @@ export function FoodDetail({
                   daily && goal !== null
                     ? `${afterValue === null ? t.unavailable : `${lowerBound}${displayNumber(afterValue, locale, isKcal ? 0 : 1)}`} / ${displayNumber(goal, locale, isKcal ? 0 : 1)}${isKcal ? "" : " g"}`
                     : null;
-                const describe = (amount: number | null | undefined) =>
-                  amount == null ? t.unavailable : nutrientValue(amount, locale, unit);
+                const describe = (amount: number | null | undefined, atLeast = false) =>
+                  amount == null
+                    ? t.unavailable
+                    : atLeast
+                      ? t.fibreAtLeast(nutrientValue(amount, locale, unit))
+                      : nutrientValue(amount, locale, unit);
                 const numeric = (
                   <Text
                     style={[
@@ -391,9 +395,9 @@ export function FoodDetail({
                       comparison
                         ? `${t.dayImpactValue(
                             t[label],
-                            describe(beforeValue),
+                            describe(beforeValue, isFiber && (fiberBefore?.unknown ?? 0) > 0),
                             describe(value),
-                            describe(afterValue),
+                            describe(afterValue, isFiber && (fiberAfter?.unknown ?? 0) > 0),
                             describe(goal),
                             originalItem !== undefined,
                           )}${balance ? ` ${balance.text}.` : ""}`

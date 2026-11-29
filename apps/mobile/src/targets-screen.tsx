@@ -2,7 +2,7 @@ import type { DailyNutritionTarget } from "@edo/core";
 import type { NutritionTargetRecord } from "@edo/storage";
 import { useRef, useState } from "react";
 import { Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { maximumFiberGoalG, suggestedFiberGoalG } from "./fiber";
+import { maximumFiberGoalG, minimumFiberGoalG, suggestedFiberGoalG } from "./fiber";
 import type { Language } from "./strings";
 import { previewFiberGoal, previewTarget, type TargetsDraft } from "./targets-form";
 import {
@@ -62,7 +62,7 @@ const copy = {
     trackFibre: "Track fibre",
     fibreHint: "Adds a fibre circle to Today, food details and Progress on this device.",
     fibreGoal: "Fibre goal",
-    invalidFibre: `Enter a fibre goal above 0 and up to ${maximumFiberGoalG} g.`,
+    invalidFibre: `Enter a fibre goal from ${minimumFiberGoalG} to ${maximumFiberGoalG} g.`,
   },
   de: {
     back: "Zurück",
@@ -112,7 +112,7 @@ const copy = {
     fibreHint:
       "Zeigt auf diesem Gerät einen Ballaststoffkreis in Heute, Lebensmitteln und Verlauf.",
     fibreGoal: "Ballaststoffziel",
-    invalidFibre: `Gib ein Ballaststoffziel über 0 und bis ${maximumFiberGoalG} g ein.`,
+    invalidFibre: `Gib ein Ballaststoffziel von ${minimumFiberGoalG} bis ${maximumFiberGoalG} g ein.`,
   },
 };
 
@@ -174,7 +174,7 @@ export function TargetsScreen({
   onBack: () => void;
   onSave: (
     mode: NutritionTargetRecord["mode"],
-    target: DailyNutritionTarget,
+    target: DailyNutritionTarget | null,
     fiberGoal: number | null,
   ) => void | Promise<void>;
 }) {
@@ -196,6 +196,7 @@ export function TargetsScreen({
     fat: current ? displayAmount(current.target.fatG, locale) : "",
   }));
   const [weightEdited, setWeightEdited] = useState(false);
+  const [targetEdited, setTargetEdited] = useState(false);
   const [fibre, setFibre] = useState(() => ({
     enabled: fiberGoal !== null,
     goal: displayAmount(fiberGoal ?? suggestedFiberGoalG, locale),
@@ -239,6 +240,7 @@ export function TargetsScreen({
 
   function change<Key extends keyof TargetsDraft>(key: Key, value: TargetsDraft[Key]) {
     setDraft((previous) => ({ ...previous, [key]: value }));
+    setTargetEdited(true);
     if (key === "weight") setWeightEdited(true);
     setError(null);
   }
@@ -250,17 +252,19 @@ export function TargetsScreen({
 
   async function submit() {
     if (submitted.current) return;
-    if (invalid) {
-      setError(invalid);
-      return;
-    }
     if (fibre.enabled && nextFiberGoal === null) {
       setError("invalidFibre");
       return;
     }
+    // An untouched target keeps its saved revision, so a fibre-only change adds no new one.
+    const saveTarget = targetEdited || (current === null && nextFiberGoal === fiberGoal);
+    if (saveTarget && invalid) {
+      setError(invalid);
+      return;
+    }
     submitted.current = true;
     try {
-      await onSave(draft.mode, target, nextFiberGoal);
+      await onSave(draft.mode, saveTarget ? target : null, nextFiberGoal);
       Keyboard.dismiss();
     } catch {
       submitted.current = false;

@@ -20,6 +20,7 @@ export const strings = {
     fibreAtLeast: (amount: string) => `at least ${amount}`,
     fibreUnknownFoods: (names: string) => `No fibre data for ${names}`,
     fibreMoreFoods: (count: number) => `and ${count} more`,
+    fibreAtMostLeft: (amount: string) => `at most ${amount} left`,
     fibreUnknownCount: (count: number) =>
       `fibre unknown for ${count} ${count === 1 ? "food" : "foods"}`,
     energy: "Energy",
@@ -297,7 +298,8 @@ export const strings = {
     fibreReached: "erreicht",
     fibreAtLeast: (amount: string) => `mindestens ${amount}`,
     fibreUnknownFoods: (names: string) => `Keine Ballaststoffangabe für ${names}`,
-    fibreMoreFoods: (count: number) => `und ${count} weitere`,
+    fibreMoreFoods: (count: number) => (count === 1 ? "und 1 weiteres" : `und ${count} weitere`),
+    fibreAtMostLeft: (amount: string) => `höchstens ${amount} übrig`,
     fibreUnknownCount: (count: number) => `Ballaststoffe für ${count} Lebensmittel unbekannt`,
     energy: "Energie",
     kcalLogged: "kcal erfasst",

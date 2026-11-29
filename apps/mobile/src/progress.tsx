@@ -410,7 +410,9 @@ export function ProgressScreen({
                         {value === null ? "—" : displayNumber(value, locale, 1)}
                       </Text>
                     </TargetRing>
-                    <Text style={local.macroLabel}>{t[label]}</Text>
+                    <Text style={local.macroLabel} numberOfLines={1} adjustsFontSizeToFit>
+                      {t[label]}
+                    </Text>
                     {(goal !== null || value !== null) && (
                       <Text style={styles.meta}>
                         {goal === null ? "g" : t.progressMacroGoal(displayNumber(goal, locale, 1))}
@@ -572,7 +574,9 @@ function FiberAverage({
           {value ?? "—"}
         </Text>
       </TargetRing>
-      <Text style={local.macroLabel}>{t.fibre}</Text>
+      <Text style={local.macroLabel} numberOfLines={1} adjustsFontSizeToFit>
+        {t.fibre}
+      </Text>
       <Text style={styles.meta}>{t.progressMacroGoal(displayNumber(goal, locale, 1))}</Text>
     </View>
   );

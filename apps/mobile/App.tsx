@@ -84,6 +84,7 @@ import { SearchScreen } from "./src/search";
 import { appLocale, type Language, strings } from "./src/strings";
 import { SyncBlockerNotice, SyncBlockerScreen } from "./src/sync-blocker-screen";
 import { syncBlockerNotice } from "./src/sync-blockers";
+import { saveTargetSettings } from "./src/targets-save";
 import { TargetsScreen } from "./src/targets-screen";
 import { TodayScreen } from "./src/today";
 import { DetailHeader, Notice, showDay, styles } from "./src/ui";
@@ -701,17 +702,21 @@ function DiaryApp({
         suggestedWeightKg={sevenDayWeightAverage(today, readWeights(diary, today, 7) ?? []).kg}
         onBack={goBack}
         onSave={async (mode, target, nextFiberGoal) => {
-          if (nextFiberGoal !== fiberGoal) {
-            await saveFiberGoal(nextFiberGoal);
-            setFiberGoal(nextFiberGoal);
-          }
-          const now = new Date();
-          diary.saveNutritionTarget({
-            id: connection.newId(),
-            effectiveDay: localDay(now),
-            configuredAt: now.getTime(),
-            mode,
-            target,
+          await saveTargetSettings({ mode, target, fiberGoal: nextFiberGoal }, fiberGoal, {
+            async saveFiberGoal(goal) {
+              await saveFiberGoal(goal);
+              setFiberGoal(goal);
+            },
+            saveTarget(mode, target) {
+              const now = new Date();
+              diary.saveNutritionTarget({
+                id: connection.newId(),
+                effectiveDay: localDay(now),
+                configuredAt: now.getTime(),
+                mode,
+                target,
+              });
+            },
           });
           setRefresh((revision) => revision + 1);
           setRoute({ kind: route.returnTo });

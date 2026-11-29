@@ -33,7 +33,11 @@ function nutrients(fiberG: number | null): Nutrients {
 }
 
 test("keeps the fiber preference only for usable goals and treats damage as off", () => {
+  expect(serializeFiberPreference(30)).toBe('{"version":1,"fiberGoalG":30}');
   expect(parseFiberPreference(serializeFiberPreference(30))).toBe(30);
+  // Files without a version and files from later versions keep the goal.
+  expect(parseFiberPreference('{"fiberGoalG":25}')).toBe(25);
+  expect(parseFiberPreference('{"version":2,"fiberGoalG":40,"other":true}')).toBe(40);
   expect(parseFiberPreference(serializeFiberPreference(null))).toBeNull();
   for (const damaged of [
     "",
@@ -41,6 +45,7 @@ test("keeps the fiber preference only for usable goals and treats damage as off"
     "null",
     "[30]",
     '{"fiberGoalG":0}',
+    '{"fiberGoalG":0.5}',
     '{"fiberGoalG":-5}',
     '{"fiberGoalG":"30"}',
     '{"fiberGoalG":201}',
@@ -55,6 +60,8 @@ test("reads a localized fiber goal field", () => {
   expect(previewFiberGoal("30")).toBe(30);
   expect(previewFiberGoal(" 27,5 ")).toBe(27.5);
   expect(previewFiberGoal("0")).toBeNull();
+  expect(previewFiberGoal("0,01")).toBeNull();
+  expect(previewFiberGoal("1")).toBe(1);
   expect(previewFiberGoal("")).toBeNull();
   expect(previewFiberGoal("250")).toBeNull();
   expect(previewFiberGoal("abc")).toBeNull();
@@ -75,7 +82,7 @@ test("counts reported fiber and marks the remainder as an upper bound when foods
   expect(text.detail).toBe("Ballaststoffe · ≥14 / 30");
   expect(text.compact).toBe("≤16 g");
   expect(text.spoken).toBe(
-    "Ballaststoffe mindestens 14 g gegessen, 30 g Ziel, Ballaststoffe für 1 Lebensmittel unbekannt",
+    "Ballaststoffe mindestens 14 g gegessen, 30 g Ziel, höchstens 16 g übrig, Ballaststoffe für 1 Lebensmittel unbekannt",
   );
 });
 
@@ -88,7 +95,9 @@ test("reports a complete day as left and a reached goal even when other foods la
 
   const reached = describeFiber({ grams: 31.2, unknown: 2 }, 30, "en-GB", en);
   expect(reached.fraction).toBe(1);
-  expect(reached.amount).toBe("31.2 g");
+  expect(reached.amount).toBe("≥ 31.2 g");
+  expect(reached.spoken).toBe("Fibre at least 31.2 g eaten, 30 g target, reached");
+  expect(describeFiber({ grams: 31.2, unknown: 0 }, 30, "en-GB", en).amount).toBe("31.2 g");
   expect(reached.direction).toBe("reached");
   expect(reached.compact).toBe("✓");
   expect(reached.detail).toBe("Fibre · ≥31.2 / 30");
@@ -108,6 +117,9 @@ test("shows unknown totals as unavailable and names foods without fiber data onc
   );
   expect(foodsWithoutFiber(items, en)).toBe("No fibre data for Cola, Crisps, Gum and 1 more");
   expect(foodsWithoutFiber(items.slice(0, 1), en)).toBeNull();
+  expect(foodsWithoutFiber(items, de)).toBe(
+    "Keine Ballaststoffangabe für Cola, Crisps, Gum und 1 weiteres",
+  );
 });
 
 test("averages the reported fiber of completed days and keeps today out", () => {

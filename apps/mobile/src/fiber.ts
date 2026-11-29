@@ -4,7 +4,9 @@ import type { Strings } from "./strings.ts";
 
 /** The German, Austrian and Swiss reference value for adults. */
 export const suggestedFiberGoalG = 30;
+export const minimumFiberGoalG = 1;
 export const maximumFiberGoalG = 200;
+const preferenceVersion = 1;
 
 export interface FiberIntake {
   /** Fiber from the items that report it. */
@@ -15,11 +17,17 @@ export interface FiberIntake {
 
 export function validFiberGoal(value: unknown): value is number {
   return (
-    typeof value === "number" && Number.isFinite(value) && value > 0 && value <= maximumFiberGoalG
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= minimumFiberGoalG &&
+    value <= maximumFiberGoalG
   );
 }
 
-/** Read the device preference file. Anything unreadable leaves fiber tracking off. */
+/**
+ * Read the device preference file. Anything unreadable leaves fiber tracking off. Later versions
+ * must keep `fiberGoalG` readable by version 1.
+ */
 export function parseFiberPreference(text: string): number | null {
   try {
     const value: unknown = JSON.parse(text);
@@ -33,7 +41,7 @@ export function parseFiberPreference(text: string): number | null {
 
 export function serializeFiberPreference(goal: number | null): string {
   if (goal !== null && !validFiberGoal(goal)) throw new RangeError("Invalid fiber goal");
-  return JSON.stringify({ fiberGoalG: goal });
+  return JSON.stringify({ version: preferenceVersion, fiberGoalG: goal });
 }
 
 export function fiberIntake(items: readonly Nutrients[]): FiberIntake | null {
@@ -124,7 +132,7 @@ export function describeFiber(
     amount: {
       left: remaining,
       "at-most-left": `≤ ${remaining}`,
-      reached: nutrientValue(progress.grams, locale, "g"),
+      reached: `${incomplete ? "≥ " : ""}${nutrientValue(progress.grams, locale, "g")}`,
     }[progress.state],
     direction: progress.state === "reached" ? t.fibreReached : t.targetLeft,
     compact:
@@ -136,7 +144,9 @@ export function describeFiber(
     spoken: [
       `${t.fibre} ${eatenSpoken} ${t.targetEaten}`,
       `${goalText} ${t.targetLabel}`,
-      progress.state === "at-most-left" ? t.fibreUnknownCount(intake.unknown) : balance,
+      ...(progress.state === "at-most-left"
+        ? [t.fibreAtMostLeft(remaining), t.fibreUnknownCount(intake.unknown)]
+        : [balance]),
     ].join(", "),
   };
 }
