@@ -27,6 +27,7 @@ import {
   nutritionTargetProgress,
   readAmount,
 } from "./diary-view";
+import { targetAmountStatus, targetOverflow } from "./food-detail-impact";
 import type { Strings } from "./strings";
 import {
   colors,
@@ -315,11 +316,13 @@ export function FoodDetail({
                 const value = preview[nutrient];
                 const isKcal = nutrient === "kcal";
                 const unit = isKcal ? "kcal" : "g";
-                const target = day?.target[nutrient] ?? null;
-                const prior = nutritionTargetProgress(before?.[nutrient] ?? null, target);
-                const after = nutritionTargetProgress(daily?.[nutrient] ?? null, target);
+                const beforeValue = beforeDisplay?.[nutrient] ?? null;
                 const afterValue = dailyDisplay?.[nutrient] ?? null;
                 const goal = goals?.[nutrient] ?? null;
+                const prior = nutritionTargetProgress(beforeValue, goal);
+                const after = nutritionTargetProgress(afterValue, goal);
+                const overflow = targetOverflow(beforeValue, afterValue, goal);
+                const balance = targetAmountStatus(afterValue, goal, unit, locale, t);
                 const comparison =
                   daily && goal !== null
                     ? `${afterValue === null ? t.unavailable : displayNumber(afterValue, locale, isKcal ? 0 : 1)} / ${displayNumber(goal, locale, isKcal ? 0 : 1)}${isKcal ? "" : " g"}`
@@ -334,6 +337,7 @@ export function FoodDetail({
                       local.metricNumber,
                       { color },
                       !largeText && local.ringNumber,
+                      !largeText && overflow && local.insetRingNumber,
                     ]}
                     numberOfLines={largeText ? undefined : 1}
                     adjustsFontSizeToFit={!largeText}
@@ -349,14 +353,14 @@ export function FoodDetail({
                     accessible
                     accessibilityLabel={
                       comparison
-                        ? t.dayImpactValue(
+                        ? `${t.dayImpactValue(
                             t[label],
-                            describe(beforeDisplay?.[nutrient]),
+                            describe(beforeValue),
                             describe(value),
                             describe(afterValue),
                             describe(goal),
                             originalItem !== undefined,
-                          )
+                          )}${balance ? ` ${balance.text}.` : ""}`
                         : `${t[label]}, ${describe(value)}`
                     }
                     style={[local.metric, compact && local.metricCompact]}
@@ -367,6 +371,7 @@ export function FoodDetail({
                         color={color}
                         fraction={after?.fraction ?? prior?.fraction}
                         baseline={prior?.fraction ?? 0}
+                        overflow={overflow}
                       >
                         {!largeText && numeric}
                       </TargetRing>
@@ -381,6 +386,13 @@ export function FoodDetail({
                       <Text style={[styles.meta, local.metricName]}>{comparison}</Text>
                     ) : (
                       value !== null && <Text style={styles.meta}>{unit}</Text>
+                    )}
+                    {balance && (
+                      <Text
+                        style={[styles.meta, local.metricName, balance.over && local.metricOver]}
+                      >
+                        {balance.text}
+                      </Text>
                     )}
                   </View>
                 );
@@ -535,8 +547,18 @@ const local = StyleSheet.create({
   metric: { flex: 1, minWidth: 60, alignItems: "center", gap: 3 },
   metricCompact: { flexGrow: 0, flexBasis: "50%" },
   metricName: { textAlign: "center", fontSize: 11 },
+  metricOver: {
+    borderRadius: 10,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    overflow: "hidden",
+    backgroundColor: "#3A2A2C",
+    color: colors.text,
+    ...fontFace("700"),
+  },
   metricNumber: { textAlign: "center" },
   ringNumber: { maxWidth: 42 },
+  insetRingNumber: { maxWidth: 36 },
   impactBalance: { maxWidth: "48%", flexShrink: 1, textAlign: "right" },
   reference: { gap: 6 },
   nutritionGrid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between" },
