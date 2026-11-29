@@ -163,7 +163,7 @@ function useDeviceContext(): DeviceContext {
   }, []);
   function onLanguageChange(choice: LanguagePreference) {
     try {
-      if (shouldFailNextLanguageWrite) {
+      if (choice === "de" && shouldFailNextLanguageWrite) {
         shouldFailNextLanguageWrite = false;
         throw new Error("Disposable storage write failure");
       }

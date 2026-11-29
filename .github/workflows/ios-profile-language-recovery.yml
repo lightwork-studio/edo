@@ -23,7 +23,7 @@ jobs:
           expected=3b3af0d76500059cf00c50b81c547c81ac4e9c1f
           git merge-base --is-ancestor "$expected" HEAD
           git diff --exit-code "$expected" HEAD -- apps packages pnpm-lock.yaml .node-version ':!apps/mobile/App.tsx'
-          test "$(git hash-object apps/mobile/App.tsx)" = 3a636fe44335d95453cca6a61d24043235ea780e
+          test "$(git hash-object apps/mobile/App.tsx)" = 40e322672d74d232a4dee9088048c8ba1da963ae
           git log -1 --format='Verification checkout %H'
           echo "Integrated app source $expected"
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
