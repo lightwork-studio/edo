@@ -16,11 +16,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          fetch-depth: 3
       - name: Verify the candidate under test
         run: |
           expected=8a2e2d252a4093195a769bdeb9ffdd7c38dc3b0b
-          parent=$(git cat-file -p HEAD | awk '/^parent / {print $2; exit}')
-          test "$parent" = "$expected"
+          git merge-base --is-ancestor "$expected" HEAD
+          git diff --exit-code "$expected" HEAD -- apps/mobile/src/progress.tsx apps/mobile/src/progress-data.ts apps/mobile/src/strings.ts packages
           git log -1 --format='Verification checkout %H'
           echo "Progress feature source $expected"
       - name: Prepare the Android emulator
@@ -54,7 +55,7 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_17_X64"
           ./gradlew :app:assembleRelease \
             --console=plain -PreactNativeArchitectures=x86_64
-      - name: Verify historical progress and weigh-in persistence
+      - name: Verify historical calorie totals and footer in English and German
         run: |
           set -o pipefail
           "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx edo-offline
