@@ -119,6 +119,10 @@ tap("Profil")
 find("Sprache")
 capture("profile-de-persisted")
 tap("Sprache")
+checked = find("Deutsch", widget="android.widget.RadioButton")
+if checked.get("checked") != "true":
+    raise AssertionError("The persisted Deutsch option must be marked selected")
+capture("profile-de-selection-open")
 tap("English")
 english_diary()
 
