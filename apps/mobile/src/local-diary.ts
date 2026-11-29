@@ -1,3 +1,4 @@
+import { createDiaryItem } from "@edo/core";
 import { type OpenDiaryOptions, openDiary } from "@edo/storage";
 import { File } from "expo-file-system";
 import { moveAsync } from "expo-file-system/legacy";
@@ -64,6 +65,34 @@ async function openLocalDiaryConnection() {
   const db = await openDatabaseAsync(diaryName, { useNewConnection: true });
   try {
     const diary = await openDiary({ connection: connectionFor(db), backupBeforeMigration });
+    if (!diary.listMealTemplates().length) {
+      diary.saveMealTemplate({
+        id: "native-historical-template",
+        name: "Prepared breakfast",
+        items: [
+          createDiaryItem(
+            "prepared-slice",
+            {
+              id: { provider: "local", sourceId: "prepared-slice" },
+              name: "Prepared slice",
+              release: null,
+              preparation: "prepared",
+              nutrition: {
+                basis: "per-100-g",
+                nutrients: {
+                  kcal: 94,
+                  proteinG: 5,
+                  availableCarbohydratesG: 7,
+                  fatG: 4,
+                  fiberG: null,
+                },
+              },
+            },
+            { amount: 100, unit: "g" },
+          ),
+        ],
+      });
+    }
     return {
       diary,
       newId() {
