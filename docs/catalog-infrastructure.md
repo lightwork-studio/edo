@@ -27,7 +27,8 @@ their own release paths.
 - For a fresh account, apply the infrastructure repository's Edo configuration first so the
   bucket exists. Then create the Worker and attach `edo.timweb.app` once from a clean checkout
   of the current, CI-passing `main` commit, using a short-lived credential that can edit
-  Workers and the zone's routes. Revoke that credential afterwards.
+  Workers and the zone's routes. Revoke that credential afterwards, then have the maintainer
+  apply the infrastructure configuration again so it mints the Worker deploy token.
 
   ```sh
   git switch --detach origin/main
@@ -52,10 +53,13 @@ environments. Don't create or set them by hand.
   [catalog refresh operations](open-food-facts-refresh.md) for its independent enable switch and
   recovery procedure.
 
-To rotate either one, delete the token in Cloudflare and have the maintainer apply the
-infrastructure configuration again, which mints a replacement and rewrites the secret. Then
-check that the job using it still works: request a Worker deployment as below and confirm it
-activated, or run the catalog refresh.
+To rotate either one, first pause the job that uses it (`EDO_CATALOG_WORKER_DEPLOY_ENABLED` or
+`EDO_CATALOG_PRODUCTION_ENABLED` set to `false`) and let an active run finish. Then delete the
+token in Cloudflare and have the maintainer apply the infrastructure configuration again, which
+mints a replacement and rewrites the secret. Set the switch back to `true` and check the job:
+request a Worker deployment as below and confirm it activated, or run **Refresh Open Food Facts
+catalog** and confirm it published. Until the apply succeeds the job stays paused; if it fails,
+the job has no credential, so fix the apply before turning the switch back on.
 
 ## Activate and verify
 
