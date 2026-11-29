@@ -91,6 +91,16 @@ async function openLocalDiaryConnection() {
     const current = diary.listRecipes([recipeId])[0];
     if (!current) {
       diary.saveCustomFood(yogurt);
+      diary.saveCustomFood({
+        ...yogurt,
+        id: { ...yogurt.id, sourceId: "fractional-dense-yogurt" },
+        name: "Mock dense yogurt",
+        nutrition: {
+          ...yogurt.nutrition,
+          portionSize: { amount: 125, unit: "g" },
+          gramsPerMilliliter: 1.03,
+        },
+      });
       diary.saveRecipe({
         ...recipe,
         ingredients: [createDiaryItem("applesauce-item", applesauce, { amount: 116, unit: "g" })],

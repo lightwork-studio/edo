@@ -75,12 +75,18 @@ def capture(name):
 
 
 def reveal(expected):
-    for _ in range(4):
+    for _ in range(5):
         try:
-            return find(expected, timeout=6)
+            node = find(expected, timeout=5)
         except AssertionError:
-            adb("shell", "input", "swipe", "300", "1250", "300", "760", "300")
-    return find(expected, timeout=10)
+            pass
+        else:
+            left, top, right, bottom = map(int, re.findall(r"\d+", node.attrib["bounds"]))
+            if right > left and bottom > top + 8:
+                return node
+        adb("shell", "input", "swipe", "300", "1250", "300", "760", "300")
+    capture("fractional-value-not-in-visible-viewport")
+    raise AssertionError(f"Could not scroll {expected!r} into visible bounds")
 
 
 def tap_revealed(expected):
@@ -107,6 +113,15 @@ find("Add 75 g · 75 kcal")
 capture("half-measured-serving-in-grams-en")
 tap("Add 75 g · 75 kcal")
 find("Mock yogurt, 75 g, 75 kcal")
+
+tap("Foods")
+tap("Mock dense yogurt", fragments=True)
+tap("ml")
+tap("0.5 portions · 60.68 ml")
+find("60.68", widget="android.widget.EditText")
+find("Add 60.68 ml · 63 kcal")
+capture("half-serving-calculated-from-density-en")
+tap("Back")
 
 tap("Log")
 tap("Search by food name", widget="android.widget.EditText")
@@ -140,6 +155,6 @@ find("0,75", widget="android.widget.EditText")
 tap_revealed("0,5 Portionen")
 find("0,5 Portionen · 7 kcal speichern")
 capture("historical-fractional-recipe-after-source-change-de")
-tap("Back")
+tap("Zurück")
 reveal("Müsli mit Apfel, 0,75 Portion, 11 kcal")
 print("Verified measured half portions, the BLS fallback and the captured fractional recipe after its source changed, offline in English and German.")
