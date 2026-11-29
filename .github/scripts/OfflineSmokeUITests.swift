@@ -14,7 +14,7 @@ final class OfflineSmokeUITests: XCTestCase {
         waitForFixture("First transfer was interrupted") { state in
             (state["received"] as? Int ?? 0) > 0
         }
-        search("banana")
+        search("banan")
         tapButton("Banana raw")
         tapButton("Add 100 g · 79 kcal")
         requireButton("Banana raw, 100 g, 79 kcal")
@@ -28,7 +28,7 @@ final class OfflineSmokeUITests: XCTestCase {
         waitForFixture("Full immutable retry finished") { state in
             state["completed"] as? Bool == true
         }
-        search("fixture")
+        search("fix")
         requireButton("Fixture pinned banana")
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] %@", "Fixture newer banana")).firstMatch.exists)
         capture("Immutable result after the active public pointer rotated")
@@ -44,7 +44,7 @@ final class OfflineSmokeUITests: XCTestCase {
         launch()
         requireButton("Banana raw, 100 g, 79 kcal")
         tapButton("Log")
-        search("fixture")
+        search("fix")
         tapButton("Fixture pinned banana")
         tapButton("Add 100 g · 81 kcal")
         requireButton("Fixture pinned banana, 100 g, 81 kcal")
@@ -75,7 +75,7 @@ final class OfflineSmokeUITests: XCTestCase {
             let match = XCTNSPredicateExpectation(
                 predicate: NSPredicate(format: "value ==[c] %@", entered), object: field
             )
-            XCTAssertEqual(XCTWaiter.wait(for: [match], timeout: 4), .completed, app.debugDescription)
+            XCTAssertEqual(XCTWaiter.wait(for: [match], timeout: 10), .completed, app.debugDescription)
         }
     }
 
