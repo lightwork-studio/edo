@@ -4,6 +4,7 @@ import {
   type FoodNutrition,
   nutritionForPortion,
   roundNutritionForDisplay,
+  sumKnownNutrient,
   sumNutrition,
   updateDiaryPortion,
 } from "@edo/core";
@@ -216,6 +217,22 @@ test("reports unknown totals independently of summation order", () => {
   expect(sumNutrition([unknown, huge, huge]).kcal).toBeNull();
   expect(sumNutrition([huge, huge, unknown]).kcal).toBeNull();
   expect(() => sumNutrition([huge, huge])).toThrow(/kcal/);
+});
+
+test("sums reported fiber and counts the items that omit it", () => {
+  const oats = { ...nutrients, fiberG: 10.1 };
+  const apple = { ...nutrients, fiberG: 2.4 };
+  const water = { ...nutrients, fiberG: 0 };
+  const cola = { ...nutrients, fiberG: null };
+  expect(sumNutrition([oats, cola, apple]).fiberG).toBeNull();
+  const known = sumKnownNutrient([oats, cola, apple, water, cola], "fiberG");
+  expect(known.unknown).toBe(2);
+  expect(known.total).toBeCloseTo(12.5, 12);
+  expect(sumKnownNutrient([], "fiberG")).toEqual({ total: 0, unknown: 0 });
+  expect(sumKnownNutrient([cola], "fiberG")).toEqual({ total: 0, unknown: 1 });
+  expect(() => sumKnownNutrient([{ ...nutrients, fiberG: -1 }], "fiberG")).toThrow(/fiberG/);
+  const huge = { ...nutrients, fiberG: Number.MAX_VALUE };
+  expect(() => sumKnownNutrient([huge, huge], "fiberG")).toThrow(/fiberG/);
 });
 
 test("rounds half steps reached through portion scaling", () => {

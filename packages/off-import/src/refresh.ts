@@ -7,6 +7,7 @@ import { pipeline } from "node:stream/promises";
 import {
   type CatalogManifest,
   clearPreparedCatalogSource,
+  confirmCatalogActivation,
   recordCatalogSourceLastModified,
 } from "@edo/catalog-import";
 import {
@@ -192,14 +193,16 @@ async function readActiveRelease(
     if (!entry.isFile()) throw new Error("Open Food Facts active.json must be a regular file");
 
     await using active = await open(activePath, "r");
-    const manifestText = await active.readFile("utf8");
+    const bytes = await active.readFile();
+    const manifestText = bytes.toString("utf8");
+    if (!Buffer.from(manifestText).equals(bytes)) return null;
     const manifest = compatibleOpenFoodFactsManifest(JSON.parse(manifestText));
     if (!manifest) return null;
 
-    const manifestDigest = createHash("sha256").update(manifestText).digest("hex");
+    const manifestDigest = createHash("sha256").update(bytes).digest("hex");
     const immutableManifest = join(providerRoot, "releases", `${manifestDigest}.json`);
     if (!(await lstat(immutableManifest)).isFile()) return null;
-    if ((await readFile(immutableManifest, "utf8")) !== manifestText) return null;
+    if (!(await readFile(immutableManifest)).equals(bytes)) return null;
 
     return {
       manifest,
@@ -319,11 +322,12 @@ export async function refreshOpenFoodFactsCatalog(
         };
       }
       if (!previousIsFuture) {
+        const activatedAt = await confirmCatalogActivation(root, provider, previous.sha256);
         return {
           status: "unchanged",
           checkedAt,
           manifest: previous.manifest,
-          activatedAt: previous.activatedAt,
+          activatedAt,
         };
       }
     }
@@ -332,6 +336,7 @@ export async function refreshOpenFoodFactsCatalog(
       root,
       release: upstream.release,
       lastModified: upstream.lastModified,
+      expectedActiveSha256: active?.sha256,
       minimumAccepted: previous ? Math.ceil(previous.manifest.counts.accepted / 2) : undefined,
       async prepareInput(destination) {
         await downloadExport(upstream, destination, fetchExport);

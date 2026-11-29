@@ -13,7 +13,7 @@ import {
   roundEnergyKcal,
 } from "@edo/core";
 import { openDiary } from "@edo/storage";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import {
   currentDayEntryTime,
   describeNutritionGoal,
@@ -33,6 +33,12 @@ import {
   totalNutrition,
 } from "../src/diary-view";
 import { foodKey, resolveFavoriteFoods } from "../src/favorite-foods";
+import {
+  type FoodSearchScope,
+  libraryFoodSource,
+  readSavedFoodSearchNames,
+  searchSavedFoods,
+} from "../src/food-library";
 import { editQuickKcal, isQuickKcalItem, quickKcalFood, quickKcalPortion } from "../src/quick-kcal";
 import { appLocale, strings } from "../src/strings";
 
@@ -156,6 +162,60 @@ function diaryConnection(db: DatabaseSync) {
     },
   });
 }
+
+test("filters saved custom foods and recipes independently and retries a failed collection", async () => {
+  using db = new DatabaseSync(":memory:");
+  const diary = await diaryConnection(db);
+  const apple: Food = {
+    id: { provider: "local", sourceId: "apple-yogurt" },
+    name: "Äpfel mit Joghurt",
+    release: null,
+    preparation: "prepared",
+    nutrition: {
+      basis: "per-100-g",
+      nutrients: { kcal: 60, proteinG: 4, availableCarbohydratesG: 8, fatG: 1, fiberG: 1 },
+    },
+  };
+  diary.saveCustomFood(apple);
+  diary.saveRecipe({
+    id: "apple-bowl",
+    name: "Äpfel Bowl",
+    servings: 2,
+    ingredients: [createDiaryItem("ingredient", apple, { amount: 200, unit: "g" })],
+  });
+  const reopened = await diaryConnection(db);
+  const search = (scope: FoodSearchScope, query: string) => {
+    const names = readSavedFoodSearchNames(reopened, scope, query.trim() !== "");
+    return searchSavedFoods(reopened, names, query, "de-DE");
+  };
+
+  const all = search("all", "apfel");
+  expect(all.foods).toEqual([apple]);
+  expect(
+    all.recipes.map(({ id, name, nutrition }) => [id.sourceId, name, nutrition.nutrients.kcal]),
+  ).toEqual([["recipe:apple-bowl", "Äpfel Bowl", 60]]);
+  expect(search("custom", " ").foods).toEqual([apple]);
+  expect(search("custom", "apfel").recipes).toEqual([]);
+  expect(search("recipes", "apfel").recipes).toEqual(all.recipes);
+  expect(search("recipes", "apfel").foods).toEqual([]);
+  expect(search("recipes", "birne").recipes).toEqual([]);
+  expect(search("recent", "apfel").foods).toEqual([]);
+  expect(search("all", " ").recipes).toEqual([]);
+  expect([...all.foods, ...all.recipes].map((food) => libraryFoodSource(food, strings.de))).toEqual(
+    ["Meine Lebensmittel", "Rezept"],
+  );
+
+  vi.spyOn(reopened, "listRecipeNames").mockImplementationOnce(() => {
+    throw new Error("Recipe read was interrupted");
+  });
+  expect(search("all", "apfel")).toEqual({
+    foods: [apple],
+    recipes: [],
+    customError: false,
+    recipeError: true,
+  });
+  expect(search("all", "apfel")).toEqual(all);
+});
 
 test("keeps a quick calorie entry on its captured diary day with unreported macros", async () => {
   using db = new DatabaseSync(":memory:");
@@ -301,6 +361,32 @@ test("searches both BLS name columns offline and localizes the displayed food na
   ]);
   await expect(searchBls(catalog, 'zzedounmatched OR "apple"*', "en")).resolves.toEqual([]);
   await expect(searchBls(catalog, '"*-!', "de")).resolves.toEqual([]);
+});
+
+test("places complete words before prefixes in bilingual BLS searches", async () => {
+  using db = syntheticCatalog();
+  db.exec(`
+    INSERT INTO food VALUES
+      ('test-cordial', 'Apfelkorn', 'Apple cordial', 'prepared', 'per-100-g', 40, 0, 4, 0, 0),
+      ('test-crisp', 'Vitamin Crisp', 'Vitamin crisp', 'prepared', 'per-100-g', 90, 1, 9, 0, 0),
+      ('test-vitamin-c', 'Fruchtsaft mit Vitamin C', 'Fruit juice with vitamin C', 'prepared', 'per-100-g', 40, 0, 4, 0, 0),
+      ('test-pasta', 'Nudeln a la casa', 'Pasta a la casa', 'prepared', 'per-100-g', 70, 2, 6, 1, 0);
+    INSERT INTO food_search(food_search) VALUES ('rebuild');
+  `);
+  const catalog = catalogConnection(db);
+
+  const german = await searchBls(catalog, "Äpfel", "de");
+  const english = await searchBls(catalog, "Apfel", "en");
+  expect(german.map(({ name }) => name)).toEqual(["Apfel-Kräutertrunk", "Apfelkorn"]);
+  expect(english.map(({ name }) => name)).toEqual(["Apple herb drink", "Apple cordial"]);
+  expect((await searchBls(catalog, "Vitamin C", "de")).map(({ name }) => name)).toEqual([
+    "Fruchtsaft mit Vitamin C",
+    "Vitamin Crisp",
+  ]);
+  expect(await searchBls(catalog, "apfelk", "de")).toContainEqual(
+    expect.objectContaining({ name: "Apfelkorn" }),
+  );
+  expect(await searchBls(catalog, "a\u0305", "en")).toEqual(await searchBls(catalog, "a", "en"));
 });
 
 test("restores a favorite by ID from the shipped BLS catalog in the selected language", async () => {
