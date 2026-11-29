@@ -5,6 +5,7 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import { type ComponentRef, type ReactElement, useEffect, useRef, useState } from "react";
 import {
   Image,
+  Keyboard,
   Pressable,
   ScrollView,
   SectionList,
@@ -86,6 +87,16 @@ export function SearchScreen({
 }) {
   const [credit, setCredit] = useState(false);
   const [focused, setFocused] = useState(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
+  useEffect(() => {
+    const show = Keyboard.addListener("keyboardDidShow", () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener("keyboardDidHide", () => setKeyboardVisible(false));
+    setKeyboardVisible(Keyboard.isVisible());
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
   const { width, fontScale } = useWindowDimensions();
   const largeText = stackSearchContent(width, fontScale);
   // Leave enough room for the longest localized word alongside the icon.
@@ -98,6 +109,17 @@ export function SearchScreen({
     { id: "custom", label: t.myFoods },
     { id: "recipes", label: t.recipes },
   ];
+  const scopeTabs = scopes.map(({ id, label }) => (
+    <Pressable
+      key={id}
+      accessibilityRole="tab"
+      accessibilityState={{ selected: scope === id }}
+      onPress={() => onScopeChange(id)}
+      style={[local.scope, scope === id && local.selectedScope]}
+    >
+      <Text style={[local.actionLabel, scope === id && local.selectedLabel]}>{label}</Text>
+    </Pressable>
+  ));
   const matchRecent = scope === "recent" ? matchLibraryName(query, locale) : undefined;
   const saved =
     scope === "custom"
@@ -255,19 +277,21 @@ export function SearchScreen({
           </View>
           <BarcodeShortcut label={t.scanBarcode} onPress={onBarcode} />
         </View>
-        <View accessibilityRole="tablist" style={local.scopes}>
-          {scopes.map(({ id, label }) => (
-            <Pressable
-              key={id}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: scope === id }}
-              onPress={() => onScopeChange(id)}
-              style={[local.scope, scope === id && local.selectedScope]}
-            >
-              <Text style={[local.actionLabel, scope === id && local.selectedLabel]}>{label}</Text>
-            </Pressable>
-          ))}
-        </View>
+        {largeText && keyboardVisible ? (
+          <ScrollView
+            accessibilityRole="tablist"
+            horizontal
+            keyboardShouldPersistTaps="handled"
+            style={local.scopeScroller}
+            contentContainerStyle={[local.scopes, local.singleRowScopes]}
+          >
+            {scopeTabs}
+          </ScrollView>
+        ) : (
+          <View accessibilityRole="tablist" style={local.scopes}>
+            {scopeTabs}
+          </View>
+        )}
       </View>
       {scope === "recent" ? (
         recentFoods === null ? (
@@ -611,6 +635,8 @@ const local = StyleSheet.create({
     borderColor: colors.border,
   },
   scopes: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  scopeScroller: { flexGrow: 0 },
+  singleRowScopes: { flexWrap: "nowrap" },
   selectedScope: { backgroundColor: colors.text, borderColor: colors.text },
   selectedLabel: { color: colors.background },
   actionLabel: { ...fontFace("600"), color: colors.text, fontSize: 14 },
