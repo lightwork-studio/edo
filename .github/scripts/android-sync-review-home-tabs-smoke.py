@@ -67,7 +67,7 @@ def app_locale(locale):
 
 def review_from_progress():
     assert_offline()
-    find("Nothing logged yet")
+    find("Choose a day", fragments=True)
     tap("Progress")
     find("Add weight")
     tap("Week")
@@ -84,11 +84,11 @@ def review_from_progress():
     find("Add weight")
     assert find("Week").get("selected") == "true", "Hardware Back lost the selected range"
     tap("Back")
-    find("Nothing logged yet")
+    find("Choose a day", fragments=True)
     tap("View sync issues")
     find("Sync issues")
     tap("Back")
-    find("Nothing logged yet")
+    find("Choose a day", fragments=True)
 
 
 def review_from_foods():
