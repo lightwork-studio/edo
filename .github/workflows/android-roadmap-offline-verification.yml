@@ -101,6 +101,7 @@ jobs:
             adb shell dumpsys package studio.lightwork.edo | grep -E 'version(Code|Name)='
             adb shell settings get global airplane_mode_on
             adb shell settings get global wifi_on
+            adb shell cmd wifi status
           } > "$reports/device.txt"
 
           seed="$RUNNER_TEMP/edo-roadmap-cache.db"

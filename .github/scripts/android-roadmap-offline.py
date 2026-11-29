@@ -62,8 +62,10 @@ def tap(label, **options):
 
 
 def assert_offline():
-    assert adb("shell", "settings", "get", "global", "airplane_mode_on") == "1"
-    assert adb("shell", "settings", "get", "global", "wifi_on") == "0"
+    airplane = adb("shell", "settings", "get", "global", "airplane_mode_on")
+    wifi = adb("shell", "cmd", "wifi", "status").splitlines()[0]
+    if airplane != "1" or wifi != "Wifi is disabled":
+        raise AssertionError(f"Expected offline radios. Airplane mode: {airplane!r}. {wifi}.")
 
 
 def open_diary():
