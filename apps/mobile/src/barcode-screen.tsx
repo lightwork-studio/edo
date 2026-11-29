@@ -10,8 +10,10 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { type BarcodeResult, barcodeNotice, openFoodFactsLicenseUrl } from "./barcode";
 import type { Strings } from "./strings";
 import { colors, DetailHeader, displayNumber, Notice, nutrientValue, styles } from "./ui";
@@ -51,6 +53,9 @@ export function BarcodeScreen({
   onSearch?: () => void;
   openCameraInitially?: boolean;
 }) {
+  const { height, fontScale } = useWindowDimensions();
+  const { top, bottom } = useSafeAreaInsets();
+  const compactCamera = height - top - bottom < Math.max(440, 280 + 94 * fontScale);
   const [digits, setDigits] = useState(code);
   const [preview, setPreview] = useState<{ view: typeof ExpoCameraView; session: object } | null>(
     null,
@@ -156,6 +161,78 @@ export function BarcodeScreen({
   const lookupDisabled = pending || !digits.trim();
 
   if (preview && CameraView && foreground) {
+    const controls = (
+      <>
+        <View style={[local.cameraBefore, compactCamera && local.compactCameraBefore]}>
+          <View style={[local.cameraHeader, compactCamera && local.compactCameraHeader]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t.back}
+              onPress={back}
+              style={({ pressed }) => [local.cameraIcon, pressed && styles.pressed]}
+            >
+              <Text style={local.cameraGlyph}>×</Text>
+            </Pressable>
+            <View style={[local.cameraTitle, compactCamera && local.compactCameraTitle]}>
+              <Text accessibilityRole="header" style={styles.title}>
+                {t.scanBarcode}
+              </Text>
+              <Text style={styles.meta}>{date}</Text>
+            </View>
+            <Pressable
+              accessibilityRole="switch"
+              accessibilityLabel={t.barcodeTorch}
+              accessibilityState={{ checked: torch, disabled: !cameraReady }}
+              disabled={!cameraReady}
+              onPress={() => setTorch((enabled) => !enabled)}
+              style={({ pressed }) => [
+                local.cameraIcon,
+                torch && local.cameraIconActive,
+                !cameraReady && styles.faded,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={[local.cameraGlyph, torch && local.cameraGlyphActive]}>ϟ</Text>
+            </Pressable>
+          </View>
+          <Text style={[styles.title, local.guideLabel, compactCamera && local.compactGuideLabel]}>
+            {t.barcodeCameraGuide}
+          </Text>
+        </View>
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          pointerEvents="none"
+          style={local.reticleRow}
+        >
+          <View style={local.scrimSide} />
+          <View style={[local.reticle, compactCamera && local.compactReticle]}>
+            <View style={[local.reticleCorner, local.topLeft]} />
+            <View style={[local.reticleCorner, local.topRight]} />
+            <View style={[local.reticleCorner, local.bottomLeft]} />
+            <View style={[local.reticleCorner, local.bottomRight]} />
+            <View style={local.scanLine} />
+          </View>
+          <View style={local.scrimSide} />
+        </View>
+        <View style={[local.cameraAfter, compactCamera && local.compactCameraAfter]}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              setFocusManual(true);
+              closeCamera();
+            }}
+            style={({ pressed }) => [
+              local.cameraManual,
+              compactCamera && local.compactCameraManual,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={styles.title}>{t.typeBarcodeNumber}</Text>
+          </Pressable>
+        </View>
+      </>
+    );
     return (
       <View style={local.cameraStage}>
         <CameraView
@@ -177,68 +254,11 @@ export function BarcodeScreen({
             setCameraError("unavailable");
           }}
         />
-        <View style={local.cameraBefore}>
-          <View style={local.cameraHeader}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t.back}
-              onPress={back}
-              style={({ pressed }) => [local.cameraIcon, pressed && styles.pressed]}
-            >
-              <Text style={local.cameraGlyph}>×</Text>
-            </Pressable>
-            <View style={local.cameraTitle}>
-              <Text accessibilityRole="header" style={styles.title}>
-                {t.scanBarcode}
-              </Text>
-              <Text style={styles.meta}>{date}</Text>
-            </View>
-            <Pressable
-              accessibilityRole="switch"
-              accessibilityLabel={t.barcodeTorch}
-              accessibilityState={{ checked: torch, disabled: !cameraReady }}
-              disabled={!cameraReady}
-              onPress={() => setTorch((enabled) => !enabled)}
-              style={({ pressed }) => [
-                local.cameraIcon,
-                torch && local.cameraIconActive,
-                !cameraReady && styles.faded,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={[local.cameraGlyph, torch && styles.actionText]}>ϟ</Text>
-            </Pressable>
-          </View>
-          <Text style={[styles.title, local.guideLabel]}>{t.barcodeCameraGuide}</Text>
-        </View>
-        <View
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          pointerEvents="none"
-          style={local.reticleRow}
-        >
-          <View style={local.scrimSide} />
-          <View style={local.reticle}>
-            <View style={[local.reticleCorner, local.topLeft]} />
-            <View style={[local.reticleCorner, local.topRight]} />
-            <View style={[local.reticleCorner, local.bottomLeft]} />
-            <View style={[local.reticleCorner, local.bottomRight]} />
-            <View style={local.scanLine} />
-          </View>
-          <View style={local.scrimSide} />
-        </View>
-        <View style={local.cameraAfter}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => {
-              setFocusManual(true);
-              closeCamera();
-            }}
-            style={({ pressed }) => [local.cameraManual, pressed && styles.pressed]}
-          >
-            <Text style={styles.title}>{t.typeBarcodeNumber}</Text>
-          </Pressable>
-        </View>
+        {compactCamera ? (
+          <ScrollView contentContainerStyle={local.compactCameraControls}>{controls}</ScrollView>
+        ) : (
+          controls
+        )}
       </View>
     );
   }
@@ -426,8 +446,9 @@ const local = StyleSheet.create({
     borderRadius: 22,
     backgroundColor: "#141517E6",
   },
-  cameraIconActive: { backgroundColor: colors.accentSoft },
+  cameraIconActive: { backgroundColor: colors.accent },
   cameraGlyph: { color: colors.text, fontSize: 26, lineHeight: 29 },
+  cameraGlyphActive: { color: colors.accentText },
   cameraTitle: {
     flex: 1,
     alignItems: "center",
@@ -494,6 +515,26 @@ const local = StyleSheet.create({
     paddingVertical: 8,
     backgroundColor: "#141517E6",
   },
+  compactCameraControls: { flexGrow: 1 },
+  compactCameraBefore: { flex: 0, gap: 4, paddingBottom: 6 },
+  compactCameraHeader: { paddingVertical: 4 },
+  compactCameraTitle: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    columnGap: 8,
+    paddingVertical: 4,
+  },
+  compactGuideLabel: { paddingVertical: 4 },
+  compactReticle: { width: 134 },
+  compactCameraAfter: {
+    flexGrow: 1,
+    flexShrink: 0,
+    flexBasis: "auto",
+    paddingTop: 8,
+    paddingBottom: 8,
+  },
+  compactCameraManual: { paddingVertical: 6 },
   secondary: { alignItems: "center", justifyContent: "center" },
   input: {
     minHeight: 52,
