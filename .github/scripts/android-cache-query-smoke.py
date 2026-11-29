@@ -70,7 +70,7 @@ def app_locale(locale):
 
 
 def capture(name):
-    output = Path(os.environ["RUNNER_TEMP"]) / "edo-packaged-cache-query-recovery"
+    output = Path(os.environ["RUNNER_TEMP"]) / "edo-composed-offline-cache-recovery"
     output.mkdir(exist_ok=True)
     with (output / (name + ".png")).open("wb") as file:
         subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=file, timeout=18, check=True)
@@ -94,6 +94,7 @@ def bounds(node):
 
 
 warning = "Couldn’t search the packaged-food cache."
+cannot_open = "Couldn’t load the packaged-food cache."
 adb("shell", "wm", "size", "780x1688")
 adb("shell", "wm", "density", "320")
 adb("shell", "cmd", "connectivity", "airplane-mode", "enable")
@@ -104,6 +105,9 @@ assert_offline()
 tap("Log")
 search("Search by food name", "apfelkorn")
 adb("shell", "input", "keyevent", "66")
+find(cannot_open)
+find("Apfelkorn (apple flavoured liqueur), BLS 4.0,", fragments=True)
+tap("Try again")
 find(warning)
 find("Apfelkorn (apple flavoured liqueur), BLS 4.0,", fragments=True)
 capture("add-food-before-retry")
@@ -136,3 +140,39 @@ find("20 kcal", fragments=True)
 tap("Save recipe")
 find("Fixture Recovered Recipe", fragments=True)
 print("Add Food and Recipe both kept a BLS match and recovered a separate cached Open Food Facts query offline. Recipe saved the real 20 kcal capture.")
+
+
+# Reopen the same diary with a fresh failing cache. Deal with the error from the barcode route.
+adb("shell", "am", "force-stop", APP)
+start()
+assert_offline()
+tap("Log")
+tap("Scan barcode")
+tap("Enter barcode digits", widget="android.widget.EditText")
+adb("shell", "input", "text", "034000470693")
+find("034000470693", widget="android.widget.EditText")
+adb("shell", "input", "keyevent", "4")
+tap("Find product")
+find(cannot_open)
+find("Search foods by name")
+tap("Try again")
+find("Looking up barcode…")
+find("Search foods by name")
+find("034000470693", widget="android.widget.EditText")
+find("Fixture Apfelkorn drink", fragments=True)
+tap("Fixture Apfelkorn drink", fragments=True)
+find("Add 100 ml · 41 kcal")
+tap("Add 100 ml · 41 kcal")
+find("Fixture Apfelkorn drink", fragments=True)
+capture("barcode-41kcal-saved-to-diary")
+
+adb("shell", "am", "force-stop", APP)
+start()
+assert_offline()
+find("Fixture Apfelkorn drink", fragments=True)
+tap("Foods")
+tap("Recipes")
+find("Fixture Recovered Recipe", fragments=True)
+find("20 kcal", fragments=True)
+capture("recipe-20kcal-reopened-with-same-diary")
+print("The composed release kept the 20 kcal recipe and the 41 kcal leading-zero barcode meal after reopening offline.")

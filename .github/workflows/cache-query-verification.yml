@@ -1,15 +1,15 @@
-name: Android packaged food query recovery
+name: Android composed offline cache recovery
 
 on:
   push:
-    branches: [verify/native-packaged-cache-query-recovery]
+    branches: [verify/native-offline-search-barcode-combined]
 
 permissions:
   contents: read
 
 jobs:
   android:
-    name: Verify cached searches in Add Food and Recipe
+    name: Verify both cache failures and offline persistence
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -19,10 +19,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          fetch-depth: 3
+          fetch-depth: 8
       - name: Record the integrated source under test
         run: |
-          expected=28721e06bb28580d61708c7ecc733fcb188d0659
+          expected=3fbf7ca4702dcb37433c45392fdf77c388fc5191
           git merge-base --is-ancestor "$expected" HEAD
           git diff --exit-code "$expected" HEAD -- apps packages pnpm-lock.yaml .node-version ':(exclude)apps/mobile/src/local-packaged-cache.ts'
           echo "Integrated app source $expected"
@@ -62,7 +62,7 @@ jobs:
             sleep 45
             build
           fi
-      - name: Verify partial search failure and independent retry
+      - name: Verify opening and query retries with the same offline diary
         run: |
           set -o pipefail
           "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx edo-offline
@@ -93,7 +93,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: edo-packaged-cache-query-recovery
-          path: ${{ runner.temp }}/edo-packaged-cache-query-recovery/*.png
+          name: edo-composed-offline-cache-recovery
+          path: ${{ runner.temp }}/edo-composed-offline-cache-recovery/*.png
           if-no-files-found: ignore
           retention-days: 14
