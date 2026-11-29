@@ -478,9 +478,7 @@ function FoodResults({
         const kcal = roundNutritionForDisplay(item.nutrition.nutrients).kcal;
         const energy = kcal === null ? null : displayNumber(kcal, locale, 0);
         const source =
-          section.key === "personal" &&
-          item.id.provider === "local" &&
-          item.id.sourceId.startsWith("recipe:")
+          item.id.provider === "local" && item.id.sourceId.startsWith("recipe:")
             ? t.searchRecipe
             : sources[item.id.provider];
         const basis = t[nutritionBasis[item.nutrition.basis]];
