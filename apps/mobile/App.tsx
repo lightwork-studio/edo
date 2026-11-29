@@ -48,6 +48,7 @@ import {
 } from "./src/custom-food-list";
 import { CustomFoodScreen } from "./src/custom-food-screen";
 import { diaryWeekDates } from "./src/diary-calendar";
+import { fddbPickerAvailable } from "./src/diary-file-picker";
 import {
   addDays,
   diaryDayLimit,
@@ -663,7 +664,11 @@ function DiaryApp({
         locale={locale}
         target={readTarget(diary, today)?.target ?? null}
         onTargets={() => setRoute({ kind: "targets", returnTo: "profile" })}
-        onFddbImport={() => setRoute({ kind: "fddb-import", returnTo: { kind: "profile" } })}
+        onFddbImport={
+          fddbPickerAvailable
+            ? () => setRoute({ kind: "fddb-import", returnTo: { kind: "profile" } })
+            : undefined
+        }
         onDiaryFiles={() => setRoute({ kind: "archive", returnTo: "profile" })}
       />,
     );
