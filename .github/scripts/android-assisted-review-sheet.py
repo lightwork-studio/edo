@@ -142,6 +142,22 @@ def replace_amount(value):
     find(value, widget="android.widget.EditText")
 
 
+def reveal_logged_row(label):
+    for _ in range(4):
+        try:
+            return find(label, timeout=4)
+        except AssertionError:
+            adb("shell", "input", "swipe", "450", "1060", "450", "615", "400")
+    raise AssertionError(f"Unable to scroll to the committed diary row {label!r}")
+
+
+def require_complete_meal():
+    find("bisher 403 kcal", fragments=True)
+    find("Quick kcal, 60 kcal")
+    reveal_logged_row("Banane roh, 100 g, 79 kcal")
+    reveal_logged_row("Vollkornbrot, 125,5 g, 264 kcal")
+
+
 def review_edited_meal():
     tap("Neu")
     find("Mahlzeit prüfen")
@@ -159,13 +175,12 @@ def review_edited_meal():
     find("2 Zutaten eintragen · 343 kcal")
     capture("german-reviewed-amount")
     tap("2 Zutaten eintragen · 343 kcal", scroll=True)
-    find("Banane roh, 100 g, 79 kcal")
-    find("Vollkornbrot, 125,5 g, 264 kcal")
-    find("Quick kcal, 60 kcal")
+    require_complete_meal()
 
 
 review_edited_meal()
 tap("Geprüfte Mahlzeit rückgängig machen")
+find("bisher 60 kcal", fragments=True)
 find("Quick kcal, 60 kcal")
 assert_absent("Banane roh")
 assert_absent("Vollkornbrot")
@@ -174,9 +189,7 @@ review_edited_meal()
 stop()
 start()
 assert_offline()
-find("Banane roh, 100 g, 79 kcal")
-find("Vollkornbrot, 125,5 g, 264 kcal")
-find("Quick kcal, 60 kcal")
+require_complete_meal()
 capture("reviewed-meal-reopened-offline")
 print("Cancel wrote no meal. Approval saved both real BLS items. Undo preserved the unrelated 60 kcal meal.")
 print("The reviewed German decimal portion and captured calories survived cold restart offline.")
