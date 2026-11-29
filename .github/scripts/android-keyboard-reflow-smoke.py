@@ -135,8 +135,29 @@ def ime_visible():
     return bool(re.search(r"(?:mInputShown|mIsInputViewShown)=true", adb("shell", "dumpsys", "input_method")))
 
 
+def scroll_area(starting_at, child_label=None):
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        try:
+            adb("shell", "uiautomator", "dump", UI_PATH)
+            tree = ElementTree.fromstring(adb("shell", "cat", UI_PATH))
+            for node in tree.iter("node"):
+                if node.get("package") != APP or node.get("scrollable") != "true":
+                    continue
+                left, top, right, bottom = bounds(node)
+                if top < starting_at or right - left <= 400 or bottom <= top:
+                    continue
+                if child_label and not any(child_label in labels(child) for child in node.iter("node")):
+                    continue
+                return node
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ElementTree.ParseError):
+            pass
+        time.sleep(0.4)
+    raise AssertionError(f"No scrollable Edo area at/after {starting_at} for {child_label!r}")
+
+
 assert ime_visible(), "The Android keyboard must be visible during the compact layout check."
-filters = find("", widget="android.widget.HorizontalScrollView", timeout=15)
+filters = scroll_area(350, "Alle")
 filter_left, filter_top, filter_right, filter_bottom = bounds(filters)
 assert filter_right - filter_left > 400 and filter_bottom <= 700, filters.attrib["bounds"]
 filter_y = str((filter_top + filter_bottom) // 2)
@@ -152,7 +173,7 @@ assert ime_visible(), "Horizontal filter gestures should keep the keyboard open.
 find("apfelkorn", widget="android.widget.EditText")
 
 # Use the visible area above Gboard, rather than the unoccluded accessibility frame.
-results = find("", widget="android.widget.ScrollView", timeout=15)
+results = scroll_area(filter_bottom)
 result_left, result_top, result_right, result_bottom = bounds(results)
 visible_bottom = min(result_bottom, 730)
 assert visible_bottom - result_top >= 54, (results.attrib["bounds"], filters.attrib["bounds"])
