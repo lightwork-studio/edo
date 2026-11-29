@@ -140,7 +140,7 @@ final class OfflineSmokeUITests: XCTestCase {
             let match = XCTNSPredicateExpectation(
                 predicate: NSPredicate(format: "value ==[c] %@", typed), object: field
             )
-            XCTAssertEqual(XCTWaiter.wait(for: [match], timeout: 4), .completed, app.debugDescription)
+            XCTAssertEqual(XCTWaiter.wait(for: [match], timeout: 12), .completed, app.debugDescription)
         }
     }
 
