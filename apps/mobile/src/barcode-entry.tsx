@@ -46,9 +46,11 @@ export function BarcodeEntry({
   onSearch?: () => void;
   openCameraInitially?: boolean;
 }) {
-  const [submitted, setSubmitted] = useState<{ code: string; source: BarcodeReadSource } | null>(
-    null,
-  );
+  const [submitted, setSubmitted] = useState<{
+    code: string;
+    source: BarcodeReadSource;
+    cacheRetry?: true;
+  } | null>(null);
   const [resolved, setResolved] = useState<{
     submit: NonNullable<typeof submitted>;
     cache: PackagedFoodCache | null;
@@ -76,9 +78,14 @@ export function BarcodeEntry({
       ? resolved.result
       : null
     : initial.result;
+  const pending = submitted !== null && result === null;
   const retryCache = onCacheRetry
     ? () => {
-        setSubmitted({ code, source: submitted?.source ?? initial.source ?? "manual" });
+        setSubmitted({
+          code,
+          source: submitted?.source ?? initial.source ?? "manual",
+          cacheRetry: true,
+        });
         onCacheRetry();
       }
     : undefined;
@@ -89,7 +96,8 @@ export function BarcodeEntry({
       date={date}
       code={code}
       result={result}
-      pending={submitted !== null && result === null}
+      pending={pending}
+      searchWhilePending={pending && submitted.cacheRetry === true}
       onSubmit={(code, source) => setSubmitted({ code, source })}
       onPick={(food) => onPick(food, { code, result, source: submitted?.source ?? initial.source })}
       onBack={onBack}

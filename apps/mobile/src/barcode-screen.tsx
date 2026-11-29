@@ -35,6 +35,7 @@ export function BarcodeScreen({
   code,
   result,
   pending,
+  searchWhilePending,
   onSubmit,
   onPick,
   onBack,
@@ -48,6 +49,7 @@ export function BarcodeScreen({
   code: string;
   result: BarcodeResult | null;
   pending: boolean;
+  searchWhilePending?: boolean;
   onSubmit: (code: string, source: BarcodeReadSource) => void;
   onPick: (food: PackagedFood) => void;
   onBack: () => void;
@@ -145,6 +147,14 @@ export function BarcodeScreen({
     (onSearch ?? onBack)();
   }
 
+  function retryCache() {
+    if (!onCacheRetry || pending || submitting.current) return;
+    submitting.current = true;
+    closeCamera();
+    Keyboard.dismiss();
+    onCacheRetry();
+  }
+
   const CameraView = preview?.view;
   const currentResult = digits.trim() === code ? result : null;
   const lookupDisabled = pending || !digits.trim();
@@ -219,7 +229,13 @@ export function BarcodeScreen({
             <Text style={styles.primaryText}>{t.lookUpBarcode}</Text>
           </Pressable>
         </View>
-        {pending && <Notice text={t.lookingUpBarcode} pending />}
+        {pending && (
+          <Notice
+            text={t.lookingUpBarcode}
+            pending
+            action={searchWhilePending ? { label: t.search, onPress: searchByName } : undefined}
+          />
+        )}
         {!pending && currentResult && (
           <BarcodeResults
             result={currentResult}
@@ -232,7 +248,7 @@ export function BarcodeScreen({
         {!pending && currentResult?.status === "unavailable" && onCacheRetry && (
           <Notice
             text={t.favoriteCacheUnavailable}
-            action={{ label: t.retry, onPress: onCacheRetry }}
+            action={{ label: t.retry, onPress: retryCache }}
           />
         )}
       </ScrollView>
