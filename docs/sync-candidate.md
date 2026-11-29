@@ -50,18 +50,26 @@ Exercise the app and server with the same release, a previous client against a n
 
 The HTTP compatibility test uses the candidate and an unpublished test release with an extra field and capability. It verifies an older client's write preserves the field, a newer client falls back to the current server, and disjoint releases leave the account revision unchanged. [HTTP compatibility tests](../apps/sync-node/test/sync-http.test.ts)
 
-The [release matrix](../packages/sync/test/compatibility-matrix.test.ts) runs the shared sync client and device journal against the HTTP service and SQLite store for each pair below. Release `0.1` is the only release that the client and server define, so `0.1` with `0.1` is the only supported pair. `0.2` and the read-only server are unpublished test profiles. The shipped record projector refuses `0.2` writes, so those rows check negotiation only.
+The [release matrix](../packages/sync/test/compatibility-matrix.test.ts) runs the shared sync client and device journal against the HTTP service and SQLite store for each pair below. Release `0.1` is the only release that the client and server define, so `0.1` with `0.1` is the only supported pair. `0.2` and the read-only server are unpublished test profiles. The matrix server stores `0.2` writes with the `0.1` record projector, so the `0.2` rows check negotiation and the client write path, not `0.2` records. A separate case confirms that the shipped projector refuses `0.2` writes.
 
-| Client offers | Server offers   | Result                               |
-| ------------- | --------------- | ------------------------------------ |
-| `0.1`         | `0.1`           | Writes on `0.1` (supported)          |
-| `0.1`         | `0.2`, `0.1`    | Writes on `0.1`                      |
-| `0.2`, `0.1`  | `0.1`           | Writes on `0.1`                      |
-| `0.2`, `0.1`  | `0.2`, `0.1`    | Writes on `0.2`                      |
-| any           | read-only `0.1` | Read only. Pending edits stay queued |
-| `0.1`         | `0.2` only      | Refused. Pending edits stay queued   |
-| `0.2` only    | `0.1`           | Refused. Pending edits stay queued   |
+| Client offers | Server offers   | Result                              |
+| ------------- | --------------- | ----------------------------------- |
+| `0.1`         | `0.1`           | Writes on `0.1` (supported)         |
+| `0.1`         | `0.2`, `0.1`    | Writes on `0.1`                     |
+| `0.1`         | `0.2` only      | Refused                             |
+| `0.1`         | read-only `0.1` | Read only                           |
+| `0.2`, `0.1`  | `0.1`           | Writes on `0.1`                     |
+| `0.2`, `0.1`  | `0.2`, `0.1`    | Writes on `0.2`                     |
+| `0.1`, `0.2`  | `0.2`, `0.1`    | Writes on `0.2` (server preference) |
+| `0.2`, `0.1`  | `0.2` only      | Writes on `0.2`                     |
+| `0.2`, `0.1`  | read-only `0.1` | Read only                           |
+| `0.2` only    | `0.1`           | Refused                             |
+| `0.2` only    | `0.2`, `0.1`    | Writes on `0.2`                     |
+| `0.2` only    | `0.2` only      | Writes on `0.2`                     |
+| `0.2` only    | read-only `0.1` | Refused                             |
 
-In each refused row the device first binds with a compatible build and saves an edit. The refused hello leaves the edit, its local value and the account revision unchanged. The edit uploads after the device reconnects with a compatible build. The matrix does not cover published releases, builds from earlier commits or the mobile app, which does not yet use the sync client.
+Read-only and refused pairs keep the pending edit and its local value and leave the account revision unchanged. In a refused row, the device first binds with a compatible build and prepares its edit. The refused hello ends that server session, so the earlier connection has to reconnect. A writable compatible build then sends the same attempt. The matrix does not cover published releases, builds from earlier commits or the mobile app, which does not yet use the sync client.
+
+A [restart test](../packages/sync/test/tombstone-restart.test.ts) loses a deletion reply, reopens the server and device SQLite files, and then sends a stale edit from a second device. That device keeps its value for review, cannot revive the deleted ID and can accept the deletion. The tombstone does not appear in another account with the same lineage name.
 
 The account credential and pairing flow, the retention of submission receipts, and the rule for two different nutrition targets saved for the same day on disconnected devices need decisions before managed rollout. The backup format and offline SQLite migrations have their own versions.

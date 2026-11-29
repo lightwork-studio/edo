@@ -7,17 +7,18 @@ import { createHealthServer } from "../../../apps/sync-node/src/server.ts";
 import { openSyncStore } from "../../../apps/sync-node/src/sync-store.ts";
 import { createSyncClient, installSyncJournal, openSyncJournal } from "../src/index.ts";
 
-// Release 0.1 is the only release the shipped client and server define. The later releases below
-// are unpublished test profiles. They exercise negotiation and are not supported app versions.
+// Release 0.1 is the only release the shipped client and server define. The later and read-only
+// profiles are unpublished test fixtures. They exercise negotiation, not supported app versions.
 const laterFixture: SyncRelease = { ...syncCandidate, release: "0.2" };
 const readOnlyFixture: SyncRelease = { ...syncCandidate, features: [] };
 
 const profiles = {
-  current: { releases: [syncCandidate], source: "shipped" },
-  later: { releases: [laterFixture, syncCandidate], source: "fixture" },
-  "later-only": { releases: [laterFixture], source: "fixture" },
-  "read-only": { releases: [readOnlyFixture], source: "fixture" },
-} as const;
+  current: [syncCandidate],
+  later: [laterFixture, syncCandidate],
+  "later-last": [syncCandidate, laterFixture],
+  "later-only": [laterFixture],
+  "read-only": [readOnlyFixture],
+} satisfies Record<string, readonly SyncRelease[]>;
 type Profile = keyof typeof profiles;
 
 type Outcome =
@@ -39,6 +40,8 @@ const matrix: readonly [Profile, Profile, Outcome, Profile?][] = [
   ["later", "later", writable("0.2")],
   ["later", "later-only", writable("0.2")],
   ["later", "read-only", readOnly("0.1")],
+  // The server's preference decides between releases that both peers offer.
+  ["later-last", "later", writable("0.2")],
   ["later-only", "current", refused, "current"],
   ["later-only", "later", writable("0.2")],
   ["later-only", "later-only", writable("0.2")],
@@ -85,14 +88,14 @@ function diary() {
 
 async function serve(server: Profile) {
   const store = openSyncStore(":memory:", {
-    // A later fixture stores the candidate record shape. Only 0.1 reaches the shipped projector.
+    // The 0.2 fixture stores the 0.1 record shape. The shipped projector refuses 0.2 writes.
     applyContent: (input) => applyRecordContent({ ...input, release: syncCandidate.release }),
   });
   store.createAccount(account.binding, account.lineage);
   const http = createHealthServer({
     sync: {
       store,
-      releases: profiles[server].releases,
+      releases: profiles[server],
       authorize: (request) =>
         request.headers.authorization === "Bearer matrix-device"
           ? { accountBinding: account.binding, sessionKey: "matrix-device" }
@@ -109,7 +112,7 @@ async function serve(server: Profile) {
     connect: (client: Profile) =>
       createSyncClient({
         origin,
-        releases: profiles[client].releases,
+        releases: profiles[client],
         allowLoopbackHttp: true,
         authorization: () => "Bearer matrix-device",
       }),
@@ -134,18 +137,29 @@ describe("app client and HTTP server release matrix", () => {
       // The device bound this account with a compatible build and saved an edit offline.
       if (!compatible) throw new Error("A refused pair needs a compatible profile");
       const earlier = endpoint.connect(compatible);
-      device.journal.bind(await earlier.connect());
+      const before = await earlier.connect();
+      device.journal.bind(before);
       saveOffline();
+      const canWrite = before.features.includes("write-records");
+      const attempt = canWrite ? device.journal.prepare(before) : [];
+      expect(device.journal.requiredRelease()).toBe(canWrite ? before.release : null);
       const history = device.journal.history() ?? undefined;
       await expect(peer.connect(history)).rejects.toMatchObject({ code: "update-required" });
-      expect(device.journal.queued()).toMatchObject([{ pending: { submissionId: "queued" } }]);
-      expect(device.journal.requiredRelease()).toBeNull();
-      expect(device.get()).toBe(content.kg);
+      // The refused hello ends the device's server session, so the earlier session cannot sync.
+      await expect(
+        canWrite ? earlier.push(before, attempt) : earlier.pull(before, 0),
+      ).rejects.toMatchObject({ code: "update-required" });
       expect(endpoint.revision()).toBe(0);
-      // Returning to a compatible build sends the retained edit.
+      expect(device.get()).toBe(content.kg);
+      expect(device.journal.queued()).toMatchObject([
+        canWrite
+          ? { attempt: { submissionId: "queued" } }
+          : { pending: { submissionId: "queued" } },
+      ]);
+      // Reconnecting with the compatible build sends the same attempt.
       const session = await earlier.connect(history);
       device.journal.bind(session);
-      if (!session.features.includes("write-records")) {
+      if (!canWrite) {
         expect(() => device.journal.prepare(session)).toThrow(
           expect.objectContaining({ code: "write-disabled" }),
         );
@@ -153,12 +167,15 @@ describe("app client and HTTP server release matrix", () => {
         expect(endpoint.revision()).toBe(0);
         return;
       }
-      const receipt = await earlier.push(session, device.journal.prepare(session));
+      const replay = device.journal.prepare(session);
+      expect(replay).toEqual(attempt);
+      const receipt = await earlier.push(session, replay);
       device.journal.applyResults(session, receipt, device.receive);
       expect(receipt.results).toEqual([
         { status: "accepted", submissionId: "queued", revision: 1 },
       ]);
       expect(device.journal.queued()).toEqual([]);
+      expect(device.journal.requiredRelease()).toBeNull();
       expect(endpoint.revision()).toBe(1);
       return;
     }
@@ -205,7 +222,7 @@ describe("app client and HTTP server release matrix", () => {
     await using http = createHealthServer({
       sync: {
         store,
-        releases: profiles.later.releases,
+        releases: profiles.later,
         authorize: () => ({ accountBinding: account.binding, sessionKey: "matrix-device" }),
       },
     });
@@ -215,7 +232,7 @@ describe("app client and HTTP server release matrix", () => {
     if (!address || typeof address === "string") throw new Error("Missing loopback address");
     const peer = createSyncClient({
       origin: `http://127.0.0.1:${address.port}`,
-      releases: profiles.later.releases,
+      releases: profiles.later,
       allowLoopbackHttp: true,
       authorization: () => "Bearer matrix-device",
     });
