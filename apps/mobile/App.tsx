@@ -361,16 +361,43 @@ function DiaryApp({
   const selectedWeekDay = week.find((entry) => entry?.day === day);
   const meals = selectedWeekDay?.meals ?? null;
   const todayRecentOpen = route.kind === "diary" && day === today && meals !== null;
-  const readRecent = todayRecentOpen || (route.kind === "search" && route.recentOnly === true);
+  const recentSearchOpen = route.kind === "search" && route.recentOnly === true;
   // biome-ignore lint/correctness/useExhaustiveDependencies: A committed write or retry invalidates the SQLite read.
   const recentFoods = useMemo(() => {
-    if (!readRecent) return [];
+    if (!recentSearchOpen) return [];
     try {
       return recentDiaryFoods(diary, today);
     } catch {
       return null;
     }
-  }, [diary, readRecent, today, refresh]);
+  }, [diary, recentSearchOpen, today, refresh]);
+  const [todayRecent, setTodayRecent] = useState<{
+    diary: DiaryStore;
+    day: string;
+    revision: number;
+    foods: Food[];
+  } | null>(null);
+  const todayRecentFoods =
+    todayRecent?.diary === diary && todayRecent.day === today && todayRecent.revision === refresh
+      ? todayRecent.foods
+      : undefined;
+  useEffect(() => {
+    if (!todayRecentOpen || todayRecentFoods !== undefined) return;
+    // Suggestions can wait until the diary has painted and the JS thread is idle.
+    const read = requestIdleCallback(
+      () => {
+        let foods: Food[];
+        try {
+          foods = recentDiaryFoods(diary, today).slice(0, 2);
+        } catch {
+          foods = [];
+        }
+        setTodayRecent({ diary, day: today, revision: refresh, foods });
+      },
+      { timeout: 600 },
+    );
+    return () => cancelIdleCallback(read);
+  }, [diary, refresh, today, todayRecentFoods, todayRecentOpen]);
 
   useEffect(() => {
     if (route.kind !== "revalidate-packaged") return;
@@ -570,7 +597,7 @@ function DiaryApp({
         target={selectedWeekDay?.target ?? null}
         feedback={feedback?.day === day ? t[feedback.kind] : null}
         syncNotice={syncNotice}
-        recentFoods={todayRecentOpen ? recentFoods?.slice(0, 2) : undefined}
+        recentFoods={todayRecentOpen ? todayRecentFoods : undefined}
         onRecentFood={(food) => {
           setFeedback(null);
           const context = { ...entryTime(null, new Date()), query: "" };
