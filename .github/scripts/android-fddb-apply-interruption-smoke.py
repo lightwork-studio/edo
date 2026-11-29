@@ -97,20 +97,24 @@ def preview_utc():
 def stop_during_apply():
     deadline = time.monotonic() + 40
     while time.monotonic() < deadline:
-        report = adb("shell", "sh", "-c", f"cat {PARKED} 2>/dev/null || true").strip()
+        report = adb("shell", f"cat '{PARKED}' 2>/dev/null || true").strip()
         if report == "first FDDB item written before commit":
             break
         time.sleep(0.25)
     else:
+        print(adb("shell", "ls", "-l", f"/data/user/0/{APP}/files"))
         raise AssertionError("FDDB Apply never reached the first uncommitted native insert")
 
     command = f"pidof {APP} || true"
-    process = adb("shell", "sh", "-c", command).strip()
+    process = adb("shell", command).strip()
     if not process.isdecimal():
         raise AssertionError("The app stopped before the host could terminate it")
     adb("shell", "am", "force-stop", APP)
-    if adb("shell", "sh", "-c", command).strip():
-        raise AssertionError("The interrupted app process is still running")
+    stop_deadline = time.monotonic() + 8
+    while adb("shell", command).strip():
+        if time.monotonic() >= stop_deadline:
+            raise AssertionError("The interrupted app process is still running")
+        time.sleep(0.25)
     print(f"Verified native process {process} stopped after its first uncommitted FDDB insert")
 
 
