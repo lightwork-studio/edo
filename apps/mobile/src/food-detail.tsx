@@ -7,7 +7,7 @@ import {
   type Portion,
   roundNutritionForDisplay,
 } from "@edo/core";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   Keyboard,
   Platform,
@@ -28,6 +28,7 @@ import {
   readAmount,
 } from "./diary-view";
 import { targetAmountStatus, targetOverflow } from "./food-detail-impact";
+import { foodPortionShortcuts } from "./food-portion-shortcuts";
 import type { Strings } from "./strings";
 import {
   colors,
@@ -133,7 +134,11 @@ export function FoodDetail({
   const measuredAmount =
     measured &&
     new Intl.NumberFormat(locale, { maximumSignificantDigits: 4 }).format(measured.amount);
-  const sideBySide = !compact && units.length > 1;
+  const sideBySide = width >= 390 && fontScale <= 1.1 && units.length === 2;
+  const shortcuts = useMemo(
+    () => foodPortionShortcuts(food.nutrition, unit, locale, t),
+    [food.nutrition, unit, locale, t],
+  );
   const portion = amount !== null && preview ? { amount, unit } : null;
   const submitLabel = foodDetailActionLabel(
     portion,
@@ -273,19 +278,18 @@ export function FoodDetail({
               </View>
             )}
           </View>
-          {unit !== "portion" && (
+          {shortcuts.length > 0 && (
             <View style={local.presets}>
-              {[50, 100, 150, 250].map((preset) => (
+              {shortcuts.map(({ amount: preset, input, label, spoken }) => (
                 <Pressable
                   key={preset}
+                  accessibilityLabel={spoken}
                   accessibilityRole="button"
                   accessibilityState={{ selected: amount === preset }}
-                  onPress={() => change(String(preset))}
+                  onPress={() => change(input)}
                   style={[local.preset, amount === preset && local.selected]}
                 >
-                  <Text style={amount === preset ? styles.actionText : styles.body}>
-                    {preset} {unitLabel}
-                  </Text>
+                  <Text style={amount === preset ? styles.actionText : styles.body}>{label}</Text>
                 </Pressable>
               ))}
             </View>
@@ -504,9 +508,10 @@ const local = StyleSheet.create({
     color: colors.text,
     fontSize: 28,
     fontVariant: ["tabular-nums"],
+    paddingHorizontal: 0,
     paddingVertical: 8,
   },
-  amountColumn: { flexGrow: 1, flexBasis: "38%" },
+  amountColumn: { flexGrow: 1, flexBasis: "48%" },
   measure: { ...fontFace("700") },
   units: {
     minWidth: 0,
@@ -517,7 +522,7 @@ const local = StyleSheet.create({
     padding: 4,
     backgroundColor: colors.field,
   },
-  unitsColumn: { flexGrow: 1.5, flexBasis: "50%" },
+  unitsColumn: { flexGrow: 1, flexBasis: "48%" },
   unit: {
     flex: 1,
     minWidth: 44,

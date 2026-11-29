@@ -63,7 +63,8 @@ function mapNutrients(
   };
 }
 
-function amountInUnit(
+/** Convert a measured serving using the same mass and volume rules as nutrition scaling. */
+export function amountInUnit(
   measure: MeasuredPortion,
   unit: MeasuredPortion["unit"],
   density: number | undefined,
