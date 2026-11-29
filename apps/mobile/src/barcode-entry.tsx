@@ -1,6 +1,5 @@
 import type { PackagedFood } from "@edo/core";
 import type { DiaryStore, MyFoodsStore, PackagedFoodCache } from "@edo/storage";
-import { fetch } from "expo/fetch";
 import { useEffect, useState } from "react";
 import {
   type BarcodeResult,
@@ -9,7 +8,6 @@ import {
   retainedProducts,
 } from "./barcode";
 import { type BarcodeReadSource, BarcodeScreen } from "./barcode-screen";
-import { packagedCatalogOrigin } from "./catalog-origin";
 import type { Strings } from "./strings";
 
 export interface BarcodeState {
@@ -56,11 +54,17 @@ export function BarcodeEntry({
     const controller = new AbortController();
     void lookupPackagedFood({
       ...barcodeLookupOrder(submitted.code, submitted.source === "camera-upc-e"),
-      origin: packagedCatalogOrigin,
+      origin: "https://example.test",
       cache,
       keep: () => retainedProducts(diary, today),
       signal: controller.signal,
-      request: fetch,
+      request: async () => {
+        console.info("EDO_NATIVE_BARCODE_LIMIT_FIXTURE");
+        return new Response(JSON.stringify({ status: "rate-limited" }), {
+          status: 429,
+          headers: { "Content-Type": "application/json", "Retry-After": "60" },
+        });
+      },
     }).then((result) => {
       if (!controller.signal.aborted) setResolved({ submit: submitted, result });
     });
