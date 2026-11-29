@@ -128,6 +128,7 @@ export function CustomFoodList({
   favorites,
   recipes,
   savedMeals,
+  syncNotice,
   browse,
   match,
 }: {
@@ -143,6 +144,7 @@ export function CustomFoodList({
   favorites?: ReactNode;
   recipes?: ReactNode;
   savedMeals?: ReactNode;
+  syncNotice: ReactNode;
   browse?: {
     section: FoodLibrarySection;
     query: string;
@@ -367,7 +369,10 @@ export function CustomFoodList({
         keyboardShouldPersistTaps="handled"
       >
         {browse ? (
-          groups[browse.section]
+          <>
+            {syncNotice}
+            {groups[browse.section]}
+          </>
         ) : (
           <>
             {favorites}
