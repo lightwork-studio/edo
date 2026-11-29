@@ -16,6 +16,14 @@ function catalog(db: DatabaseSync): CatalogDatabase {
   };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((finish) => {
+    resolve = finish;
+  });
+  return { promise, resolve };
+}
+
 test("uses the shipped bilingual catalog and preserves declared portions and source order", async () => {
   using db = new DatabaseSync(seedPath, { readOnly: true });
   const germanName = "Apfelkuchen Sandmasse";
@@ -83,6 +91,70 @@ test("keeps ambiguous food choices bounded and distinguishes an unavailable cata
   await expect(resolveBlsMealDraft(catalog(closed), [item], "de")).resolves.toEqual([
     { ...item, catalog: { state: "unavailable" } },
   ]);
+});
+
+test("starts no further catalog reads after a synchronous read consumes the remaining time", async () => {
+  let time = 0;
+  let lookups = 0;
+  const expired = new Error("Draft expired");
+  const db: CatalogDatabase = {
+    async getAllAsync() {
+      lookups += 1;
+      time = 10;
+      return [];
+    },
+  };
+  const item = { name: "Apfel", portion: null, confidence: 0.8 };
+  await expect(
+    resolveBlsMealDraft(db, [item, item], "de", () => {
+      if (time >= 10) throw expired;
+    }),
+  ).rejects.toBe(expired);
+  expect(lookups).toBe(1);
+});
+
+test("withholds results and later reads if a pending catalog call is canceled", async () => {
+  const canceled = new Error("Draft canceled");
+  const controller = new AbortController();
+  const started = deferred<void>();
+  const pending = deferred<never[]>();
+  let lookups = 0;
+  const db: CatalogDatabase = {
+    getAllAsync() {
+      lookups += 1;
+      started.resolve();
+      return pending.promise;
+    },
+  };
+  const item = { name: "Apple", portion: null, confidence: null };
+  const result = resolveBlsMealDraft(db, [item, item], "en", () =>
+    controller.signal.throwIfAborted(),
+  );
+  await started.promise;
+  expect(lookups).toBe(1);
+  controller.abort(canceled);
+  pending.resolve([]);
+  await expect(result).rejects.toBe(canceled);
+  expect(lookups).toBe(1);
+  await expect(
+    resolveBlsMealDraft(db, [item], "en", () => controller.signal.throwIfAborted()),
+  ).rejects.toBe(canceled);
+  expect(lookups).toBe(1);
+});
+
+test("checks cancellation after the last catalog lookup before returning its result", async () => {
+  const controller = new AbortController();
+  const reason = new Error("Draft canceled");
+  const db: CatalogDatabase = {
+    async getAllAsync() {
+      controller.abort(reason);
+      return [];
+    },
+  };
+  const item = { name: "Apple", portion: null, confidence: null };
+  await expect(
+    resolveBlsMealDraft(db, [item], "en", () => controller.signal.throwIfAborted()),
+  ).rejects.toBe(reason);
 });
 
 test("keeps the extracted name without retaining the source during or after a catalog lookup", async () => {
