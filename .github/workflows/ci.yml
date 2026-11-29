@@ -18,6 +18,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          # The frozen release check compares with the base and needs its full history.
+          fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -25,5 +27,17 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Check frozen releases with the base branch's checker
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # A pull request cannot weaken the check that guards it.
+          if git cat-file -e "$PR_BASE:packages/contract/scripts/check-frozen.ts" 2>/dev/null; then
+            git show "$PR_BASE:packages/contract/scripts/check-frozen.ts" > "$RUNNER_TEMP/check-frozen.ts"
+            FROZEN_BASE_REF="$PR_BASE" node "$RUNNER_TEMP/check-frozen.ts"
+          fi
       - run: pnpm check
+        env:
+          FROZEN_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
       - run: pnpm check:builds

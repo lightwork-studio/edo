@@ -1,0 +1,13 @@
+{
+  "releases": [
+    {
+      "release": "0.1",
+      "files": {
+        "frozen/0.1/contract.json": "e8fbf77338d70cae32efbd98cdd3e1c4fa6a7a5fe7cd67058b40dd156937ae55",
+        "frozen/0.1/examples.json": "d6ba2dbbc650b50e35d9f5bd42f9da89ecd5f71205787b9c2f9632b480c2a73b",
+        "history/0.1/peer.ts": "c050e5ce0399f28a328f33c784cfadf1a7fe85fdb09b51e69b267966dce210f6",
+        "history/0.1/contract.json": "e8fbf77338d70cae32efbd98cdd3e1c4fa6a7a5fe7cd67058b40dd156937ae55"
+      }
+    }
+  ]
+}

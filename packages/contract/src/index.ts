@@ -1,3 +1,5 @@
+export * from "./description.ts";
+export { describeFrozenRelease, exampleMessages, knownReleases, sampleRecords } from "./frozen.ts";
 export {
   type AuthenticatedHistory,
   acceptHello,
@@ -17,6 +19,7 @@ export {
   type SyncRelease,
   syncCandidate,
 } from "./negotiation.ts";
+export { recordContent, recordContent0_1, recordRules0_1 } from "./records.ts";
 export * from "./sync-messages.ts";
 export {
   type JsonObject,

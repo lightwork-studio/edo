@@ -1,0 +1,1827 @@
+{
+  "release": "0.1",
+  "features": [
+    "write-records"
+  ],
+  "kinds": {
+    "meal": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "id"
+        },
+        "localDay": {
+          "type": "local-day"
+        },
+        "occurredAt": {
+          "type": "instant"
+        },
+        "utcOffsetMinutes": {
+          "type": "number",
+          "integer": true,
+          "minimum": -1439,
+          "maximum": 1439
+        },
+        "items": {
+          "type": "keyed-items",
+          "of": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "id"
+              },
+              "food": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "object",
+                    "properties": {
+                      "provider": {
+                        "type": "enum",
+                        "values": [
+                          "bls",
+                          "open-food-facts",
+                          "usda",
+                          "local"
+                        ]
+                      },
+                      "sourceId": {
+                        "type": "text"
+                      }
+                    },
+                    "required": [
+                      "provider",
+                      "sourceId"
+                    ]
+                  },
+                  "name": {
+                    "type": "text"
+                  },
+                  "release": {
+                    "type": "nullable",
+                    "of": {
+                      "type": "text"
+                    }
+                  },
+                  "preparation": {
+                    "type": "enum",
+                    "values": [
+                      "raw",
+                      "cooked",
+                      "as-sold",
+                      "prepared",
+                      "unknown"
+                    ]
+                  },
+                  "nutrition": {
+                    "type": "object",
+                    "properties": {
+                      "basis": {
+                        "type": "enum",
+                        "values": [
+                          "per-100-g",
+                          "per-100-ml",
+                          "per-portion"
+                        ]
+                      },
+                      "nutrients": {
+                        "type": "object",
+                        "properties": {
+                          "kcal": {
+                            "type": "nullable",
+                            "of": {
+                              "type": "number",
+                              "minimum": 0
+                            }
+                          },
+                          "proteinG": {
+                            "type": "nullable",
+                            "of": {
+                              "type": "number",
+                              "minimum": 0
+                            }
+                          },
+                          "availableCarbohydratesG": {
+                            "type": "nullable",
+                            "of": {
+                              "type": "number",
+                              "minimum": 0
+                            }
+                          },
+                          "fatG": {
+                            "type": "nullable",
+                            "of": {
+                              "type": "number",
+                              "minimum": 0
+                            }
+                          },
+                          "fiberG": {
+                            "type": "nullable",
+                            "of": {
+                              "type": "number",
+                              "minimum": 0
+                            }
+                          }
+                        },
+                        "required": [
+                          "kcal",
+                          "proteinG",
+                          "availableCarbohydratesG",
+                          "fatG",
+                          "fiberG"
+                        ]
+                      },
+                      "portionSize": {
+                        "type": "object",
+                        "properties": {
+                          "amount": {
+                            "type": "number",
+                            "minimum": 0,
+                            "exclusiveMinimum": true
+                          },
+                          "unit": {
+                            "type": "enum",
+                            "values": [
+                              "g",
+                              "ml"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "amount",
+                          "unit"
+                        ]
+                      },
+                      "gramsPerMilliliter": {
+                        "type": "number",
+                        "minimum": 0,
+                        "exclusiveMinimum": true
+                      }
+                    },
+                    "required": [
+                      "basis",
+                      "nutrients"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "release",
+                  "preparation",
+                  "nutrition"
+                ]
+              },
+              "portion": {
+                "type": "object",
+                "properties": {
+                  "amount": {
+                    "type": "number",
+                    "minimum": 0,
+                    "exclusiveMinimum": true
+                  },
+                  "unit": {
+                    "type": "enum",
+                    "values": [
+                      "g",
+                      "ml",
+                      "portion"
+                    ]
+                  }
+                },
+                "required": [
+                  "amount",
+                  "unit"
+                ]
+              },
+              "nutrients": {
+                "type": "object",
+                "properties": {
+                  "kcal": {
+                    "type": "nullable",
+                    "of": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  },
+                  "proteinG": {
+                    "type": "nullable",
+                    "of": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  },
+                  "availableCarbohydratesG": {
+                    "type": "nullable",
+                    "of": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  },
+                  "fatG": {
+                    "type": "nullable",
+                    "of": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  },
+                  "fiberG": {
+                    "type": "nullable",
+                    "of": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  }
+                },
+                "required": [
+                  "kcal",
+                  "proteinG",
+                  "availableCarbohydratesG",
+                  "fatG",
+                  "fiberG"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "food",
+              "portion",
+              "nutrients"
+            ]
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "id",
+        "localDay",
+        "occurredAt",
+        "items"
+      ]
+    },
+    "custom-food": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "object",
+          "properties": {
+            "provider": {
+              "type": "enum",
+              "values": [
+                "bls",
+                "open-food-facts",
+                "usda",
+                "local"
+              ]
+            },
+            "sourceId": {
+              "type": "text"
+            }
+          },
+          "required": [
+            "provider",
+            "sourceId"
+          ]
+        },
+        "name": {
+          "type": "text"
+        },
+        "release": {
+          "type": "nullable",
+          "of": {
+            "type": "text"
+          }
+        },
+        "preparation": {
+          "type": "enum",
+          "values": [
+            "raw",
+            "cooked",
+            "as-sold",
+            "prepared",
+            "unknown"
+          ]
+        },
+        "nutrition": {
+          "type": "object",
+          "properties": {
+            "basis": {
+              "type": "enum",
+              "values": [
+                "per-100-g",
+                "per-100-ml",
+                "per-portion"
+              ]
+            },
+            "nutrients": {
+              "type": "object",
+              "properties": {
+                "kcal": {
+                  "type": "nullable",
+                  "of": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "proteinG": {
+                  "type": "nullable",
+                  "of": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "availableCarbohydratesG": {
+                  "type": "nullable",
+                  "of": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "fatG": {
+                  "type": "nullable",
+                  "of": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "fiberG": {
+                  "type": "nullable",
+                  "of": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                }
+              },
+              "required": [
+                "kcal",
+                "proteinG",
+                "availableCarbohydratesG",
+                "fatG",
+                "fiberG"
+              ]
+            },
+            "portionSize": {
+              "type": "object",
+              "properties": {
+                "amount": {
+                  "type": "number",
+                  "minimum": 0,
+                  "exclusiveMinimum": true
+                },
+                "unit": {
+                  "type": "enum",
+                  "values": [
+                    "g",
+                    "ml"
+                  ]
+                }
+              },
+              "required": [
+                "amount",
+                "unit"
+              ]
+            },
+            "gramsPerMilliliter": {
+              "type": "number",
+              "minimum": 0,
+              "exclusiveMinimum": true
+            }
+          },
+          "required": [
+            "basis",
+            "nutrients"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "release",
+        "preparation",
+        "nutrition"
+      ]
+    },
+    "recipe": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "id"
+        },
+        "name": {
+          "type": "text"
+        },
+        "ingredients": {
+          "type": "keyed-items",
+          "of": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "id"
+              },
+              "food": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "object",
+                    "properties": {
+                      "provider": {
+                        "type": "enum",
+                        "values": [
+                          "bls",
+                          "open-food-facts",
+                          "usda",
+                          "local"
+                        ]
+                      },
+                      "sourceId": {
+                        "type": "text"
+                      }
+                    },
+                    "required": [
+                      "provider",
+                      "sourceId"
+                    ]
+                  },
+                  "name": {
+                    "type": "text"
+                  },
+                  "release": {
+                    "type": "nullable",
+                    "of": {
+                      "type": "text"
+                    }
+                  },
+                  "preparation": {
+                    "type": "enum",
+                    "values": [
+                      "raw",
+                      "cooked",
+                      "as-sold",
+                      "prepared",
+                      "unknown"
+                    ]
+                  },
+                  "nutrition": {
+                    "type": "object",
+                    "properties": {
+                      "basis": {
+                        "type": "enum",
+                        "values": [
+                          "per-100-g",
+                          "per-100-ml",
+                          "per-portion"
+                        ]
+                      },
+                      "nutrients": {
+                        "type": "object",
+                        "properties": {
+                          "kcal": {
+                            "type": "nullable",
+                            "of": {
+                              "type": "number",
+                              "minimum": 0
+                            }
+                          },
+                          "proteinG": {
+                            "type": "nullable",
+                            "of": {
+                              "type": "number",
+                              "minimum": 0
+                            }
+                          },
+                          "availableCarbohydratesG": {
+                            "type": "nullable",
+                            "of": {
+                              "type": "number",
+                              "minimum": 0
+                            }
+                          },
+                          "fatG": {
+                            "type": "nullable",
+                            "of": {
+                              "type": "number",
+                              "minimum": 0
+                            }
+                          },
+                          "fiberG": {
+                            "type": "nullable",
+                            "of": {
+                              "type": "number",
+                              "minimum": 0
+                            }
+                          }
+                        },
+                        "required": [
+                          "kcal",
+                          "proteinG",
+                          "availableCarbohydratesG",
+                          "fatG",
+                          "fiberG"
+                        ]
+                      },
+                      "portionSize": {
+                        "type": "object",
+                        "properties": {
+                          "amount": {
+                            "type": "number",
+                            "minimum": 0,
+                            "exclusiveMinimum": true
+                          },
+                          "unit": {
+                            "type": "enum",
+                            "values": [
+                              "g",
+                              "ml"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "amount",
+                          "unit"
+                        ]
+                      },
+                      "gramsPerMilliliter": {
+                        "type": "number",
+                        "minimum": 0,
+                        "exclusiveMinimum": true
+                      }
+                    },
+                    "required": [
+                      "basis",
+                      "nutrients"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "release",
+                  "preparation",
+                  "nutrition"
+                ]
+              },
+              "portion": {
+                "type": "object",
+                "properties": {
+                  "amount": {
+                    "type": "number",
+                    "minimum": 0,
+                    "exclusiveMinimum": true
+                  },
+                  "unit": {
+                    "type": "enum",
+                    "values": [
+                      "g",
+                      "ml",
+                      "portion"
+                    ]
+                  }
+                },
+                "required": [
+                  "amount",
+                  "unit"
+                ]
+              },
+              "nutrients": {
+                "type": "object",
+                "properties": {
+                  "kcal": {
+                    "type": "nullable",
+                    "of": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  },
+                  "proteinG": {
+                    "type": "nullable",
+                    "of": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  },
+                  "availableCarbohydratesG": {
+                    "type": "nullable",
+                    "of": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  },
+                  "fatG": {
+                    "type": "nullable",
+                    "of": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  },
+                  "fiberG": {
+                    "type": "nullable",
+                    "of": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  }
+                },
+                "required": [
+                  "kcal",
+                  "proteinG",
+                  "availableCarbohydratesG",
+                  "fatG",
+                  "fiberG"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "food",
+              "portion",
+              "nutrients"
+            ]
+          },
+          "minItems": 1
+        },
+        "servings": {
+          "type": "number",
+          "minimum": 0,
+          "exclusiveMinimum": true
+        },
+        "cookedWeightG": {
+          "type": "number",
+          "minimum": 0,
+          "exclusiveMinimum": true
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "ingredients",
+        "servings"
+      ]
+    },
+    "meal-template": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "id"
+        },
+        "name": {
+          "type": "text"
+        },
+        "items": {
+          "type": "keyed-items",
+          "of": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "id"
+              },
+              "food": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "object",
+                    "properties": {
+                      "provider": {
+                        "type": "enum",
+                        "values": [
+                          "bls",
+                          "open-food-facts",
+                          "usda",
+                          "local"
+                        ]
+                      },
+                      "sourceId": {
+                        "type": "text"
+                      }
+                    },
+                    "required": [
+                      "provider",
+                      "sourceId"
+                    ]
+                  },
+                  "name": {
+                    "type": "text"
+                  },
+                  "release": {
+                    "type": "nullable",
+                    "of": {
+                      "type": "text"
+                    }
+                  },
+                  "preparation": {
+                    "type": "enum",
+                    "values": [
+                      "raw",
+                      "cooked",
+                      "as-sold",
+                      "prepared",
+                      "unknown"
+                    ]
+                  },
+                  "nutrition": {
+                    "type": "object",
+                    "properties": {
+                      "basis": {
+                        "type": "enum",
+                        "values": [
+                          "per-100-g",
+                          "per-100-ml",
+                          "per-portion"
+                        ]
+                      },
+                      "nutrients": {
+                        "type": "object",
+                        "properties": {
+                          "kcal": {
+                            "type": "nullable",
+                            "of": {
+                              "type": "number",
+                              "minimum": 0
+                            }
+                          },
+                          "proteinG": {
+                            "type": "nullable",
+                            "of": {
+                              "type": "number",
+                              "minimum": 0
+                            }
+                          },
+                          "availableCarbohydratesG": {
+                            "type": "nullable",
+                            "of": {
+                              "type": "number",
+                              "minimum": 0
+                            }
+                          },
+                          "fatG": {
+                            "type": "nullable",
+                            "of": {
+                              "type": "number",
+                              "minimum": 0
+                            }
+                          },
+                          "fiberG": {
+                            "type": "nullable",
+                            "of": {
+                              "type": "number",
+                              "minimum": 0
+                            }
+                          }
+                        },
+                        "required": [
+                          "kcal",
+                          "proteinG",
+                          "availableCarbohydratesG",
+                          "fatG",
+                          "fiberG"
+                        ]
+                      },
+                      "portionSize": {
+                        "type": "object",
+                        "properties": {
+                          "amount": {
+                            "type": "number",
+                            "minimum": 0,
+                            "exclusiveMinimum": true
+                          },
+                          "unit": {
+                            "type": "enum",
+                            "values": [
+                              "g",
+                              "ml"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "amount",
+                          "unit"
+                        ]
+                      },
+                      "gramsPerMilliliter": {
+                        "type": "number",
+                        "minimum": 0,
+                        "exclusiveMinimum": true
+                      }
+                    },
+                    "required": [
+                      "basis",
+                      "nutrients"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "release",
+                  "preparation",
+                  "nutrition"
+                ]
+              },
+              "portion": {
+                "type": "object",
+                "properties": {
+                  "amount": {
+                    "type": "number",
+                    "minimum": 0,
+                    "exclusiveMinimum": true
+                  },
+                  "unit": {
+                    "type": "enum",
+                    "values": [
+                      "g",
+                      "ml",
+                      "portion"
+                    ]
+                  }
+                },
+                "required": [
+                  "amount",
+                  "unit"
+                ]
+              },
+              "nutrients": {
+                "type": "object",
+                "properties": {
+                  "kcal": {
+                    "type": "nullable",
+                    "of": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  },
+                  "proteinG": {
+                    "type": "nullable",
+                    "of": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  },
+                  "availableCarbohydratesG": {
+                    "type": "nullable",
+                    "of": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  },
+                  "fatG": {
+                    "type": "nullable",
+                    "of": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  },
+                  "fiberG": {
+                    "type": "nullable",
+                    "of": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  }
+                },
+                "required": [
+                  "kcal",
+                  "proteinG",
+                  "availableCarbohydratesG",
+                  "fatG",
+                  "fiberG"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "food",
+              "portion",
+              "nutrients"
+            ]
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "items"
+      ]
+    },
+    "favorite": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "enum",
+          "values": [
+            "bls",
+            "open-food-facts",
+            "usda",
+            "local"
+          ]
+        },
+        "sourceId": {
+          "type": "id"
+        },
+        "food": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "enum",
+                  "values": [
+                    "bls",
+                    "open-food-facts",
+                    "usda",
+                    "local"
+                  ]
+                },
+                "sourceId": {
+                  "type": "text"
+                }
+              },
+              "required": [
+                "provider",
+                "sourceId"
+              ]
+            },
+            "name": {
+              "type": "text"
+            },
+            "release": {
+              "type": "nullable",
+              "of": {
+                "type": "text"
+              }
+            },
+            "preparation": {
+              "type": "enum",
+              "values": [
+                "raw",
+                "cooked",
+                "as-sold",
+                "prepared",
+                "unknown"
+              ]
+            },
+            "nutrition": {
+              "type": "object",
+              "properties": {
+                "basis": {
+                  "type": "enum",
+                  "values": [
+                    "per-100-g",
+                    "per-100-ml",
+                    "per-portion"
+                  ]
+                },
+                "nutrients": {
+                  "type": "object",
+                  "properties": {
+                    "kcal": {
+                      "type": "nullable",
+                      "of": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    },
+                    "proteinG": {
+                      "type": "nullable",
+                      "of": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    },
+                    "availableCarbohydratesG": {
+                      "type": "nullable",
+                      "of": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    },
+                    "fatG": {
+                      "type": "nullable",
+                      "of": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    },
+                    "fiberG": {
+                      "type": "nullable",
+                      "of": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "required": [
+                    "kcal",
+                    "proteinG",
+                    "availableCarbohydratesG",
+                    "fatG",
+                    "fiberG"
+                  ]
+                },
+                "portionSize": {
+                  "type": "object",
+                  "properties": {
+                    "amount": {
+                      "type": "number",
+                      "minimum": 0,
+                      "exclusiveMinimum": true
+                    },
+                    "unit": {
+                      "type": "enum",
+                      "values": [
+                        "g",
+                        "ml"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "amount",
+                    "unit"
+                  ]
+                },
+                "gramsPerMilliliter": {
+                  "type": "number",
+                  "minimum": 0,
+                  "exclusiveMinimum": true
+                }
+              },
+              "required": [
+                "basis",
+                "nutrients"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "release",
+            "preparation",
+            "nutrition"
+          ]
+        }
+      },
+      "required": [
+        "provider",
+        "sourceId"
+      ]
+    },
+    "weigh-in": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "id"
+        },
+        "localDay": {
+          "type": "local-day"
+        },
+        "occurredAt": {
+          "type": "instant"
+        },
+        "kg": {
+          "type": "number",
+          "minimum": 0,
+          "exclusiveMinimum": true
+        }
+      },
+      "required": [
+        "id",
+        "localDay",
+        "occurredAt",
+        "kg"
+      ]
+    },
+    "nutrition-target": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "id"
+        },
+        "effectiveDay": {
+          "type": "local-day"
+        },
+        "configuredAt": {
+          "type": "instant"
+        },
+        "mode": {
+          "type": "enum",
+          "values": [
+            "manual",
+            "calculated"
+          ]
+        },
+        "target": {
+          "type": "object",
+          "properties": {
+            "kcal": {
+              "type": "number",
+              "minimum": 0,
+              "exclusiveMinimum": true
+            },
+            "proteinG": {
+              "type": "number",
+              "minimum": 0
+            },
+            "fatG": {
+              "type": "number",
+              "minimum": 0
+            },
+            "availableCarbohydratesG": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "kcal",
+            "proteinG",
+            "fatG",
+            "availableCarbohydratesG"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "effectiveDay",
+        "configuredAt",
+        "mode",
+        "target"
+      ]
+    }
+  },
+  "rules": [
+    "A record's content id equals its record ID, except for favourites and custom foods.",
+    "A favourite's record ID is the JSON pair [provider, sourceId]. Its optional food snapshot is allowed only for open-food-facts, with a release and the same provider and source ID.",
+    "A custom food's id is { provider: 'local', sourceId: <record ID> }, its release is null and its record ID does not start with 'recipe:'.",
+    "Keyed items are matched by id. Each list repeats no id.",
+    "A writer cannot add or change fields outside its release. Fields it omits that a later release stored are kept.",
+    "A meal that omits utcOffsetMinutes keeps the stored offset while its localDay and occurredAt are unchanged.",
+    "A nutrition target's carbohydrates fill the energy left after protein and fat. A stored target with an ID never changes.",
+    "A recipe's servings and cooked weight must produce valid portions.",
+    "A deleted record ID cannot be written again, except a favourite whose writer observed the deletion."
+  ],
+  "messages": {
+    "pushRequest": {
+      "type": "object",
+      "properties": {
+        "accountBinding": {
+          "type": "id",
+          "maxLength": 1024
+        },
+        "release": {
+          "type": "literal",
+          "value": "0.1"
+        },
+        "lineage": {
+          "type": "id",
+          "maxLength": 1024
+        },
+        "submissions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "of": {
+            "type": "union",
+            "discriminator": "op",
+            "variants": [
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "literal",
+                    "value": "put"
+                  },
+                  "submissionId": {
+                    "type": "id",
+                    "maxLength": 1024
+                  },
+                  "kind": {
+                    "type": "token"
+                  },
+                  "id": {
+                    "type": "id",
+                    "maxLength": 1048576
+                  },
+                  "baseRevision": {
+                    "type": "nullable",
+                    "of": {
+                      "type": "number",
+                      "integer": true,
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "content": {
+                    "type": "json-object"
+                  }
+                },
+                "required": [
+                  "op",
+                  "submissionId",
+                  "kind",
+                  "id",
+                  "baseRevision",
+                  "content"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "literal",
+                    "value": "delete"
+                  },
+                  "submissionId": {
+                    "type": "id",
+                    "maxLength": 1024
+                  },
+                  "kind": {
+                    "type": "token"
+                  },
+                  "id": {
+                    "type": "id",
+                    "maxLength": 1048576
+                  },
+                  "baseRevision": {
+                    "type": "nullable",
+                    "of": {
+                      "type": "number",
+                      "integer": true,
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    }
+                  }
+                },
+                "required": [
+                  "op",
+                  "submissionId",
+                  "kind",
+                  "id",
+                  "baseRevision"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "accountBinding",
+        "release",
+        "lineage",
+        "submissions"
+      ]
+    },
+    "pushResponse": {
+      "type": "object",
+      "properties": {
+        "accountBinding": {
+          "type": "id",
+          "maxLength": 1024
+        },
+        "release": {
+          "type": "literal",
+          "value": "0.1"
+        },
+        "lineage": {
+          "type": "id",
+          "maxLength": 1024
+        },
+        "results": {
+          "type": "array",
+          "maxItems": 100,
+          "of": {
+            "type": "union",
+            "discriminator": "status",
+            "variants": [
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "literal",
+                    "value": "accepted"
+                  },
+                  "submissionId": {
+                    "type": "id",
+                    "maxLength": 1024
+                  },
+                  "revision": {
+                    "type": "number",
+                    "integer": true,
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "status",
+                  "submissionId",
+                  "revision"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "literal",
+                    "value": "conflict"
+                  },
+                  "submissionId": {
+                    "type": "id",
+                    "maxLength": 1024
+                  },
+                  "reason": {
+                    "type": "enum",
+                    "values": [
+                      "stale",
+                      "deleted",
+                      "exists"
+                    ]
+                  },
+                  "current": {
+                    "type": "nullable",
+                    "of": {
+                      "type": "union",
+                      "discriminator": "state",
+                      "variants": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "state": {
+                              "type": "literal",
+                              "value": "live"
+                            },
+                            "kind": {
+                              "type": "token"
+                            },
+                            "id": {
+                              "type": "id",
+                              "maxLength": 1048576
+                            },
+                            "revision": {
+                              "type": "number",
+                              "integer": true,
+                              "minimum": 1,
+                              "maximum": 9007199254740991
+                            },
+                            "content": {
+                              "type": "json-object"
+                            }
+                          },
+                          "required": [
+                            "state",
+                            "kind",
+                            "id",
+                            "revision",
+                            "content"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "state": {
+                              "type": "literal",
+                              "value": "deleted"
+                            },
+                            "kind": {
+                              "type": "token"
+                            },
+                            "id": {
+                              "type": "id",
+                              "maxLength": 1048576
+                            },
+                            "revision": {
+                              "type": "number",
+                              "integer": true,
+                              "minimum": 1,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "state",
+                            "kind",
+                            "id",
+                            "revision"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "state": {
+                              "type": "literal",
+                              "value": "unavailable"
+                            },
+                            "kind": {
+                              "type": "token"
+                            },
+                            "id": {
+                              "type": "id",
+                              "maxLength": 1048576
+                            },
+                            "revision": {
+                              "type": "number",
+                              "integer": true,
+                              "minimum": 1,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "state",
+                            "kind",
+                            "id",
+                            "revision"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "status",
+                  "submissionId",
+                  "reason",
+                  "current"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "literal",
+                    "value": "rejected"
+                  },
+                  "submissionId": {
+                    "type": "id",
+                    "maxLength": 1024
+                  },
+                  "code": {
+                    "type": "enum",
+                    "values": [
+                      "invalid-content",
+                      "submission-reused"
+                    ]
+                  },
+                  "message": {
+                    "type": "text",
+                    "maxLength": 1000
+                  }
+                },
+                "required": [
+                  "status",
+                  "submissionId",
+                  "code",
+                  "message"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "literal",
+                    "value": "retryable"
+                  },
+                  "submissionId": {
+                    "type": "id",
+                    "maxLength": 1024
+                  },
+                  "reason": {
+                    "type": "enum",
+                    "values": [
+                      "temporarily-unavailable"
+                    ]
+                  }
+                },
+                "required": [
+                  "status",
+                  "submissionId",
+                  "reason"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "accountBinding",
+        "release",
+        "lineage",
+        "results"
+      ]
+    },
+    "pullRequest": {
+      "type": "object",
+      "properties": {
+        "accountBinding": {
+          "type": "id",
+          "maxLength": 1024
+        },
+        "release": {
+          "type": "literal",
+          "value": "0.1"
+        },
+        "lineage": {
+          "type": "id",
+          "maxLength": 1024
+        },
+        "cursor": {
+          "type": "number",
+          "integer": true,
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "number",
+          "integer": true,
+          "minimum": 1,
+          "maximum": 500
+        }
+      },
+      "required": [
+        "accountBinding",
+        "release",
+        "lineage",
+        "cursor"
+      ]
+    },
+    "pullResponse": {
+      "type": "object",
+      "properties": {
+        "accountBinding": {
+          "type": "id",
+          "maxLength": 1024
+        },
+        "release": {
+          "type": "literal",
+          "value": "0.1"
+        },
+        "lineage": {
+          "type": "id",
+          "maxLength": 1024
+        },
+        "cursor": {
+          "type": "number",
+          "integer": true,
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "hasMore": {
+          "type": "boolean"
+        },
+        "changes": {
+          "type": "array",
+          "maxItems": 500,
+          "of": {
+            "type": "union",
+            "discriminator": "state",
+            "variants": [
+              {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "literal",
+                    "value": "live"
+                  },
+                  "kind": {
+                    "type": "token"
+                  },
+                  "id": {
+                    "type": "id",
+                    "maxLength": 1048576
+                  },
+                  "revision": {
+                    "type": "number",
+                    "integer": true,
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "content": {
+                    "type": "json-object"
+                  }
+                },
+                "required": [
+                  "state",
+                  "kind",
+                  "id",
+                  "revision",
+                  "content"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "literal",
+                    "value": "deleted"
+                  },
+                  "kind": {
+                    "type": "token"
+                  },
+                  "id": {
+                    "type": "id",
+                    "maxLength": 1048576
+                  },
+                  "revision": {
+                    "type": "number",
+                    "integer": true,
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "state",
+                  "kind",
+                  "id",
+                  "revision"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "literal",
+                    "value": "unavailable"
+                  },
+                  "kind": {
+                    "type": "token"
+                  },
+                  "id": {
+                    "type": "id",
+                    "maxLength": 1048576
+                  },
+                  "revision": {
+                    "type": "number",
+                    "integer": true,
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "state",
+                  "kind",
+                  "id",
+                  "revision"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "accountBinding",
+        "release",
+        "lineage",
+        "cursor",
+        "hasMore",
+        "changes"
+      ]
+    }
+  },
+  "negotiation": {
+    "helloRequest": {
+      "type": "object",
+      "properties": {
+        "releases": {
+          "type": "array",
+          "of": {
+            "type": "release"
+          },
+          "minItems": 1,
+          "maxItems": 64,
+          "unique": true
+        },
+        "features": {
+          "type": "array",
+          "of": {
+            "type": "token"
+          },
+          "maxItems": 64,
+          "unique": true
+        }
+      },
+      "required": [
+        "releases",
+        "features"
+      ]
+    },
+    "helloResponse": {
+      "type": "object",
+      "properties": {
+        "release": {
+          "type": "release"
+        },
+        "features": {
+          "type": "array",
+          "of": {
+            "type": "token"
+          },
+          "maxItems": 64,
+          "unique": true
+        },
+        "accountBinding": {
+          "type": "id",
+          "maxLength": 1024
+        },
+        "lineage": {
+          "type": "id",
+          "maxLength": 1024
+        },
+        "revision": {
+          "type": "number",
+          "integer": true,
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "restoredFrom": {
+          "type": "nullable",
+          "of": {
+            "type": "object",
+            "properties": {
+              "lineage": {
+                "type": "id",
+                "maxLength": 1024
+              },
+              "revision": {
+                "type": "number",
+                "integer": true,
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "lineage",
+              "revision"
+            ]
+          }
+        }
+      },
+      "required": [
+        "release",
+        "features",
+        "accountBinding",
+        "lineage",
+        "revision",
+        "restoredFrom"
+      ]
+    },
+    "refusal": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "literal",
+          "value": "update-required"
+        },
+        "supportedReleases": {
+          "type": "array",
+          "of": {
+            "type": "release"
+          },
+          "minItems": 1,
+          "maxItems": 64,
+          "unique": true
+        }
+      },
+      "required": [
+        "status",
+        "supportedReleases"
+      ]
+    },
+    "errorResponse": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "enum",
+              "values": [
+                "invalid-request",
+                "unauthorized",
+                "update-required",
+                "write-disabled",
+                "account-changed",
+                "lineage-changed",
+                "cursor-reset",
+                "unavailable"
+              ]
+            },
+            "message": {
+              "type": "text",
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ]
+        }
+      },
+      "required": [
+        "error"
+      ]
+    }
+  },
+  "negotiationRules": [
+    "Every request carries an authenticated credential outside the body. The server derives the account from it.",
+    "POST /sync/hello: the server picks the first release in its own preference order that the client offers and returns the features both sides list. With no common release it answers 426 with the refusal and ends any negotiated session for that credential.",
+    "POST /sync/history reads the same hello response with no features and leaves negotiated sessions intact.",
+    "POST /sync/push and /sync/pull carry the negotiated release, account binding and lineage. Without a negotiated session they answer 426 with an update-required error.",
+    "Push results keep submission order. A pull page lists each record once, in ascending revision, and its cursor equals the last listed revision.",
+    "Other failures answer with the error response and a 4xx or 5xx status."
+  ]
+}

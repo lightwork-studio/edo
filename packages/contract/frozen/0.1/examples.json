@@ -1,0 +1,728 @@
+{
+  "helloRequest": {
+    "releases": [
+      "0.1"
+    ],
+    "features": [
+      "write-records"
+    ]
+  },
+  "helloResponse": {
+    "release": "0.1",
+    "features": [
+      "write-records"
+    ],
+    "accountBinding": "synthetic-account-1",
+    "lineage": "synthetic-history-1",
+    "revision": 12,
+    "restoredFrom": {
+      "lineage": "synthetic-history-0",
+      "revision": 8
+    }
+  },
+  "refusal": {
+    "status": "update-required",
+    "supportedReleases": [
+      "0.1"
+    ]
+  },
+  "pushRequest": {
+    "accountBinding": "synthetic-account-1",
+    "release": "0.1",
+    "lineage": "synthetic-history-1",
+    "submissions": [
+      {
+        "op": "put",
+        "submissionId": "submission-1",
+        "kind": "meal",
+        "id": "meal-1",
+        "baseRevision": null,
+        "content": {
+          "id": "meal-1",
+          "localDay": "2026-11-27",
+          "occurredAt": 1795764600000,
+          "utcOffsetMinutes": 60,
+          "items": [
+            {
+              "id": "meal-1-item-1",
+              "food": {
+                "id": {
+                  "provider": "bls",
+                  "sourceId": "F110100"
+                },
+                "name": "Apfel, roh",
+                "release": "bls-4.0",
+                "preparation": "raw",
+                "nutrition": {
+                  "basis": "per-100-g",
+                  "nutrients": {
+                    "kcal": 54,
+                    "proteinG": 1.2,
+                    "availableCarbohydratesG": 14,
+                    "fatG": 0.3,
+                    "fiberG": 2.4
+                  }
+                }
+              },
+              "portion": {
+                "amount": 150,
+                "unit": "g"
+              },
+              "nutrients": {
+                "kcal": 81,
+                "proteinG": 1.8,
+                "availableCarbohydratesG": 21,
+                "fatG": 0.45,
+                "fiberG": 3.6
+              }
+            }
+          ]
+        }
+      },
+      {
+        "op": "put",
+        "submissionId": "submission-2",
+        "kind": "custom-food",
+        "id": "food-1",
+        "baseRevision": null,
+        "content": {
+          "id": {
+            "provider": "local",
+            "sourceId": "food-1"
+          },
+          "name": "Overnight oats",
+          "release": null,
+          "preparation": "prepared",
+          "nutrition": {
+            "basis": "per-portion",
+            "nutrients": {
+              "kcal": 320,
+              "proteinG": 14,
+              "availableCarbohydratesG": 44,
+              "fatG": 9,
+              "fiberG": null
+            },
+            "portionSize": {
+              "amount": 250,
+              "unit": "g"
+            }
+          }
+        }
+      },
+      {
+        "op": "put",
+        "submissionId": "submission-3",
+        "kind": "recipe",
+        "id": "recipe-1",
+        "baseRevision": null,
+        "content": {
+          "id": "recipe-1",
+          "name": "Apple compote",
+          "ingredients": [
+            {
+              "id": "recipe-1-item-1",
+              "food": {
+                "id": {
+                  "provider": "bls",
+                  "sourceId": "F110100"
+                },
+                "name": "Apfel, roh",
+                "release": "bls-4.0",
+                "preparation": "raw",
+                "nutrition": {
+                  "basis": "per-100-g",
+                  "nutrients": {
+                    "kcal": 54,
+                    "proteinG": 1.2,
+                    "availableCarbohydratesG": 14,
+                    "fatG": 0.3,
+                    "fiberG": 2.4
+                  }
+                }
+              },
+              "portion": {
+                "amount": 500,
+                "unit": "g"
+              },
+              "nutrients": {
+                "kcal": 270,
+                "proteinG": 6,
+                "availableCarbohydratesG": 70,
+                "fatG": 1.5,
+                "fiberG": 12
+              }
+            }
+          ],
+          "servings": 4,
+          "cookedWeightG": 420
+        }
+      },
+      {
+        "op": "put",
+        "submissionId": "submission-4",
+        "kind": "meal-template",
+        "id": "template-1",
+        "baseRevision": null,
+        "content": {
+          "id": "template-1",
+          "name": "Snack",
+          "items": [
+            {
+              "id": "template-1-item-1",
+              "food": {
+                "id": {
+                  "provider": "bls",
+                  "sourceId": "F110100"
+                },
+                "name": "Apfel, roh",
+                "release": "bls-4.0",
+                "preparation": "raw",
+                "nutrition": {
+                  "basis": "per-100-g",
+                  "nutrients": {
+                    "kcal": 54,
+                    "proteinG": 1.2,
+                    "availableCarbohydratesG": 14,
+                    "fatG": 0.3,
+                    "fiberG": 2.4
+                  }
+                }
+              },
+              "portion": {
+                "amount": 120,
+                "unit": "g"
+              },
+              "nutrients": {
+                "kcal": 64.8,
+                "proteinG": 1.44,
+                "availableCarbohydratesG": 16.8,
+                "fatG": 0.36,
+                "fiberG": 2.88
+              }
+            }
+          ]
+        }
+      },
+      {
+        "op": "put",
+        "submissionId": "submission-5",
+        "kind": "favorite",
+        "id": "[\"bls\",\"F110100\"]",
+        "baseRevision": null,
+        "content": {
+          "provider": "bls",
+          "sourceId": "F110100"
+        }
+      },
+      {
+        "op": "put",
+        "submissionId": "submission-6",
+        "kind": "weigh-in",
+        "id": "weight-1",
+        "baseRevision": null,
+        "content": {
+          "id": "weight-1",
+          "localDay": "2026-11-27",
+          "occurredAt": 1795764600000,
+          "kg": 74.25
+        }
+      },
+      {
+        "op": "put",
+        "submissionId": "submission-7",
+        "kind": "nutrition-target",
+        "id": "target-1",
+        "baseRevision": null,
+        "content": {
+          "id": "target-1",
+          "effectiveDay": "2026-11-27",
+          "configuredAt": 1795764600000,
+          "mode": "manual",
+          "target": {
+            "kcal": 2200,
+            "proteinG": 150,
+            "fatG": 70,
+            "availableCarbohydratesG": 242.5
+          }
+        }
+      },
+      {
+        "op": "put",
+        "submissionId": "submission-edit",
+        "kind": "weigh-in",
+        "id": "weight-1",
+        "baseRevision": 6,
+        "content": {
+          "id": "weight-1",
+          "localDay": "2026-11-27",
+          "occurredAt": 1795764600000,
+          "kg": 74.5
+        }
+      },
+      {
+        "op": "delete",
+        "submissionId": "submission-delete",
+        "kind": "meal-template",
+        "id": "template-1",
+        "baseRevision": 4
+      }
+    ]
+  },
+  "pushResponse": {
+    "accountBinding": "synthetic-account-1",
+    "release": "0.1",
+    "lineage": "synthetic-history-1",
+    "results": [
+      {
+        "status": "accepted",
+        "submissionId": "submission-1",
+        "revision": 1
+      },
+      {
+        "status": "accepted",
+        "submissionId": "submission-2",
+        "revision": 2
+      },
+      {
+        "status": "accepted",
+        "submissionId": "submission-3",
+        "revision": 3
+      },
+      {
+        "status": "accepted",
+        "submissionId": "submission-4",
+        "revision": 4
+      },
+      {
+        "status": "accepted",
+        "submissionId": "submission-5",
+        "revision": 5
+      },
+      {
+        "status": "accepted",
+        "submissionId": "submission-6",
+        "revision": 6
+      },
+      {
+        "status": "accepted",
+        "submissionId": "submission-7",
+        "revision": 7
+      },
+      {
+        "status": "accepted",
+        "submissionId": "submission-edit",
+        "revision": 8
+      },
+      {
+        "status": "accepted",
+        "submissionId": "submission-delete",
+        "revision": 9
+      }
+    ]
+  },
+  "rejectedRequest": {
+    "accountBinding": "synthetic-account-1",
+    "release": "0.1",
+    "lineage": "synthetic-history-1",
+    "submissions": [
+      {
+        "op": "put",
+        "submissionId": "submission-stale",
+        "kind": "weigh-in",
+        "id": "weight-1",
+        "baseRevision": 3,
+        "content": {
+          "id": "weight-1",
+          "localDay": "2026-11-27",
+          "occurredAt": 1795764600000,
+          "kg": 75
+        }
+      },
+      {
+        "op": "put",
+        "submissionId": "submission-after-delete",
+        "kind": "meal",
+        "id": "meal-2",
+        "baseRevision": 4,
+        "content": {
+          "id": "meal-2",
+          "localDay": "2026-11-27",
+          "occurredAt": 1795764600000,
+          "utcOffsetMinutes": 60,
+          "items": [
+            {
+              "id": "meal-1-item-1",
+              "food": {
+                "id": {
+                  "provider": "bls",
+                  "sourceId": "F110100"
+                },
+                "name": "Apfel, roh",
+                "release": "bls-4.0",
+                "preparation": "raw",
+                "nutrition": {
+                  "basis": "per-100-g",
+                  "nutrients": {
+                    "kcal": 54,
+                    "proteinG": 1.2,
+                    "availableCarbohydratesG": 14,
+                    "fatG": 0.3,
+                    "fiberG": 2.4
+                  }
+                }
+              },
+              "portion": {
+                "amount": 150,
+                "unit": "g"
+              },
+              "nutrients": {
+                "kcal": 81,
+                "proteinG": 1.8,
+                "availableCarbohydratesG": 21,
+                "fatG": 0.45,
+                "fiberG": 3.6
+              }
+            }
+          ]
+        }
+      },
+      {
+        "op": "put",
+        "submissionId": "submission-invalid",
+        "kind": "weigh-in",
+        "id": "weight-2",
+        "baseRevision": null,
+        "content": {
+          "id": "weight-2",
+          "localDay": "2026-11-27",
+          "occurredAt": 1795764600000,
+          "kg": -1
+        }
+      },
+      {
+        "op": "put",
+        "submissionId": "submission-busy",
+        "kind": "weigh-in",
+        "id": "weight-3",
+        "baseRevision": null,
+        "content": {
+          "id": "weight-3",
+          "localDay": "2026-11-27",
+          "occurredAt": 1795764600000,
+          "kg": 74.25
+        }
+      }
+    ]
+  },
+  "rejectedResponse": {
+    "accountBinding": "synthetic-account-1",
+    "release": "0.1",
+    "lineage": "synthetic-history-1",
+    "results": [
+      {
+        "status": "conflict",
+        "submissionId": "submission-stale",
+        "reason": "stale",
+        "current": {
+          "state": "live",
+          "kind": "weigh-in",
+          "id": "weight-1",
+          "revision": 9,
+          "content": {
+            "id": "weight-1",
+            "localDay": "2026-11-27",
+            "occurredAt": 1795764600000,
+            "kg": 74.75
+          }
+        }
+      },
+      {
+        "status": "conflict",
+        "submissionId": "submission-after-delete",
+        "reason": "deleted",
+        "current": {
+          "state": "deleted",
+          "kind": "meal",
+          "id": "meal-2",
+          "revision": 10
+        }
+      },
+      {
+        "status": "rejected",
+        "submissionId": "submission-invalid",
+        "code": "invalid-content",
+        "message": "Invalid weigh-in.kg"
+      },
+      {
+        "status": "retryable",
+        "submissionId": "submission-busy",
+        "reason": "temporarily-unavailable"
+      }
+    ]
+  },
+  "pullRequest": {
+    "accountBinding": "synthetic-account-1",
+    "release": "0.1",
+    "lineage": "synthetic-history-1",
+    "cursor": 0,
+    "limit": 500
+  },
+  "pullResponse": {
+    "accountBinding": "synthetic-account-1",
+    "release": "0.1",
+    "lineage": "synthetic-history-1",
+    "changes": [
+      {
+        "state": "live",
+        "kind": "meal",
+        "id": "meal-1",
+        "revision": 1,
+        "content": {
+          "id": "meal-1",
+          "localDay": "2026-11-27",
+          "occurredAt": 1795764600000,
+          "utcOffsetMinutes": 60,
+          "items": [
+            {
+              "id": "meal-1-item-1",
+              "food": {
+                "id": {
+                  "provider": "bls",
+                  "sourceId": "F110100"
+                },
+                "name": "Apfel, roh",
+                "release": "bls-4.0",
+                "preparation": "raw",
+                "nutrition": {
+                  "basis": "per-100-g",
+                  "nutrients": {
+                    "kcal": 54,
+                    "proteinG": 1.2,
+                    "availableCarbohydratesG": 14,
+                    "fatG": 0.3,
+                    "fiberG": 2.4
+                  }
+                }
+              },
+              "portion": {
+                "amount": 150,
+                "unit": "g"
+              },
+              "nutrients": {
+                "kcal": 81,
+                "proteinG": 1.8,
+                "availableCarbohydratesG": 21,
+                "fatG": 0.45,
+                "fiberG": 3.6
+              }
+            }
+          ]
+        }
+      },
+      {
+        "state": "live",
+        "kind": "custom-food",
+        "id": "food-1",
+        "revision": 2,
+        "content": {
+          "id": {
+            "provider": "local",
+            "sourceId": "food-1"
+          },
+          "name": "Overnight oats",
+          "release": null,
+          "preparation": "prepared",
+          "nutrition": {
+            "basis": "per-portion",
+            "nutrients": {
+              "kcal": 320,
+              "proteinG": 14,
+              "availableCarbohydratesG": 44,
+              "fatG": 9,
+              "fiberG": null
+            },
+            "portionSize": {
+              "amount": 250,
+              "unit": "g"
+            }
+          }
+        }
+      },
+      {
+        "state": "live",
+        "kind": "recipe",
+        "id": "recipe-1",
+        "revision": 3,
+        "content": {
+          "id": "recipe-1",
+          "name": "Apple compote",
+          "ingredients": [
+            {
+              "id": "recipe-1-item-1",
+              "food": {
+                "id": {
+                  "provider": "bls",
+                  "sourceId": "F110100"
+                },
+                "name": "Apfel, roh",
+                "release": "bls-4.0",
+                "preparation": "raw",
+                "nutrition": {
+                  "basis": "per-100-g",
+                  "nutrients": {
+                    "kcal": 54,
+                    "proteinG": 1.2,
+                    "availableCarbohydratesG": 14,
+                    "fatG": 0.3,
+                    "fiberG": 2.4
+                  }
+                }
+              },
+              "portion": {
+                "amount": 500,
+                "unit": "g"
+              },
+              "nutrients": {
+                "kcal": 270,
+                "proteinG": 6,
+                "availableCarbohydratesG": 70,
+                "fatG": 1.5,
+                "fiberG": 12
+              }
+            }
+          ],
+          "servings": 4,
+          "cookedWeightG": 420
+        }
+      },
+      {
+        "state": "live",
+        "kind": "meal-template",
+        "id": "template-1",
+        "revision": 4,
+        "content": {
+          "id": "template-1",
+          "name": "Snack",
+          "items": [
+            {
+              "id": "template-1-item-1",
+              "food": {
+                "id": {
+                  "provider": "bls",
+                  "sourceId": "F110100"
+                },
+                "name": "Apfel, roh",
+                "release": "bls-4.0",
+                "preparation": "raw",
+                "nutrition": {
+                  "basis": "per-100-g",
+                  "nutrients": {
+                    "kcal": 54,
+                    "proteinG": 1.2,
+                    "availableCarbohydratesG": 14,
+                    "fatG": 0.3,
+                    "fiberG": 2.4
+                  }
+                }
+              },
+              "portion": {
+                "amount": 120,
+                "unit": "g"
+              },
+              "nutrients": {
+                "kcal": 64.8,
+                "proteinG": 1.44,
+                "availableCarbohydratesG": 16.8,
+                "fatG": 0.36,
+                "fiberG": 2.88
+              }
+            }
+          ]
+        }
+      },
+      {
+        "state": "live",
+        "kind": "favorite",
+        "id": "[\"bls\",\"F110100\"]",
+        "revision": 5,
+        "content": {
+          "provider": "bls",
+          "sourceId": "F110100"
+        }
+      },
+      {
+        "state": "live",
+        "kind": "weigh-in",
+        "id": "weight-1",
+        "revision": 6,
+        "content": {
+          "id": "weight-1",
+          "localDay": "2026-11-27",
+          "occurredAt": 1795764600000,
+          "kg": 74.25
+        }
+      },
+      {
+        "state": "live",
+        "kind": "nutrition-target",
+        "id": "target-1",
+        "revision": 7,
+        "content": {
+          "id": "target-1",
+          "effectiveDay": "2026-11-27",
+          "configuredAt": 1795764600000,
+          "mode": "manual",
+          "target": {
+            "kcal": 2200,
+            "proteinG": 150,
+            "fatG": 70,
+            "availableCarbohydratesG": 242.5
+          }
+        }
+      },
+      {
+        "state": "deleted",
+        "kind": "meal",
+        "id": "meal-2",
+        "revision": 10
+      },
+      {
+        "state": "unavailable",
+        "kind": "recipe",
+        "id": "recipe-2",
+        "revision": 11
+      },
+      {
+        "state": "live",
+        "kind": "later-kind",
+        "id": "later-1",
+        "revision": 12,
+        "content": {
+          "note": "kept by older peers"
+        }
+      }
+    ],
+    "cursor": 12,
+    "hasMore": false
+  },
+  "errors": [
+    {
+      "error": {
+        "code": "update-required",
+        "message": "Connect again before syncing records"
+      }
+    },
+    {
+      "error": {
+        "code": "cursor-reset",
+        "message": "The pull cursor is beyond the account revision"
+      }
+    },
+    {
+      "error": {
+        "code": "account-changed",
+        "message": "The message belongs to a different account"
+      }
+    }
+  ]
+}

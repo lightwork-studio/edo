@@ -123,7 +123,7 @@ async function serve(server: Profile) {
   };
 }
 
-describe("app client and HTTP server release matrix", () => {
+describe("negotiation fixtures with the app client and HTTP server", () => {
   test.each(matrix)("%s client with %s server", async (client, server, expected, compatible) => {
     await using endpoint = await serve(server);
     using device = diary();
