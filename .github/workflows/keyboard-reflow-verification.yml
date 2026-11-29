@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          fetch-depth: 3
+          fetch-depth: 8
       - name: Record the integrated source under test
         run: |
           expected=8973f33eb1440026094172da515c759731dac553
