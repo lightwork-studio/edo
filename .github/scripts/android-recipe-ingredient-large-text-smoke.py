@@ -53,7 +53,7 @@ def find(expected, fragments=False, widget=None, resource=None, timeout=55):
 
 def tap(label, fragments=False, widget=None, resource=None):
     node = find(label, fragments=fragments, widget=widget, resource=resource)
-    left, top, right, bottom = map(int, re.findall(r"\d+", node.attrib["bounds"]))
+    left, top, right, bottom = rectangle(node)
     if right <= left or bottom <= top:
         raise AssertionError(f"Cannot tap empty bounds {node.attrib['bounds']}")
     adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
@@ -75,7 +75,11 @@ def capture(name):
 
 
 def rectangle(node):
-    return tuple(map(int, re.findall(r"d+", node.attrib["bounds"])))
+    bounds = node.get("bounds", "")
+    coordinates = tuple(map(int, re.findall(r"-?[0-9]+", bounds)))
+    if len(coordinates) != 4:
+        raise AssertionError(f"Cannot read UI bounds {bounds!r}")
+    return coordinates
 
 
 def visible(expected, *, widget=None):
