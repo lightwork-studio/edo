@@ -10,7 +10,30 @@ export async function openLocalPackagedCache() {
     Paths.cache.uri,
   );
   try {
-    return { cache: openPackagedFoodCache(connectionFor(db)), close: () => db.closeAsync() };
+    const cache = openPackagedFoodCache(connectionFor(db));
+    const products = [
+      { sourceId: "fixture-cache-apfelkorn", barcode: "034000470693", name: "Fixture Apfelkorn drink", kcal: 41 },
+      { sourceId: "fixture-cache-tomato-juice", barcode: "3017620422003", name: "Fixture Tomato juice", kcal: 20 },
+    ] as const;
+    cache.save(products.map(({ sourceId, barcode, name, kcal }) => ({
+      id: { provider: "open-food-facts", sourceId }, barcode, name, alternateName: null,
+      release: "native-cache-query-fixture", preparation: "as-sold",
+      nutrition: {
+        basis: "per-100-ml",
+        nutrients: { kcal, proteinG: 0, availableCarbohydratesG: 0, fatG: 0, fiberG: 0 },
+      },
+    })), Date.now(), products.map(({ sourceId }) => sourceId));
+    const oncePerQuery = new Set(["apfelkorn", "tomato juice"]);
+    return {
+      cache: {
+        ...cache,
+        search(query: string, accessedAt: number) {
+          if (oncePerQuery.delete(query.trim().toLowerCase())) throw new Error("Synthetic SQLite name query failure");
+          return cache.search(query, accessedAt);
+        },
+      },
+      close: () => db.closeAsync(),
+    };
   } catch (error) {
     await db.closeAsync();
     throw error;
