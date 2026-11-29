@@ -8,6 +8,7 @@ import type { DiaryMeal } from "@edo/storage";
 import { type ReactNode, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { BarcodeShortcut } from "./barcode-shortcut";
+import { diaryWeekDayPresentation, type WeekDay } from "./diary-calendar";
 import { DiaryDatePicker } from "./diary-date-picker";
 import {
   calendarDate,
@@ -31,12 +32,6 @@ import {
   styles,
   TargetRing,
 } from "./ui";
-
-export type WeekDay = {
-  day: string;
-  kcal: number | null;
-  target: DailyNutritionTarget | null;
-};
 
 const weekdayColumns = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
 
@@ -141,20 +136,18 @@ export function TodayScreen({
                 const date = calendarDate(entry.day);
                 const progress = nutritionTargetProgress(entry.kcal, entry.target?.kcal ?? null);
                 const color = selected || isToday ? colors.accent : colors.muted;
-                const logged = entry.kcal === null ? null : roundEnergyKcal(entry.kcal);
-                const goal = entry.target ? roundEnergyKcal(entry.target.kcal) : null;
-                const kcal = logged === null ? null : displayNumber(logged, locale, 0);
-                const excess =
-                  logged !== null && goal !== null && logged > goal
-                    ? displayNumber(logged - goal, locale, 0)
-                    : null;
-                const dayLabel = showDay(entry.day, locale, today);
-                const energyLabel = kcal === null ? t.unavailable : `${kcal} kcal`;
+                const { accessibilityLabel, caption, excess } = diaryWeekDayPresentation(
+                  entry,
+                  today,
+                  lastDay,
+                  locale,
+                  t,
+                );
                 return (
                   <Pressable
                     key={entry.day}
                     accessibilityRole="button"
-                    accessibilityLabel={`${dayLabel}, ${energyLabel}${excess ? `, ${t.caloriesOverTarget(excess)}` : ""}`}
+                    accessibilityLabel={accessibilityLabel}
                     accessibilityState={{ selected, disabled: unavailable }}
                     disabled={unavailable}
                     onPress={() => onDay(entry.day)}
@@ -181,13 +174,7 @@ export function TodayScreen({
                       numberOfLines={1}
                       adjustsFontSizeToFit
                     >
-                      {unavailable
-                        ? " "
-                        : excess
-                          ? `+${excess}`
-                          : isToday
-                            ? t.today.toLocaleLowerCase(locale)
-                            : (kcal ?? "—")}
+                      {caption}
                     </Text>
                   </Pressable>
                 );
