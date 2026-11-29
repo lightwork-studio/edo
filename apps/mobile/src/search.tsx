@@ -90,8 +90,19 @@ export function SearchScreen({
 }) {
   const [credit, setCredit] = useState(false);
   const [focused, setFocused] = useState(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
+  useEffect(() => {
+    const show = Keyboard.addListener("keyboardDidShow", () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener("keyboardDidHide", () => setKeyboardVisible(false));
+    setKeyboardVisible(Keyboard.isVisible());
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
   const { width, fontScale } = useWindowDimensions();
   const largeText = stackSearchContent(width, fontScale);
+  const compactControls = largeText && keyboardVisible;
   // Leave enough room for the longest localized word alongside the icon.
   const stackFoodActions = width < Math.max(304, 296 * fontScale);
   const actionStyle = [local.createAction, !stackFoodActions && local.sideAction];
@@ -102,6 +113,46 @@ export function SearchScreen({
     { id: "custom", label: t.myFoods },
     { id: "recipes", label: t.recipes },
   ];
+  const scopeControls = (
+    <View
+      accessibilityRole="tablist"
+      style={[local.scopes, compactControls && local.singleRowControls]}
+    >
+      {scopes.map(({ id, label }) => (
+        <Pressable
+          key={id}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: scope === id }}
+          onPress={() => {
+            setCredit(false);
+            onScopeChange(id);
+          }}
+          style={[local.scope, scope === id && local.selectedScope]}
+        >
+          <Text style={[local.actionLabel, scope === id && local.selectedLabel]}>{label}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+  const sourceActions = (
+    <View style={[local.links, compactControls && local.singleRowControls]}>
+      <Pressable accessibilityRole="button" style={styles.action} onPress={onMyFoods}>
+        <Text style={styles.actionText}>{t.searchManageLibrary}</Text>
+      </Pressable>
+      <Pressable
+        accessibilityLabel={credit ? t.closeSource : t.source}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: credit }}
+        onPress={() => {
+          Keyboard.dismiss();
+          setCredit(!credit);
+        }}
+        style={styles.action}
+      >
+        <Text style={styles.actionText}>{t.source}</Text>
+      </Pressable>
+    </View>
+  );
   const matchRecent = scope === "recent" ? matchLibraryName(query, locale) : undefined;
   const saved =
     scope === "custom"
@@ -230,39 +281,22 @@ export function SearchScreen({
           </View>
           <BarcodeShortcut label={t.scanBarcode} onPress={onBarcode} />
         </View>
-        <View accessibilityRole="tablist" style={local.scopes}>
-          {scopes.map(({ id, label }) => (
-            <Pressable
-              key={id}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: scope === id }}
-              onPress={() => {
-                setCredit(false);
-                onScopeChange(id);
-              }}
-              style={[local.scope, scope === id && local.selectedScope]}
-            >
-              <Text style={[local.actionLabel, scope === id && local.selectedLabel]}>{label}</Text>
-            </Pressable>
-          ))}
-        </View>
-        <View style={local.links}>
-          <Pressable accessibilityRole="button" style={styles.action} onPress={onMyFoods}>
-            <Text style={styles.actionText}>{t.searchManageLibrary}</Text>
-          </Pressable>
-          <Pressable
-            accessibilityLabel={credit ? t.closeSource : t.source}
-            accessibilityRole="button"
-            accessibilityState={{ expanded: credit }}
-            onPress={() => {
-              Keyboard.dismiss();
-              setCredit(!credit);
-            }}
-            style={styles.action}
+        {compactControls ? (
+          <ScrollView
+            horizontal
+            keyboardShouldPersistTaps="handled"
+            style={local.compactControls}
+            contentContainerStyle={local.compactControlContent}
           >
-            <Text style={styles.actionText}>{t.source}</Text>
-          </Pressable>
-        </View>
+            {scopeControls}
+            {sourceActions}
+          </ScrollView>
+        ) : (
+          <>
+            {scopeControls}
+            {sourceActions}
+          </>
+        )}
       </View>
       {credit ? (
         <ScrollView style={styles.stretch} contentContainerStyle={local.results}>
@@ -481,6 +515,7 @@ function FoodResults({
   ].filter(({ data }) => data.length > 0);
   return (
     <SectionList
+      testID="edo-add-food-results"
       sections={sections}
       keyExtractor={(food) => foodKey(food.id)}
       keyboardShouldPersistTaps="handled"
@@ -607,6 +642,9 @@ const local = StyleSheet.create({
     borderColor: colors.border,
   },
   scopes: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  compactControls: { flexGrow: 0, flexShrink: 0 },
+  compactControlContent: { alignItems: "center", gap: 8 },
+  singleRowControls: { flexWrap: "nowrap" },
   selectedScope: { backgroundColor: colors.text, borderColor: colors.text },
   selectedLabel: { color: colors.background },
   actionLabel: { ...fontFace("600"), color: colors.text, fontSize: 14 },
