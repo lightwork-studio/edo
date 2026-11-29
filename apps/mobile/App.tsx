@@ -51,6 +51,7 @@ import { CustomFoodScreen } from "./src/custom-food-screen";
 import { diaryWeekDates } from "./src/diary-calendar";
 import {
   addDays,
+  currentDayEntryTime,
   diaryDayLimit,
   type EntryTime,
   entryTime,
@@ -641,8 +642,10 @@ function DiaryApp({
         onRepeatMeal={
           canRepeatMeal
             ? () => {
+                const current = currentDayEntryTime(day, new Date());
+                if (!current) return;
                 setFeedback(null);
-                setRoute({ ...entryTime(day, new Date()), kind: "repeat-meal" });
+                setRoute({ ...current, kind: "repeat-meal" });
               }
             : undefined
         }
