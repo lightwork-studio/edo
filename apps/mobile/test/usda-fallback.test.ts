@@ -116,6 +116,8 @@ test("limits explicit raw fish to the source row that confirms raw preparation",
   expect(frozen.map(({ id, preparation }) => [id.sourceId, preparation])).toEqual([
     ["2747658", "unknown"],
   ]);
+  expect(usdaAfterConfirmedMiss("raw mahi mahi", "en", empty)).toEqual(raw);
+  expect(usdaAfterConfirmedMiss("mahi mahi frozen", "en", empty)).toEqual(frozen);
   expect(usdaAfterConfirmedMiss("Goldmakrele gegart", "de", empty)[0]?.preparation).toBe("cooked");
   expect(usdaAfterConfirmedMiss("hirse roh", "de", empty)).toEqual([]);
   expect(usdaAfterConfirmedMiss("Vollkornhirse", "de", empty)[0]?.preparation).toBe("unknown");

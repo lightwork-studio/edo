@@ -363,6 +363,7 @@ export function SearchScreen({
         </>
       ) : (catalog && catalog !== "error") || packagedCache ? (
         <Results
+          key={`${language}:${query.trim()}`}
           db={catalog === "error" ? null : catalog}
           packagedCache={packagedCache}
           t={t}
