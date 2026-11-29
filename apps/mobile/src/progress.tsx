@@ -166,6 +166,9 @@ export function ProgressScreen({
   const [, retry] = useState(0);
   const { width, fontScale } = useWindowDimensions();
   const compact = width < 390 && fontScale > 1.2;
+  const macroLabelWidth = Math.ceil(106 * Math.max(1, fontScale));
+  // The scroll content and the card each have 16 points of padding on both sides.
+  const compactMacros = width - 64 < 3 * macroLabelWidth + 2 * dayGap;
   const dayWidth = Math.ceil(42 * Math.max(1, fontScale));
   const dayRing = Math.ceil(34 * Math.max(1, fontScale));
   const summary = loadProgress(diary, today, range);
@@ -396,7 +399,7 @@ export function ProgressScreen({
                 action={{ label: t.retry, onPress: () => retry((value) => value + 1) }}
               />
             )}
-            <View style={local.days}>
+            <View style={compactMacros ? local.macroList : local.days}>
               {macros.map(({ label, nutrient, color }) => {
                 const value = summary.averageMacros[nutrient];
                 const goal = summary.averageTargets[nutrient];
@@ -412,7 +415,7 @@ export function ProgressScreen({
                     key={nutrient}
                     accessible
                     accessibilityLabel={description.join(", ")}
-                    style={[local.day, styles.stretch]}
+                    style={compactMacros ? local.macroRow : [local.day, styles.stretch]}
                   >
                     <TargetRing size={60} color={color} fraction={progress?.fraction}>
                       <Text
@@ -423,12 +426,23 @@ export function ProgressScreen({
                         {value === null ? "—" : displayNumber(value, locale, 1)}
                       </Text>
                     </TargetRing>
-                    <Text style={local.macroLabel}>{t[label]}</Text>
-                    {(goal !== null || value !== null) && (
-                      <Text style={styles.meta}>
-                        {goal === null ? "g" : t.progressMacroGoal(displayNumber(goal, locale, 1))}
+                    <View
+                      style={[
+                        local.macroDetails,
+                        compactMacros && [local.macroRowDetails, { flexBasis: macroLabelWidth }],
+                      ]}
+                    >
+                      <Text style={[styles.body, !compactMacros && local.centered]}>
+                        {t[label]}
                       </Text>
-                    )}
+                      {(goal !== null || value !== null) && (
+                        <Text style={[styles.meta, !compactMacros && local.centered]}>
+                          {goal === null
+                            ? "g"
+                            : t.progressMacroGoal(displayNumber(goal, locale, 1))}
+                        </Text>
+                      )}
+                    </View>
                   </View>
                 );
               })}
@@ -526,7 +540,11 @@ const local = StyleSheet.create({
   },
   large: { fontSize: 34 },
   line: { position: "absolute", borderRadius: 1, backgroundColor: colors.accent, height: 2 },
-  macroLabel: { ...styles.body, textAlign: "center" },
+  centered: { textAlign: "center" },
+  macroList: { gap: 12 },
+  macroRow: { ...styles.row, flexWrap: "wrap" },
+  macroDetails: { alignItems: "center", gap: 6, maxWidth: "100%" },
+  macroRowDetails: { alignItems: "flex-start", flexGrow: 1, flexShrink: 1 },
   rangeRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   selected: { backgroundColor: colors.text },
   selectedText: { ...fontFace("700"), color: colors.background },
