@@ -92,6 +92,10 @@ def bounds(node):
     return tuple(map(int, re.findall(r"\d+", node.attrib["bounds"])))
 
 
+def keyboard_shown():
+    return bool(re.search(r"(?:mInputShown|mIsInputViewShown)=true", adb("shell", "dumpsys", "input_method")))
+
+
 warning = "Couldn’t load the packaged-food cache."
 adb("shell", "wm", "size", "780x1688")
 adb("shell", "wm", "density", "320")
@@ -130,17 +134,18 @@ start()
 assert_offline()
 tap("Neu")
 search("Lebensmittel suchen", "apfelkorn")
-ime = adb("shell", "dumpsys", "input_method")
-if not re.search(r"(?:mInputShown|mIsInputViewShown)=true", ime):
+if not keyboard_shown():
     raise AssertionError("Expected the software keyboard to remain visible during the narrow layout check")
-list_view = find("", widget="android.widget.ScrollView", timeout=15)
+list_view = find("", resource="edo-add-food-results", timeout=15)
 left, top, right, bottom = bounds(list_view)
-if right <= left or bottom <= top:
+if right <= left or bottom - top < 80:
     raise AssertionError(f"No scrollable result viewport above the keyboard: {list_view.attrib['bounds']}")
 capture("german-320dp-large-text-cache-error-keyboard")
-middle = str((left + right) // 2)
-adb("shell", "input", "swipe", middle, str(bottom - 2), middle, str(top + 2), "350")
+if keyboard_shown():
+    adb("shell", "input", "keyevent", "66")
+find("apfelkorn", widget="android.widget.EditText")
 tap("Erneut versuchen")
 find("Fixture Apfelkorn drink", fragments=True)
+find("apfelkorn", widget="android.widget.EditText")
 absence("Der Produktcache konnte nicht geladen werden.")
-print(f"German at 320 dp and 200% kept a {right-left}×{bottom-top} px scroll viewport while the keyboard was open.")
+print(f"German at 320 dp and 200% kept a {right-left}×{bottom-top} px results viewport while the keyboard was open. Retry retained the query and loaded the cached food after closing the keyboard.")
