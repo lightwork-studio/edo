@@ -4,6 +4,7 @@ import { openDiary, openPackagedFoodCache, type SqliteConnection } from "@edo/st
 import { expect, it } from "vitest";
 import { searchCachedPackagedFoods } from "../src/packaged-food-search.ts";
 import {
+  ingredientDeleteReveal,
   ingredientUnitChange,
   ingredientUnits,
   newRecipeIngredient,
@@ -22,6 +23,15 @@ const baseFood = {
     nutrients: { kcal: 40, proteinG: 2, availableCarbohydratesG: 6, fatG: 1, fiberG: null },
   },
 } satisfies Food;
+
+it("reveals deletion only after a deliberate horizontal swipe and closes on the reverse gesture", () => {
+  expect(ingredientDeleteReveal(false, -80, 12)).toBe(true);
+  expect(ingredientDeleteReveal(false, -39, 0)).toBe(false);
+  expect(ingredientDeleteReveal(false, -70, 60)).toBe(false);
+  expect(ingredientDeleteReveal(true, 70, 5)).toBe(false);
+  expect(ingredientDeleteReveal(true, 0, 100)).toBe(true);
+  expect(ingredientDeleteReveal(true, Number.NaN, 0)).toBe(true);
+});
 
 it("edits a captured ingredient by its stable ID after its source is changed or removed", () => {
   const source = structuredClone(baseFood);
