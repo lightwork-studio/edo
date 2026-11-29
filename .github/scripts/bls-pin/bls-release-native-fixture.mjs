@@ -61,7 +61,7 @@ if (command === "prepare") {
   const previous = makeRelease("reviewed", "Fixture pinned banana", 81);
   const next = makeRelease("next", "Fixture newer banana", 87);
   writeFileSync(stateFile, JSON.stringify({ previous, next }));
-  console.log("EXPO_PUBLIC_EDO_BLS_PREVIEW_ORIGIN=https://localhost:" + port);
+  console.log("EXPO_PUBLIC_EDO_BLS_PREVIEW_ORIGIN=https://127.0.0.1:" + port);
   console.log("EXPO_PUBLIC_EDO_BLS_PREVIEW_SHA256=" + previous.artifactDigest);
   console.log("EXPO_PUBLIC_EDO_BLS_PREVIEW_MANIFEST_SHA256=" + previous.manifestDigest);
 } else {

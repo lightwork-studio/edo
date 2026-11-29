@@ -3,7 +3,7 @@ import XCTest
 
 final class OfflineSmokeUITests: XCTestCase {
     private let app = XCUIApplication(bundleIdentifier: "studio.lightwork.edo")
-    private let https = URL(string: "https://localhost:39873")!
+    private let https = URL(string: "https://127.0.0.1:39873")!
     private let timeout: TimeInterval = 20
 
     func testUsesBundledThenPinnedBLSAcrossFailedUpdateAndOfflineReopen() {
@@ -119,18 +119,19 @@ final class OfflineSmokeUITests: XCTestCase {
     private func request(_ path: String, method: String = "GET") -> (status: Int, data: Data)? {
         var req = URLRequest(
             url: URL(string: path, relativeTo: https)!,
-            cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3
+            cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12
         )
         req.httpMethod = method
-        let taskFinished = DispatchSemaphore(value: 0)
+        let taskFinished = XCTestExpectation(description: "Local fixture request finished")
         var result: (Int, Data)?
-        URLSession.shared.dataTask(with: req) { data, response, _ in
+        URLSession.shared.dataTask(with: req) { data, response, error in
             if let data, let response = response as? HTTPURLResponse {
                 result = (response.statusCode, data)
             }
-            taskFinished.signal()
+            if let error { print("Fixture request failed: \(error.localizedDescription)") }
+            taskFinished.fulfill()
         }.resume()
-        guard taskFinished.wait(timeout: .now() + 4) == .success else { return nil }
+        guard XCTWaiter.wait(for: [taskFinished], timeout: 13) == .completed else { return nil }
         return result
     }
 }

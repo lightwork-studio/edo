@@ -55,7 +55,7 @@ jobs:
           basicConstraints=critical,CA:FALSE
           keyUsage=critical,digitalSignature,keyEncipherment
           extendedKeyUsage=serverAuth
-          subjectAltName=DNS:localhost
+          subjectAltName=IP:127.0.0.1,DNS:localhost
           EXT
           openssl x509 -req -in "$fixture/leaf.csr" -CA "$fixture/root.pem" \
             -CAkey "$fixture/root-key.pem" -CAcreateserial -days 1 \
@@ -107,7 +107,7 @@ jobs:
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT
           curl -fsS --max-time 2 --retry 5 --retry-connrefused --retry-delay 1 \
-            --cacert "$fixture/root.pem" "https://localhost:39873/health"
+            --cacert "$fixture/root.pem" "https://127.0.0.1:39873/health"
           test_files=("$products"/*.xctestrun)
           test "${#test_files[@]}" = 1
           test -f "${test_files[0]}"
