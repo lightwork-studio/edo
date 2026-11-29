@@ -615,9 +615,11 @@ function IngredientSearch({
           action={{ label: t.retry, onPress: onCatalogRetry }}
         />
       )}
-      {!refreshing && term !== "" && catalog !== "error" && bls === undefined && (
-        <Notice text={t.loading} pending />
-      )}
+      {!refreshing &&
+        term !== "" &&
+        ((catalog !== "error" && bls === undefined) || cached === undefined) && (
+          <Notice text={t.loading} pending />
+        )}
       {bls === null && (
         <Notice
           text={t.searchError}
