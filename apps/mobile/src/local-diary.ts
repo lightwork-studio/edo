@@ -1,7 +1,9 @@
+import { createDiaryItem, manualNutritionTarget } from "@edo/core";
 import { type OpenDiaryOptions, openDiary } from "@edo/storage";
 import { File } from "expo-file-system";
 import { moveAsync } from "expo-file-system/legacy";
 import { backupDatabaseAsync, deleteDatabaseAsync, openDatabaseAsync } from "expo-sqlite";
+import { addDays, localDay, mondayOf } from "./diary-view";
 import { connectionFor } from "./local-sqlite";
 
 const diaryName = "edo-diary.db";
@@ -64,6 +66,54 @@ async function openLocalDiaryConnection() {
   const db = await openDatabaseAsync(diaryName, { useNewConnection: true });
   try {
     const diary = await openDiary({ connection: connectionFor(db), backupBeforeMigration });
+    if (!diary.getMeal("week-a11y-current")) {
+      const today = localDay(new Date());
+      const previousMonday = addDays(mondayOf(today), -7);
+      const entries = [
+        { id: "week-a11y-known", day: previousMonday, kcal: 2080 },
+        { id: "week-a11y-excess", day: addDays(previousMonday, 1), kcal: 2150.5 },
+        { id: "week-a11y-zero", day: addDays(previousMonday, 3), kcal: 0 },
+        { id: "week-a11y-unknown", day: addDays(previousMonday, 4), kcal: null },
+        { id: "week-a11y-current", day: today, kcal: 1064 },
+      ];
+      diary.saveNutritionTarget({
+        id: "week-a11y-target",
+        effectiveDay: previousMonday,
+        configuredAt: Date.parse(`${previousMonday}T09:00:00Z`),
+        mode: "manual",
+        target: manualNutritionTarget({ kcal: 2150, proteinG: 150, fatG: 65 }),
+      });
+      for (const { id, day, kcal } of entries) {
+        const item = createDiaryItem(
+          `${id}-item`,
+          {
+            id: { provider: "local", sourceId: id },
+            release: "week-a11y-fixture",
+            name: "Week strip test item",
+            preparation: "unknown",
+            nutrition: {
+              basis: "per-portion",
+              nutrients: {
+                kcal,
+                proteinG: null,
+                availableCarbohydratesG: null,
+                fatG: null,
+                fiberG: null,
+              },
+            },
+          },
+          { amount: 1, unit: "portion" },
+        );
+        diary.saveMeal({
+          id,
+          localDay: day,
+          occurredAt: Date.parse(`${day}T12:00:00Z`),
+          items: [item],
+        });
+      }
+    } else {
+      console.info("EDO_WEEK_STRIP_EXISTING_DIARY");
+    }
     return {
       diary,
       newId() {
