@@ -63,6 +63,7 @@ import {
 import { FavoriteFoodList } from "./src/favorite-food-list";
 import { foodKey } from "./src/favorite-foods";
 import { FddbImportScreen } from "./src/fddb-import-screen";
+import { loadFiberGoal, saveFiberGoal } from "./src/fiber-preference";
 import { FoodDetail } from "./src/food-detail";
 import { matchLibraryName } from "./src/food-library";
 import { type HomeTab, HomeTabs } from "./src/home-tabs";
@@ -83,6 +84,7 @@ import { SearchScreen } from "./src/search";
 import { appLocale, type Language, strings } from "./src/strings";
 import { SyncBlockerNotice, SyncBlockerScreen } from "./src/sync-blocker-screen";
 import { syncBlockerNotice } from "./src/sync-blockers";
+import { saveTargetSettings } from "./src/targets-save";
 import { TargetsScreen } from "./src/targets-screen";
 import { TodayScreen } from "./src/today";
 import { DetailHeader, Notice, showDay, styles } from "./src/ui";
@@ -219,6 +221,7 @@ function DiaryApp({
   const [librarySort, setLibrarySort] = useState<FoodLibrarySort>("usage");
   const [savedWeightDay, setSavedWeightDay] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const [fiberGoal, setFiberGoal] = useState(loadFiberGoal);
   const [feedback, setFeedback] = useState<{
     day: string;
     kind: "saved" | "updated" | "loggedMealTemplateSaved";
@@ -560,6 +563,7 @@ function DiaryApp({
         week={week}
         meals={meals}
         target={selectedWeekDay?.target ?? null}
+        fiberGoal={fiberGoal}
         feedback={feedback?.day === day ? t[feedback.kind] : null}
         syncNotice={syncNotice}
         onDay={chooseDay}
@@ -622,6 +626,7 @@ function DiaryApp({
           locale={locale}
           t={t}
           range={progressRange}
+          fiberGoal={fiberGoal}
           savedDay={savedWeightDay}
           syncNotice={syncNotice}
           onRange={setProgressRange}
@@ -661,6 +666,7 @@ function DiaryApp({
         t={t}
         locale={locale}
         target={readTarget(diary, today)?.target ?? null}
+        fiberGoal={fiberGoal}
         onTargets={() => setRoute({ kind: "targets", returnTo: "profile" })}
         onDiaryFiles={() => setRoute({ kind: "archive", returnTo: "profile" })}
       />,
@@ -692,16 +698,25 @@ function DiaryApp({
         language={language}
         locale={locale}
         current={readTarget(diary, today)}
+        fiberGoal={fiberGoal}
         suggestedWeightKg={sevenDayWeightAverage(today, readWeights(diary, today, 7) ?? []).kg}
         onBack={goBack}
-        onSave={(mode, target) => {
-          const now = new Date();
-          diary.saveNutritionTarget({
-            id: connection.newId(),
-            effectiveDay: localDay(now),
-            configuredAt: now.getTime(),
-            mode,
-            target,
+        onSave={async (mode, target, nextFiberGoal) => {
+          await saveTargetSettings({ mode, target, fiberGoal: nextFiberGoal }, fiberGoal, {
+            async saveFiberGoal(goal) {
+              await saveFiberGoal(goal);
+              setFiberGoal(goal);
+            },
+            saveTarget(mode, target) {
+              const now = new Date();
+              diary.saveNutritionTarget({
+                id: connection.newId(),
+                effectiveDay: localDay(now),
+                configuredAt: now.getTime(),
+                mode,
+                target,
+              });
+            },
           });
           setRefresh((revision) => revision + 1);
           setRoute({ kind: route.returnTo });
@@ -1097,6 +1112,7 @@ function DiaryApp({
       date={date}
       food={food}
       day={target && inputs ? { ...inputs, target } : undefined}
+      fiberGoal={fiberGoal}
       favorite={
         route.kind === "add"
           ? favorites

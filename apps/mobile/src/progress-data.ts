@@ -14,6 +14,7 @@ import {
   localDay,
   totalNutrition,
 } from "./diary-view.ts";
+import { type FiberIntake, fiberIntake } from "./fiber.ts";
 
 export type ProgressRange = 7 | 30 | 90;
 
@@ -112,6 +113,13 @@ function measuredMean(values: readonly (number | null)[]): number | null {
   return mean;
 }
 
+/** Average the reported fiber per day. Any missing value makes the average a lower bound. */
+function averageFiber(days: readonly (FiberIntake | null)[]): FiberIntake | null {
+  const grams = measuredMean(days.map((day) => day?.grams ?? null));
+  if (grams === null) return null;
+  return { grams, unknown: days.reduce((count, day) => count + (day?.unknown ?? 0), 0) };
+}
+
 export function progressSummary(
   diary: Pick<DiaryStore, "listMeals"> &
     Pick<DiaryProgressStore, "listWeighIns" | "nutritionTargetAt">,
@@ -124,6 +132,9 @@ export function progressSummary(
     const meals = diary.listMeals(day);
     const hasMeals = meals.some((meal) => meal.items.length > 0);
     const nutrition = hasMeals ? totalNutrition(meals) : null;
+    const fiber = hasMeals
+      ? fiberIntake(meals.flatMap((meal) => meal.items.map((item) => item.nutrients)))
+      : null;
     const target = diary.nutritionTargetAt(day);
     const kcal = nutrition?.kcal ?? null;
     const targetKcal = target?.target.kcal ?? null;
@@ -131,7 +142,7 @@ export function progressSummary(
       day !== today && kcal !== null && targetKcal !== null
         ? Math.max(0, roundEnergyKcal(kcal) - roundEnergyKcal(targetKcal))
         : null;
-    return { day, nutrition, hasMeals, target, overTargetKcal };
+    return { day, nutrition, fiber, hasMeals, target, overTargetKcal };
   });
   const completed = days.filter((entry) => entry.day !== today && entry.hasMeals);
   const calorieChecks = completed.flatMap(({ overTargetKcal }) =>
@@ -163,6 +174,7 @@ export function progressSummary(
       availableCarbohydratesG: meanTarget("availableCarbohydratesG"),
       fatG: meanTarget("fatG"),
     },
+    averageFiber: averageFiber(completed.map((entry) => entry.fiber)),
     proteinTargetDays: proteinChecks.length,
     proteinHits: proteinChecks.filter(Boolean).length,
   };
