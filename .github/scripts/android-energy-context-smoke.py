@@ -133,7 +133,7 @@ assert_offline()
 tap("Neu")
 find("Heute noch 1.086 kcal")
 search("Lebensmittel suchen", "apfel")
-find("Apfel roh, BLS 4.0,", fragments=True)
+find("Apfelkorn, BLS 4.0,", fragments=True)
 capture("today-de-large-text-and-search")
 
 adb("shell", "am", "force-stop", APP)
