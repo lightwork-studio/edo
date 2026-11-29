@@ -524,6 +524,7 @@ function IngredientSearch({
   const words = copy[language];
   const [query, setQuery] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const [cacheAttempt, setCacheAttempt] = useState(0);
   const [blsResult, setBlsResult] = useState<{
     catalog: CatalogDatabase;
     query: string;
@@ -534,7 +535,8 @@ function IngredientSearch({
   const [cachedResult, setCachedResult] = useState<{
     cache: PackagedFoodCache;
     query: string;
-    foods: Food[];
+    attempt: number;
+    foods: Food[] | null;
   }>();
   const term = query.trim();
   useEffect(() => {
@@ -543,11 +545,12 @@ function IngredientSearch({
       setCachedResult({
         cache: packagedCache,
         query: term,
+        attempt: cacheAttempt,
         foods: searchCachedPackagedFoods(packagedCache, term),
       });
     }, 150);
     return () => clearTimeout(timer);
-  }, [packagedCache, term]);
+  }, [packagedCache, term, cacheAttempt]);
 
   useEffect(() => {
     if (!catalog || catalog === "error" || !term) return;
@@ -577,9 +580,13 @@ function IngredientSearch({
       ? blsResult.foods
       : undefined;
   const cached =
-    term && cachedResult?.cache === packagedCache && cachedResult.query === term
-      ? cachedResult.foods
-      : [];
+    !term || !packagedCache
+      ? []
+      : cachedResult?.cache === packagedCache &&
+          cachedResult.query === term &&
+          cachedResult.attempt === cacheAttempt
+        ? cachedResult.foods
+        : undefined;
 
   return (
     <View style={styles.card}>
@@ -599,10 +606,10 @@ function IngredientSearch({
       {refreshing && (
         <Notice text={t.loading} pending action={{ label: t.useCachedFood, onPress: onUseSaved }} />
       )}
-      {showPackagedLicense && cached.length > 0 && (
+      {showPackagedLicense && cached && cached.length > 0 && (
         <SourceLink uri={openFoodFactsLicenseUrl} title={t.openFoodFactsLicense} />
       )}
-      {[...matches, ...cached, ...(bls ?? [])].map((food) => (
+      {[...matches, ...(cached ?? []), ...(bls ?? [])].map((food) => (
         <Pressable
           key={`${food.id.provider}:${food.id.sourceId}`}
           accessibilityRole="button"
@@ -630,16 +637,24 @@ function IngredientSearch({
           action={{ label: t.retry, onPress: onCatalogRetry }}
         />
       )}
-      {!refreshing && term !== "" && catalog !== "error" && bls === undefined && (
-        <Notice text={t.loading} pending />
-      )}
+      {!refreshing &&
+        term !== "" &&
+        ((catalog !== "error" && bls === undefined) || cached === undefined) && (
+          <Notice text={t.loading} pending />
+        )}
       {bls === null && (
         <Notice
           text={t.searchError}
           action={{ label: t.retry, onPress: () => setAttempt((value) => value + 1) }}
         />
       )}
-      {term !== "" && matches.length === 0 && bls?.length === 0 && cached.length === 0 && (
+      {cached === null && (
+        <Notice
+          text={t.packagedCacheSearchError}
+          action={{ label: t.retry, onPress: () => setCacheAttempt((value) => value + 1) }}
+        />
+      )}
+      {term !== "" && matches.length === 0 && bls?.length === 0 && cached?.length === 0 && (
         <Text style={styles.meta}>{t.noResults}</Text>
       )}
     </View>

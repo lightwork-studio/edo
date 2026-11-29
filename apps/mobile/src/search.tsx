@@ -423,40 +423,46 @@ function Results({
   notices: ReactElement;
   footer: ReactElement;
 }) {
-  const [result, setResult] = useState<{
+  const [blsResult, setBlsResult] = useState<{
+    db: SQLiteDatabase;
     query: string;
     language: Language;
     attempt: number;
-    foods: Food[];
-    usedCache: PackagedFoodCache | null;
-    usedBls: SQLiteDatabase | null;
-    blsFailure: boolean;
+    foods: Food[] | null;
+  }>();
+  const [cachedResult, setCachedResult] = useState<{
+    cache: PackagedFoodCache;
+    query: string;
+    attempt: number;
+    foods: Food[] | null;
   }>();
   const [attempt, setAttempt] = useState(0);
+  const [cacheAttempt, setCacheAttempt] = useState(0);
+
   useEffect(() => {
-    if (!query) return;
+    if (!query || !packagedCache) return;
+    const timer = setTimeout(() => {
+      const foods = searchCachedPackagedFoods(packagedCache, query);
+      setCachedResult({ cache: packagedCache, query, attempt: cacheAttempt, foods });
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [packagedCache, query, cacheAttempt]);
+
+  useEffect(() => {
+    if (!query || !db) return;
     let current = true;
     const timer = setTimeout(() => {
-      const cached = searchCachedPackagedFoods(packagedCache, query);
-      const bls = db ? searchBls(db, query, language).catch(() => null) : Promise.resolve([]);
-      void bls.then((foods) => {
-        if (!current) return;
-        setResult({
-          query,
-          language,
-          attempt,
-          foods: [...(foods ?? []), ...cached],
-          usedCache: packagedCache,
-          usedBls: db,
-          blsFailure: foods === null,
+      void searchBls(db, query, language)
+        .catch(() => null)
+        .then((foods) => {
+          if (current) setBlsResult({ db, query, language, attempt, foods });
         });
-      });
     }, 150);
     return () => {
       current = false;
       clearTimeout(timer);
     };
-  }, [db, packagedCache, query, language, attempt]);
+  }, [db, query, language, attempt]);
 
   if (!query) {
     return (
@@ -466,32 +472,45 @@ function Results({
       </ScrollView>
     );
   }
-  const current =
-    result?.query === query &&
-    result.language === language &&
-    result.attempt === attempt &&
-    result.usedBls === db &&
-    result.usedCache === packagedCache
-      ? result
-      : null;
+  const bls = !db
+    ? []
+    : blsResult?.db === db &&
+        blsResult.query === query &&
+        blsResult.language === language &&
+        blsResult.attempt === attempt
+      ? blsResult.foods
+      : undefined;
+  const cached = !packagedCache
+    ? []
+    : cachedResult?.cache === packagedCache &&
+        cachedResult.query === query &&
+        cachedResult.attempt === cacheAttempt
+      ? cachedResult.foods
+      : undefined;
   return (
     <FoodResults
       key={query}
-      foods={current?.foods ?? []}
+      foods={[...(bls ?? []), ...(cached ?? [])]}
       personalFoods={personalFoods}
       heading={t.databaseFoods}
-      empty={current && !current.blsFailure ? t.noResults : undefined}
+      empty={bls && cached ? t.noResults : undefined}
       t={t}
       locale={locale}
       onPick={onPick}
       notices={
         <>
           {notices}
-          {!current && <Notice text={t.loading} pending />}
-          {current?.blsFailure && current.foods.length === 0 && (
+          {(bls === undefined || cached === undefined) && <Notice text={t.loading} pending />}
+          {bls === null && (cached?.length ?? 0) === 0 && (
             <Notice
               text={t.searchError}
               action={{ label: t.retry, onPress: () => setAttempt((attempt) => attempt + 1) }}
+            />
+          )}
+          {cached === null && (
+            <Notice
+              text={t.packagedCacheSearchError}
+              action={{ label: t.retry, onPress: () => setCacheAttempt((attempt) => attempt + 1) }}
             />
           )}
         </>
