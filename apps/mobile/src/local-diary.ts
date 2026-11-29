@@ -1,3 +1,4 @@
+import { createDiaryItem, type Food } from "@edo/core";
 import { type OpenDiaryOptions, openDiary } from "@edo/storage";
 import { File } from "expo-file-system";
 import { moveAsync } from "expo-file-system/legacy";
@@ -64,6 +65,29 @@ async function openLocalDiaryConnection() {
   const db = await openDatabaseAsync(diaryName, { useNewConnection: true });
   try {
     const diary = await openDiary({ connection: connectionFor(db), backupBeforeMigration });
+    if (diary.listCustomFoodNames().length === 0) {
+      const food: Food = {
+        id: { provider: "local", sourceId: "fixture-apfel-yogurt" },
+        release: null,
+        name: "Fixture Apfel Yogurt",
+        preparation: "as-sold",
+        nutrition: {
+          basis: "per-100-g",
+          nutrients: {
+            kcal: 60, proteinG: 5, availableCarbohydratesG: 6, fatG: 1, fiberG: 0,
+          },
+        },
+      };
+      diary.saveCustomFood(food);
+      diary.saveRecipe({
+        id: "fixture-apfel-bowl",
+        name: "Fixture Apfel Bowl",
+        servings: 2,
+        ingredients: [
+          createDiaryItem("fixture-apfel-ingredient", food, { amount: 200, unit: "g" }),
+        ],
+      });
+    }
     return {
       diary,
       newId() {
