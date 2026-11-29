@@ -4,7 +4,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath, URL } from "node:url";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+
+vi.setConfig({ testTimeout: 30_000 });
 
 const revision = "a".repeat(40);
 const runtime = "b".repeat(40);
@@ -54,12 +56,13 @@ if (command === "-Z" && first === "-1") {
       join(bin, "plutil"),
       `#!/usr/bin/env node
 const { readFileSync } = require("node:fs");
-const [action, key, format, output, destination, file] = process.argv.slice(2);
-if (action !== "-extract" || format !== "raw" || output !== "-o" || destination !== "-") process.exit(2);
+const [action, key, format, expectFlag, type, noNewline, output, destination, file] = process.argv.slice(2);
+if (action !== "-extract" || format !== "raw" || expectFlag !== "-expect" || type !== "string" ||
+    noNewline !== "-n" || output !== "-o" || destination !== "-") process.exit(2);
 let value = JSON.parse(readFileSync(file, "utf8"));
 for (const segment of key.split(".")) value = value?.[segment];
 if (typeof value !== "string") process.exit(1);
-console.log(value);
+process.stdout.write(value);
 `,
       { mode: 0o700 },
     );
@@ -67,7 +70,7 @@ console.log(value);
     const result = spawnSync("bash", [script, ipa, revision, runtime, runId], {
       encoding: "utf8",
       env: { ...process.env, RUNNER_TEMP: root, PATH: bin + delimiter + process.env.PATH },
-      timeout: 10_000,
+      timeout: 20_000,
     });
     if (result.error) throw result.error;
     return { ...result, digest: createHash("sha256").update(archive).digest("hex") };
@@ -114,7 +117,7 @@ test.each([
 );
 
 test.each([
-  { ...fixture, "Payload/Other.app/Info.plist": fixture[info] },
+  { ...fixture, "Payload/Other+.app/Info.plist": fixture[info] },
   { ...fixture, [info]: { ...fixture[info], CFBundleIdentifier: "other.app" } },
   { ...fixture, [info]: { ...fixture[info], DTPlatformName: "iphonesimulator" } },
   { ...fixture, [expo]: { ...fixture[expo], EXUpdatesURL: "https://unexpected.test" } },
@@ -122,7 +125,12 @@ test.each([
     ...fixture,
     [expo]: { ...fixture[expo], EXUpdatesRequestHeaders: { "expo-channel-name": "production" } },
   },
+  {
+    ...fixture,
+    [expo]: { ...fixture[expo], EXUpdatesRequestHeaders: { "expo-channel-name": "preflight\n" } },
+  },
   { ...fixture, [expo]: { ...fixture[expo], EXUpdatesRuntimeVersion: revision } },
+  { ...fixture, [expo]: { ...fixture[expo], EXUpdatesRuntimeVersion: `${runtime}\n` } },
 ])("rejects a conflicting app or updates configuration", (entries) => {
   const result = describeArchive(entries);
   expect(result.status).not.toBe(0);

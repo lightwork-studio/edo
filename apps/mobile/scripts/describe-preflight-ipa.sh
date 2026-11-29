@@ -13,29 +13,31 @@ work="$(mktemp -d "${RUNNER_TEMP:?}/edo-preflight-ipa.XXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
 unset UNZIP UNZIPOPT ZIPINFO ZIPINFOOPT
 unzip -Z -1 "$ipa" > "$work/files"
-info="$(grep -E '^Payload/[A-Za-z0-9 _.-]+\.app/Info\.plist$' "$work/files")"
-[[ "$info" != *$'\n'* ]]
+info="$(grep -E '^Payload/[^/]+\.app/Info\.plist$' "$work/files")"
+[[ "$info" =~ ^Payload/[A-Za-z0-9\ _.-]+\.app/Info\.plist$ ]]
 expo="${info%/Info.plist}/Expo.plist"
 test "$(grep -Fxc "$expo" "$work/files")" -eq 1
 unzip -p "$ipa" "$info" > "$work/Info.plist"
 unzip -p "$ipa" "$expo" > "$work/Expo.plist"
 
-plist() { plutil -extract "$1" raw -o - "$work/$2.plist"; }
-test "$(plist CFBundleIdentifier Info)" = studio.lightwork.edo
-test "$(plist DTPlatformName Info)" = iphoneos
-test "$(plist EXUpdatesURL Expo)" = https://u.expo.dev/fd9dba15-d0b8-4594-a2b0-aed4cc0a0b7a
-test "$(plist EXUpdatesRequestHeaders.expo-channel-name Expo)" = preflight
-packaged_runtime="$(plist EXUpdatesRuntimeVersion Expo)"
-if [[ "$packaged_runtime" == file:fingerprint ]]; then
+plist() { plutil -extract "$1" raw -expect string -n -o - "$work/$2.plist"; }
+plist_equals() { plist "$1" "$2" | cmp -s - <(printf '%s' "$3"); }
+plist_equals CFBundleIdentifier Info studio.lightwork.edo
+plist_equals DTPlatformName Info iphoneos
+plist_equals EXUpdatesURL Expo https://u.expo.dev/fd9dba15-d0b8-4594-a2b0-aed4cc0a0b7a
+plist_equals EXUpdatesRequestHeaders.expo-channel-name Expo preflight
+if plist_equals EXUpdatesRuntimeVersion Expo file:fingerprint; then
   fingerprint="${info%/Info.plist}/EXUpdates.bundle/fingerprint"
   test "$(grep -Fxc "$fingerprint" "$work/files")" -eq 1
   unzip -p "$ipa" "$fingerprint" | cmp -s - <(printf '%s' "$runtime")
 else
-  test "$packaged_runtime" = "$runtime"
+  plist_equals EXUpdatesRuntimeVersion Expo "$runtime"
 fi
 version="$(plist CFBundleShortVersionString Info)"
 build="$(plist CFBundleVersion Info)"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$build" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]
+plist_equals CFBundleShortVersionString Info "$version"
+plist_equals CFBundleVersion Info "$build"
 digest="$(shasum -a 256 "$ipa" | cut -d ' ' -f 1)"
 [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
 jq -nc --arg revision "$revision" --arg runtime "$runtime" --arg runId "$run_id" \

@@ -14,6 +14,7 @@ type SubmissionEvidence = Omit<TestFlightBuild, "internalBuildState">;
 type PlanInput = DeliveryEvidence & {
   readonly revision: string;
   readonly runId?: string;
+  readonly reconciledRunId?: string;
   readonly nativeBuildIds: readonly string[];
   readonly forceBuild: boolean;
   readonly message: string;
@@ -33,6 +34,9 @@ export function planPreflight(input: PlanInput) {
     !/^[0-9a-f]{40}$/.test(input.revision) ||
     !Array.isArray(input.nativeBuildIds) ||
     typeof input.forceBuild !== "boolean" ||
+    (input.reconciledRunId !== undefined &&
+      (typeof input.reconciledRunId !== "string" ||
+        !/^(?:[1-9]\d*)?$/.test(input.reconciledRunId))) ||
     typeof input.message !== "string" ||
     !input.message
   ) {
@@ -111,20 +115,10 @@ export function planPreflight(input: PlanInput) {
     .sort((first, second) => second.preparedAt - first.preparedAt);
   const prepared = localArchives.filter((archive) => archive.submissionId === undefined);
   for (const archive of [...scheduled, ...prepared]) {
-    if (
-      archive.runtime !== input.runtime ||
-      (input.forceBuild && (archive.runId !== input.runId || archive.revision !== input.revision))
-    ) {
-      continue;
-    }
+    if (archive.runtime !== input.runtime) continue;
     const submission = input.submissions.find((candidate) =>
       targetsLocalPreflightSubmission(candidate, archive),
     );
-    if (submission?.status === "ERRORED" || submission?.status === "CANCELED") {
-      throw new Error(
-        "EAS did not deliver the exact local submission. Inspect its status before retrying.",
-      );
-    }
     const apple = input.testFlight.knownBuilds.find(
       (receipt) =>
         receipt?.platform === "IOS" &&
@@ -134,6 +128,18 @@ export function planPreflight(input: PlanInput) {
     if (apple?.expired === true && !input.forceBuild) continue;
     if (apple && !matchesLocalArchiveUpload(archive, apple)) {
       throw new Error("Apple build identity does not match the approved local archive.");
+    }
+    const failedSubmission = submission?.status === "ERRORED" || submission?.status === "CANCELED";
+    const previousRun = archive.runId !== input.runId || archive.revision !== input.revision;
+    if (input.forceBuild && previousRun && apple?.processingState !== "PROCESSING") {
+      const finished = submission?.status === "FINISHED" && apple?.processingState === "VALID";
+      const reconciled = !submission && archive.runId === input.reconciledRunId;
+      if (finished || failedSubmission || reconciled) continue;
+    }
+    if (failedSubmission) {
+      throw new Error(
+        "EAS did not deliver the exact local submission. Inspect its status before retrying.",
+      );
     }
     if (apple?.processingState === "FAILED" || apple?.processingState === "INVALID") {
       throw new Error(

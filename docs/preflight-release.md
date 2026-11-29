@@ -22,6 +22,10 @@ checked revision. Use **force_build** to request a new native archive.
   Connect key is available to the Apple checks and the submission step in the protected
   environment.
 
+Preflight owns this bundle's build-number allocation through EAS. Its automatic duplicate
+check uses Apple's processed build list. For a manual upload or interrupted submission,
+check Apple's Build Uploads history as well because pending uploads can appear there first.
+
 The native worker pins Node 24.22.3, pnpm 10.21.0 and the EAS local build plugin. Declare Edo's public app variables in the
 Preflight build profile so the native and OTA bundles share the same configuration. The Expo
 runner parses preview variables as data and requires that every value can be checked against the
@@ -35,10 +39,13 @@ Check the installed beta on both platforms before external release.
 ## Retry and rollback
 
 For a failed build, start a new run on the current checked revision. A retry checks the
-recorded EAS submission ID and the exact Apple build before it reports delivery. A prepared
-archive without a confirmed submission ID stops for inspection. Check the originating run
-and EAS before using `force_build`. Confirm that no upload is pending before requesting
-a new archive. For existing hosted archives,
+recorded EAS submission ID and the exact Apple build before it reports delivery. If the run
+stopped before saving the receipt, the retry can use the EAS ID logged for the same archive
+digest by the originating protected job. A prepared
+archive without a confirmed submission ID stops for inspection. Check the originating run,
+EAS submission status and Apple's build upload history. If those records let you confirm
+no upload is pending, dispatch with `force_build` and the exact `reconciled_run_id`.
+Known active submissions still block a rebuild. For existing hosted archives,
 inspect the original workflow if Expo has an archive without a handoff. Investigate Apple
 processing rejections or missing group access before starting another build.
 

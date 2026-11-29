@@ -9,6 +9,9 @@ on:
       force_build:
         type: boolean
         required: true
+      reconciled_run_id:
+        type: string
+        default: ""
     secrets:
       EXPO_TOKEN:
         required: true
@@ -79,6 +82,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TARGET: ${{ inputs.revision }}
           FORCE_BUILD: ${{ inputs.force_build }}
+          PREFLIGHT_RECONCILED_RUN_ID: ${{ inputs.reconciled_run_id }}
           TESTFLIGHT_EVIDENCE: ${{ needs.testflight.outputs.evidence }}
           PREFLIGHT_TRUSTED_FILE: ${{ runner.temp }}/edo-preflight-native-ids.json
           PREFLIGHT_OTA_DIR: ${{ runner.temp }}/edo-preflight-ota
@@ -122,7 +126,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         if: vars.EDO_PREFLIGHT_ENABLED == 'true'
         with:
-          node-version-file: .node-version
+          node-version: 24.22.3
       - if: vars.EDO_PREFLIGHT_ENABLED == 'true'
         run: pnpm install --frozen-lockfile
       - name: Recover this run's existing archive before any rebuild

@@ -190,7 +190,17 @@ test("recovers the recorded local build without starting another upload", () => 
   const exactSubmission = { ...submission, id: submissionId, submittedBuild: null };
   const uploaded = { ...receipt, uploadedDate: new Date(preparedAt + 1000).toISOString() };
   expect(planPreflight(local)).toEqual({ action: "verify-local", archive });
-  expect(planPreflight({ ...local, forceBuild: true })).toEqual({ action: "build" });
+  expect(planPreflight({ ...local, forceBuild: true })).toEqual({
+    action: "verify-local",
+    archive,
+  });
+  expect(planPreflight({ ...local, forceBuild: true, reconciledRunId: "99" })).toEqual({
+    action: "verify-local",
+    archive,
+  });
+  expect(planPreflight({ ...local, forceBuild: true, reconciledRunId: archive.runId })).toEqual({
+    action: "build",
+  });
   expect(
     planPreflight({ ...local, forceBuild: true, runId: archive.runId, revision: archive.revision }),
   ).toEqual({ action: "verify-local", archive });
@@ -210,6 +220,23 @@ test("recovers the recorded local build without starting another upload", () => 
     submissions: [exactSubmission],
   };
   expect(planPreflight(delivered)).toMatchObject({ action: "ota", buildId: uploaded.id });
+  expect(planPreflight({ ...delivered, forceBuild: true })).toEqual({ action: "build" });
+  expect(
+    planPreflight({
+      ...delivered,
+      forceBuild: true,
+      reconciledRunId: archive.runId,
+      submissions: [{ ...exactSubmission, status: "IN_PROGRESS" }],
+    }),
+  ).toEqual({ action: "verify-local", archive: scheduled });
+  expect(
+    planPreflight({
+      ...local,
+      forceBuild: true,
+      reconciledRunId: archive.runId,
+      testFlight: { ...testFlight, knownBuilds: [{ ...uploaded, processingState: "PROCESSING" }] },
+    }),
+  ).toEqual({ action: "verify-local", archive });
   for (const unrelated of [
     { ...exactSubmission, id: buildId },
     { ...exactSubmission, submittedBuild: { id: buildId } },

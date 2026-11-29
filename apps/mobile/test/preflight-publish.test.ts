@@ -86,6 +86,7 @@ function run(
     submissionHandoff?: string;
     localHandoff?: string;
     appleKnowsArchive?: boolean;
+    submissionLog?: { archiveSha256?: string; revision?: string; submissionIds: string[] };
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "edo-preflight-release-test-"));
@@ -181,6 +182,18 @@ function run(
       { mode: 0o700 },
     );
     writeFileSync(join(bin, "sleep"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o700 });
+    writeFileSync(
+      join(bin, "gh"),
+      [
+        "#!/usr/bin/env node",
+        'if (process.env.GH_TOKEN !== "synthetic Actions value") process.exit(2);',
+        "const endpoint = process.argv.at(-1);",
+        'if (endpoint.includes("/actions/runs/11/jobs?")) console.log(process.env.MOCK_RUN_JOBS);',
+        'else if (endpoint.endsWith("/actions/jobs/20/logs")) process.stdout.write(process.env.MOCK_RUN_LOGS);',
+        "else process.exit(3);",
+      ].join("\n"),
+      { mode: 0o700 },
+    );
     writeFileSync(join(bin, "eas-cli-local-build-plugin"), "#!/usr/bin/env bash\nexit 0\n", {
       mode: 0o700,
     });
@@ -294,6 +307,37 @@ function run(
         MOCK_LOCAL_ARCHIVES: handoff && !handoff.submissionId ? JSON.stringify([handoff]) : "[]",
         MOCK_LOCAL_SUBMISSIONS: handoff?.submissionId ? JSON.stringify([handoff]) : "[]",
         MOCK_LOCAL_SUBMISSION: JSON.stringify(localSubmission),
+        MOCK_RUN_JOBS: JSON.stringify({
+          total_count: options.submissionLog ? 1 : 0,
+          jobs: options.submissionLog
+            ? [
+                {
+                  id: 20,
+                  name: "publish / local_native",
+                  run_id: 11,
+                  head_sha: options.submissionLog.revision ?? revision,
+                  status: "completed",
+                  steps: [
+                    {
+                      name: "Schedule the exact local archive for internal TestFlight",
+                      started_at: "2026-11-29T17:00:00Z",
+                      conclusion: "cancelled",
+                    },
+                  ],
+                },
+              ]
+            : [],
+        }),
+        MOCK_RUN_LOGS: options.submissionLog
+          ? [
+              `2026-11-29T17:01:00.123Z Edo Preflight submitting archive SHA-256 ${options.submissionLog.archiveSha256 ?? localArchive.archiveSha256}`,
+              ...options.submissionLog.submissionIds.map(
+                (id) =>
+                  `2026-11-29T17:02:00.123Z Submission details: https://expo.dev/accounts/webertim/projects/edo/submissions/${id}`,
+              ),
+              "",
+            ].join("\n")
+          : "",
         MOCK_BUILD: JSON.stringify({
           ...signedBuild,
           gitCommitHash: options.buildCommit ?? revision,
@@ -472,6 +516,32 @@ test("publishes OTA for a finished local submission and rejects preparation-only
   });
   expect(published.status, published.diagnostic).toBe(0);
   expect(published.commands.at(-1)).toContain("update");
+});
+
+test("recovers the exact EAS ID when cancellation prevents artifact upload", () => {
+  const localHandoff = JSON.stringify({ ...localArchive, preparedAt: Date.now() });
+  const submissionIds = [localSubmissionId];
+  const recovered = run("recover-local", { localHandoff, submissionLog: { submissionIds } });
+  expect(recovered.status, recovered.diagnostic).toBe(0);
+  expect(recovered.output).toContain(`"submissionId":"${localSubmissionId}"`);
+  expect(recovered.commands).toEqual([]);
+
+  for (const mismatch of [{ revision: "d".repeat(40) }, { archiveSha256: "e".repeat(64) }]) {
+    const unconfirmed = run("recover-local", {
+      localHandoff,
+      submissionLog: { ...mismatch, submissionIds },
+    });
+    expect(unconfirmed.status, unconfirmed.diagnostic).toBe(0);
+    expect(unconfirmed.output).not.toContain("submissionId");
+  }
+
+  const ambiguous = run("recover-local", {
+    localHandoff,
+    submissionLog: { submissionIds: [localSubmissionId, buildId] },
+  });
+  expect(ambiguous.status).not.toBe(0);
+  expect(ambiguous.output).not.toContain("local_archive");
+  expect(ambiguous.diagnostic).toContain("Conflicting submission IDs");
 });
 
 test("refuses a different source revision or build number in the Apple submission handoff", () => {

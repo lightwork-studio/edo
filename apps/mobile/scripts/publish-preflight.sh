@@ -112,10 +112,11 @@ require_preflight_channel() {
 
 plan() {
   jq -n --arg revision "$TARGET" --arg runtime "$runtime" --arg message "$message" --arg force "${FORCE_BUILD:-false}" \
-    --arg runId "$GITHUB_RUN_ID" --slurpfile localArchives "$work/local-archives.json" \
+    --arg runId "$GITHUB_RUN_ID" --arg reconciledRunId "${PREFLIGHT_RECONCILED_RUN_ID:-}" \
+    --slurpfile localArchives "$work/local-archives.json" \
     --slurpfile builds "$work/builds.json" --slurpfile submissions "$work/submissions.json" \
     --slurpfile testflight "$work/testflight.json" --slurpfile trusted "$work/trusted.json" \
-    '{revision:$revision,runtime:$runtime,message:$message,runId:$runId,forceBuild:($force=="true"),
+    '{revision:$revision,runtime:$runtime,message:$message,runId:$runId,reconciledRunId:$reconciledRunId,forceBuild:($force=="true"),
       localArchives:$localArchives[0],
       builds:$builds[0],submissions:$submissions[0],testFlight:$testflight[0],nativeBuildIds:$trusted[0]}' \
     | node scripts/preflight-plan.mts > "$work/plan.json"
@@ -147,16 +148,67 @@ wait_for_build() {
   done
 }
 
+recover_logged_submission() {
+  local archive="$1" run revision digest jobs job log_ids ids
+  run="$(jq -er '.runId' <<< "$archive")"
+  revision="$(jq -er '.revision' <<< "$archive")"
+  digest="$(jq -er '.archiveSha256' <<< "$archive")"
+  # The archive loader has already approved the originating workflow and revision.
+  jobs="$(GH_TOKEN="$actions_token" gh api --hostname github.com --method GET \
+    "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=all&per_page=100" 2>/dev/null \
+    | jq -er --arg run "$run" --arg revision "$revision" '
+      select(.total_count == (.jobs | length))
+      | [.jobs[] | select((.run_id | tostring) == $run and .head_sha == $revision
+          and .name == "publish / local_native" and .status == "completed"
+          and any(.steps[]?; .name == "Schedule the exact local archive for internal TestFlight"
+            and .started_at != null and .conclusion != "skipped"))
+          | .id | tostring | select(test("\\A[1-9][0-9]*\\z"))]
+      | join("\n")
+    ')" || return 0
+  ids=""
+  while IFS= read -r job; do
+    [[ -n "$job" ]] || continue
+    log_ids="$(GH_TOKEN="$actions_token" gh api --allow-escape-sequences --hostname github.com --method GET \
+      "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs" 2>/dev/null \
+      | head -c 33554432 | awk -v digest="$digest" '
+        !sub(/^[0-9][0-9T:Z.\-]*Z /, "") { next }
+        /^Edo Preflight submitting archive SHA-256 / {
+          approved = ($0 == "Edo Preflight submitting archive SHA-256 " digest)
+        }
+        approved { print }
+      ' | sed -nE 's|^Submission details: https://expo\.dev/accounts/webertim/projects/edo/submissions/([0-9a-f-]+)$|\1|p')" \
+      || continue
+    ids="$ids"$'\n'"$log_ids"
+  done <<< "$jobs"
+  ids="$(printf '%s\n' "$ids" | sort -u | sed '/^$/d')"
+  [[ -n "$ids" ]] || return 0
+  if [[ ! "$ids" =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ ]]; then
+    echo "Conflicting submission IDs in the approved Preflight release run." >&2
+    return 1
+  fi
+  printf '%s\n' "$ids"
+}
+
 read_local_archives() {
+  local archive id
   GH_TOKEN="${actions_token:?GitHub Actions read access is required.}" PREFLIGHT_LOCAL_RUNTIME="$runtime" \
     PREFLIGHT_LOCAL_SUBMITTED=false bash scripts/load-preflight-native-handoffs.sh > "$work/prepared.json"
   GH_TOKEN="$actions_token" PREFLIGHT_LOCAL_RUNTIME="$runtime" \
     PREFLIGHT_LOCAL_SUBMITTED=true bash scripts/load-preflight-native-handoffs.sh > "$work/submitted.json"
-  jq -se 'add | group_by(del(.submissionId)) | map(
+  jq -cs 'add | group_by(del(.submissionId)) | map(
     map(select(has("submissionId"))) as $submitted
     | if ($submitted|length) <= 1 then ($submitted[0] // .[0])
       else error("Conflicting EAS receipts for the same local archive") end
-  )' "$work/prepared.json" "$work/submitted.json" > "$work/local-archives.json"
+  )[]' "$work/prepared.json" "$work/submitted.json" > "$work/merged-archives.jsonl"
+  while IFS= read -r archive; do
+    if jq -e '.submissionId == null' <<< "$archive" >/dev/null; then
+      id="$(recover_logged_submission "$archive")"
+      if [[ -n "$id" ]]; then
+        archive="$(jq -ce --arg id "$id" '. + {submissionId:$id}' <<< "$archive")"
+      fi
+    fi
+    printf '%s\n' "$archive"
+  done < "$work/merged-archives.jsonl" | jq -cs '.' > "$work/local-archives.json"
 }
 
 read_runtime_evidence() {
@@ -242,6 +294,8 @@ if [[ "$1" == submit-local ]]; then
     exit 1
   }
   require_current_main
+  archive_digest="$(jq -er '.archiveSha256' "$local_archive_file")"
+  printf 'Edo Preflight submitting archive SHA-256 %s\n' "$archive_digest"
   FORCE_COLOR=0 FORCE_HYPERLINK=0 submit_preflight_archive --path "$local_ipa" --no-wait \
     | tee "$work/eas-submit.log"
   submission_id="$(sed -nE 's|^Submission details: https://expo\.dev/accounts/webertim/projects/edo/submissions/([0-9a-f-]+)$|\1|p' \
@@ -269,7 +323,8 @@ if [[ "$1" == verify-local ]]; then
   printf '[]\n' > "$work/trusted.json"
   build_number="$(jq -er '.buildNumber' "$work/local-archive.json")"
   jq -e '.submissionId != null' "$work/local-archive.json" >/dev/null || {
-    echo "The prepared archive has no confirmed EAS receipt. Inspect the original submission before requesting a new build." >&2
+    originating_run="$(jq -er '.runId | select(test("^[1-9][0-9]*$"))' "$work/local-archive.json")"
+    echo "The archive from run $originating_run has no confirmed EAS receipt. Inspect its upload before providing reconciled_run_id." >&2
     exit 1
   }
   require_preflight_channel false
