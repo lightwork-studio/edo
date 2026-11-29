@@ -105,8 +105,8 @@ test("rejects attempts and late responses from the original server after a bindi
   local.journal.bind(oldSession);
   local.journal.commitLocal(key, edit("pending-weight", 71), () => local.set(71));
   const attempt = local.journal.prepare(oldSession);
-  const receipt = await oldClient.push(oldSession, attempt);
   const page = await oldClient.pull(oldSession, 0);
+  const receipt = await oldClient.push(oldSession, attempt);
   const pending = local.journal.queued();
 
   // Simulate the committed binding change for a reviewed server move.
