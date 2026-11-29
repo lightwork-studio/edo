@@ -2,7 +2,16 @@ import { type CatalogDatabase, searchBls } from "@edo/catalog-import/bls-search"
 import { type Food, type Portion, type Recipe, roundNutritionForDisplay } from "@edo/core";
 import type { PackagedFoodCache } from "@edo/storage";
 import { useEffect, useRef, useState } from "react";
-import { Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import {
+  Keyboard,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { openFoodFactsLicenseUrl } from "./barcode";
 import { SourceLink } from "./catalog-source-link";
 import { readAmount } from "./diary-view";
@@ -114,6 +123,9 @@ export function RecipeEditor({
 }) {
   const t = strings[language];
   const words = copy[language];
+  const { width, fontScale } = useWindowDimensions();
+  const textScale = Math.max(1, fontScale);
+  const compact = width / textScale < 360;
   const [name, setName] = useState(current?.name ?? "");
   const [servingsText, setServingsText] = useState<string>();
   const [weightText, setWeightText] = useState<string>();
@@ -296,6 +308,8 @@ export function RecipeEditor({
                 }
                 language={language}
                 locale={locale}
+                compact={compact}
+                textScale={textScale}
                 onChange={(changes) =>
                   setIngredients((items) =>
                     items.map((item) =>
@@ -401,6 +415,8 @@ function IngredientRow({
   kcal,
   language,
   locale,
+  compact,
+  textScale,
   onChange,
   onRemove,
 }: {
@@ -408,6 +424,8 @@ function IngredientRow({
   kcal: number | null;
   language: Language;
   locale: string;
+  compact: boolean;
+  textScale: number;
   onChange: (changes: PortionChanges) => void;
   onRemove: () => void;
 }) {
@@ -418,10 +436,12 @@ function IngredientRow({
   const words = copy[language];
   const units = ingredientUnits(draft);
   const unitName = (unit: Portion["unit"]) => (unit === "portion" ? t.portion : unit);
+  const amount = draft.amount ?? displayAmount(original.portion.amount, locale);
+  const amountWidth = Math.ceil(Math.max(44, amount.length * 9 + 8) * textScale);
   return (
     <View style={local.ingredient}>
-      <View style={local.ingredientLine}>
-        <View style={styles.stretch}>
+      <View style={[local.ingredientLine, compact && local.ingredientLineCompact]}>
+        <View style={compact ? local.ingredientNameWide : styles.stretch}>
           <Text style={styles.body}>{name}</Text>
           {original.food.id.provider === "open-food-facts" && (
             <Text style={styles.meta}>{t.openFoodFactsCredit}</Text>
@@ -431,10 +451,10 @@ function IngredientRow({
           <TextInput
             accessibilityLabel={`${words.ingredientAmount(name)} (${unitName(unit)})`}
             inputMode="decimal"
-            value={draft.amount ?? displayAmount(original.portion.amount, locale)}
+            value={amount}
             onChangeText={(amount) => onChange({ amount })}
             selectTextOnFocus
-            style={local.amountInput}
+            style={[local.amountInput, { width: amountWidth }]}
           />
           {units.length === 1 ? (
             <Text style={styles.meta}>{unitName(unit)}</Text>
@@ -450,7 +470,9 @@ function IngredientRow({
             </Pressable>
           )}
         </View>
-        <Text style={[styles.meta, styles.numbers]}>{nutrientValue(kcal, locale, "kcal")}</Text>
+        <Text style={[styles.meta, styles.numbers, local.ingredientCalories]}>
+          {nutrientValue(kcal, locale, "kcal")}
+        </Text>
         <IconButton label={words.remove(name)} glyph="×" onPress={onRemove} />
       </View>
       {unitOpen && (
@@ -673,16 +695,21 @@ const local = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   ingredientLine: { minHeight: 54, flexDirection: "row", alignItems: "center", gap: 8 },
+  ingredientLineCompact: { flexWrap: "wrap", justifyContent: "space-between", paddingVertical: 8 },
+  ingredientNameWide: { flexBasis: "100%" },
+  ingredientCalories: { flexShrink: 1 },
   amount: {
     minHeight: 44,
     backgroundColor: colors.field,
     borderRadius: 22,
     flexDirection: "row",
+    flexShrink: 1,
     alignItems: "center",
     paddingHorizontal: 8,
   },
   amountInput: {
-    width: 44,
+    minWidth: 44,
+    flexShrink: 1,
     minHeight: 44,
     textAlign: "right",
     paddingVertical: 6,
@@ -690,8 +717,20 @@ const local = StyleSheet.create({
     color: colors.text,
     fontSize: 15,
   },
-  unit: { minHeight: 44, minWidth: 44, justifyContent: "center", alignItems: "center" },
-  units: { flexDirection: "row", justifyContent: "flex-end", gap: 8, paddingBottom: 8 },
+  unit: {
+    minHeight: 44,
+    minWidth: 44,
+    flexShrink: 1,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  units: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "flex-end",
+    gap: 8,
+    paddingBottom: 8,
+  },
   unitOption: {
     minHeight: 44,
     paddingHorizontal: 14,

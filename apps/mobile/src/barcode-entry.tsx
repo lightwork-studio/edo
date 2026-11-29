@@ -25,6 +25,7 @@ export function BarcodeEntry({
   today,
   diary,
   cache,
+  onCacheRetry,
   initial,
   onPick,
   onBack,
@@ -38,17 +39,21 @@ export function BarcodeEntry({
   diary: DiaryStore & MyFoodsStore;
   /** Undefined while opening, null when the independent cache is unavailable. */
   cache: PackagedFoodCache | null | undefined;
+  onCacheRetry?: () => void;
   initial: BarcodeState;
   onPick: (food: PackagedFood, state: BarcodeState) => void;
   onBack: () => void;
   onSearch?: () => void;
   openCameraInitially?: boolean;
 }) {
-  const [submitted, setSubmitted] = useState<{ code: string; source: BarcodeReadSource } | null>(
-    null,
-  );
+  const [submitted, setSubmitted] = useState<{
+    code: string;
+    source: BarcodeReadSource;
+    cacheRetry?: true;
+  } | null>(null);
   const [resolved, setResolved] = useState<{
     submit: NonNullable<typeof submitted>;
+    cache: PackagedFoodCache | null;
     result: BarcodeResult;
   }>();
   useEffect(() => {
@@ -62,17 +67,28 @@ export function BarcodeEntry({
       signal: controller.signal,
       request: fetch,
     }).then((result) => {
-      if (!controller.signal.aborted) setResolved({ submit: submitted, result });
+      if (!controller.signal.aborted) setResolved({ submit: submitted, cache, result });
     });
     return () => controller.abort();
   }, [submitted, cache, diary, today]);
 
   const code = submitted?.code ?? initial.code;
   const result = submitted
-    ? resolved?.submit === submitted
+    ? resolved?.submit === submitted && resolved.cache === cache
       ? resolved.result
       : null
     : initial.result;
+  const pending = submitted !== null && result === null;
+  const retryCache = onCacheRetry
+    ? () => {
+        setSubmitted({
+          code,
+          source: submitted?.source ?? initial.source ?? "manual",
+          cacheRetry: true,
+        });
+        onCacheRetry();
+      }
+    : undefined;
   return (
     <BarcodeScreen
       t={t}
@@ -80,11 +96,13 @@ export function BarcodeEntry({
       date={date}
       code={code}
       result={result}
-      pending={submitted !== null && result === null}
+      pending={pending}
+      searchWhilePending={pending && submitted.cacheRetry === true}
       onSubmit={(code, source) => setSubmitted({ code, source })}
       onPick={(food) => onPick(food, { code, result, source: submitted?.source ?? initial.source })}
       onBack={onBack}
       onSearch={onSearch}
+      onCacheRetry={retryCache}
       openCameraInitially={openCameraInitially}
     />
   );

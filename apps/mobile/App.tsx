@@ -14,7 +14,6 @@ import {
   type DiaryProgressStore,
   type DiaryStore,
   mealFromTemplate,
-  type SavedFoodName,
   type SavedMealTemplate,
 } from "@edo/storage";
 import { fetch } from "expo/fetch";
@@ -65,8 +64,14 @@ import {
 import { FavoriteFoodList } from "./src/favorite-food-list";
 import { foodKey } from "./src/favorite-foods";
 import { FddbImportScreen } from "./src/fddb-import-screen";
+import { loadFiberGoal, saveFiberGoal } from "./src/fiber-preference";
 import { FoodDetail } from "./src/food-detail";
-import { matchLibraryName } from "./src/food-library";
+import {
+  type FoodSearchScope,
+  matchLibraryName,
+  readSavedFoodSearchNames,
+  searchSavedFoods,
+} from "./src/food-library";
 import { type HomeTab, HomeTabs } from "./src/home-tabs";
 import { openLocalCatalog } from "./src/local-catalog";
 import { openLocalDiary } from "./src/local-diary";
@@ -81,11 +86,12 @@ import { recentDiaryFoods, recentShortcutDay, recentShortcutFoods } from "./src/
 import { RecipeEditor } from "./src/recipe-editor";
 import { RecipeList } from "./src/recipe-list";
 import { SavedMealEditor, SavedMealList } from "./src/saved-meals";
-import { type FoodSearchScope, SearchScreen } from "./src/search";
+import { SearchScreen } from "./src/search";
 import { searchEnergyCaption } from "./src/search-energy";
 import { appLocale, type Language, strings } from "./src/strings";
 import { SyncBlockerNotice, SyncBlockerScreen } from "./src/sync-blocker-screen";
 import { syncBlockerNotice } from "./src/sync-blockers";
+import { saveTargetSettings } from "./src/targets-save";
 import { TargetsScreen } from "./src/targets-screen";
 import { TodayScreen } from "./src/today";
 import { DetailHeader, Notice, showDay, styles } from "./src/ui";
@@ -228,6 +234,7 @@ function DiaryApp({
   const [librarySort, setLibrarySort] = useState<FoodLibrarySort>("usage");
   const [savedWeightDay, setSavedWeightDay] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const [fiberGoal, setFiberGoal] = useState(loadFiberGoal);
   const [feedback, setFeedback] = useState<{
     day: string;
     kind: "saved" | "updated" | "loggedMealTemplateSaved";
@@ -278,61 +285,16 @@ function DiaryApp({
   const searchScope = route.kind === "search" ? (route.searchScope ?? "all") : null;
   const searchDay = route.kind === "search" ? (route.fromFoodsTab ? today : route.day) : null;
   const personalQuery = route.kind === "search" ? route.query.trim() : "";
-  const searchAll = searchScope === "all" && personalQuery !== "";
-  const searchCustomFoods = searchAll || searchScope === "custom";
-  const searchRecipes = searchAll || searchScope === "recipes";
+  const searchHasQuery = searchScope === "all" && personalQuery !== "";
   // biome-ignore lint/correctness/useExhaustiveDependencies: Local writes and retry invalidate the saved names.
-  const personalNames = useMemo(() => {
-    let foods: SavedFoodName[] | null = null;
-    let recipes: SavedFoodName[] | null = null;
-    if (searchCustomFoods) {
-      try {
-        foods = diary.listCustomFoodNames();
-      } catch {
-        // A custom food read failure leaves recipes and catalog search usable.
-      }
-    }
-    if (searchRecipes) {
-      try {
-        recipes = diary.listRecipeNames();
-      } catch {
-        // A recipe read failure leaves custom foods and catalog search usable.
-      }
-    }
-    return { foods, recipes };
-  }, [diary, refresh, searchCustomFoods, searchRecipes]);
-  const personalMatches = useMemo(() => {
-    const match = matchLibraryName(personalQuery, locale);
-    if (!match && personalQuery !== "") {
-      return { foods: [], recipes: [], customError: false, recipeError: false };
-    }
-    const matchingIds = (names: SavedFoodName[]) =>
-      (match ? names.filter(({ name }) => match(name)) : names).map(({ id }) => id);
-    let foods: Food[] = [];
-    let recipes: Food[] = [];
-    let customError = searchCustomFoods && personalNames.foods === null;
-    let recipeError = searchRecipes && personalNames.recipes === null;
-    if (personalNames.foods !== null) {
-      try {
-        foods = diary.listCustomFoods(matchingIds(personalNames.foods));
-      } catch {
-        customError = true;
-      }
-    }
-    if (personalNames.recipes !== null) {
-      try {
-        recipes = diary.listRecipes(matchingIds(personalNames.recipes)).map(foodForRecipe);
-      } catch {
-        recipeError = true;
-      }
-    }
-    return {
-      foods: match ? foods.filter(({ name }) => match(name)) : foods,
-      recipes: match ? recipes.filter(({ name }) => match(name)) : recipes,
-      customError,
-      recipeError,
-    };
-  }, [diary, locale, personalNames, personalQuery, searchCustomFoods, searchRecipes]);
+  const personalNames = useMemo(
+    () => readSavedFoodSearchNames(diary, searchScope, searchHasQuery),
+    [diary, refresh, searchScope, searchHasQuery],
+  );
+  const personalMatches = useMemo(
+    () => searchSavedFoods(diary, personalNames, personalQuery, locale),
+    [diary, locale, personalNames, personalQuery],
+  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: Library writes and retry actions invalidate these SQLite reads.
   const library = useMemo(() => {
     let foods: Food[] | null = null;
@@ -655,6 +617,7 @@ function DiaryApp({
         week={week}
         meals={meals}
         target={selectedWeekDay?.target ?? null}
+        fiberGoal={fiberGoal}
         feedback={feedback?.day === day ? t[feedback.kind] : null}
         syncNotice={syncNotice}
         recentFoods={todayRecentFoods}
@@ -761,6 +724,7 @@ function DiaryApp({
           locale={locale}
           t={t}
           range={progressRange}
+          fiberGoal={fiberGoal}
           savedDay={savedWeightDay}
           syncNotice={syncNotice}
           onRange={setProgressRange}
@@ -800,6 +764,7 @@ function DiaryApp({
         t={t}
         locale={locale}
         target={readTarget(diary, today)?.target ?? null}
+        fiberGoal={fiberGoal}
         onTargets={() => setRoute({ kind: "targets", returnTo: "profile" })}
         onDiaryFiles={() => setRoute({ kind: "archive", returnTo: "profile" })}
       />,
@@ -831,16 +796,25 @@ function DiaryApp({
         language={language}
         locale={locale}
         current={readTarget(diary, today)}
+        fiberGoal={fiberGoal}
         suggestedWeightKg={sevenDayWeightAverage(today, readWeights(diary, today, 7) ?? []).kg}
         onBack={goBack}
-        onSave={(mode, target) => {
-          const now = new Date();
-          diary.saveNutritionTarget({
-            id: connection.newId(),
-            effectiveDay: localDay(now),
-            configuredAt: now.getTime(),
-            mode,
-            target,
+        onSave={async (mode, target, nextFiberGoal) => {
+          await saveTargetSettings({ mode, target, fiberGoal: nextFiberGoal }, fiberGoal, {
+            async saveFiberGoal(goal) {
+              await saveFiberGoal(goal);
+              setFiberGoal(goal);
+            },
+            saveTarget(mode, target) {
+              const now = new Date();
+              diary.saveNutritionTarget({
+                id: connection.newId(),
+                effectiveDay: localDay(now),
+                configuredAt: now.getTime(),
+                mode,
+                target,
+              });
+            },
           });
           setRefresh((revision) => revision + 1);
           setRoute({ kind: route.returnTo });
@@ -905,6 +879,7 @@ function DiaryApp({
         today={today}
         diary={diary}
         cache={cachedProducts}
+        onCacheRetry={packagedCache.value === "error" ? packagedCache.retry : undefined}
         initial={state}
         openCameraInitially={openCameraInitially}
         onBack={goBack}
@@ -963,6 +938,7 @@ function DiaryApp({
           ) : favorites.length ? (
             <FavoriteFoodList
               t={t}
+              locale={locale}
               ids={favorites}
               localFoods={foods}
               recipeFoods={recipeFoods}
@@ -1222,6 +1198,7 @@ function DiaryApp({
       date={date}
       food={food}
       day={target && inputs ? { ...inputs, target } : undefined}
+      fiberGoal={fiberGoal}
       favorite={
         route.kind === "add"
           ? favorites
