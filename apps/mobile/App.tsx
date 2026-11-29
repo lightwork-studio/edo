@@ -132,6 +132,9 @@ type Route =
   | ({ kind: "revalidate-packaged"; product: PackagedFood } & FoodSelection)
   | { kind: "edit"; day: string; mealId: string; itemId: string; item: DiaryItem };
 
+// Test fixture only. Simulate one failure at the persistence boundary.
+let shouldFailNextLanguageWrite = true;
+
 function useDeviceContext(): DeviceContext {
   const [today, setToday] = useState(() => localDay(new Date()));
   const [systemLocales, setSystemLocales] = useState(getLocales);
@@ -160,6 +163,10 @@ function useDeviceContext(): DeviceContext {
   }, []);
   function onLanguageChange(choice: LanguagePreference) {
     try {
+      if (shouldFailNextLanguageWrite) {
+        shouldFailNextLanguageWrite = false;
+        throw new Error("Disposable storage write failure");
+      }
       saveAppLanguage(choice);
       setLanguagePreference(choice);
       return true;
@@ -167,9 +174,15 @@ function useDeviceContext(): DeviceContext {
       return false;
     }
   }
+  const resolved = appLocale(systemLocales, languagePreference);
+  if (languagePreference === "en" &&
+      systemLocales.some((value) => value.languageTag === "en-GB") &&
+      resolved.locale !== "en-GB") {
+    throw new Error("The explicit English choice lost its British regional format");
+  }
   return {
     today,
-    ...appLocale(systemLocales, languagePreference),
+    ...resolved,
     languagePreference,
     onLanguageChange,
   };
