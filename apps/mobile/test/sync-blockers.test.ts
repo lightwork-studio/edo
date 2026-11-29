@@ -478,3 +478,128 @@ it("reviews captured recipe yields and ingredients without changing the saved co
     recipe: { account: { state: "deleted" } },
   });
 });
+
+it("reviews both saved meal copies without recalculating or modifying their captured items", async () => {
+  using db = new DatabaseSync(":memory:");
+  const {
+    sync: { journal },
+  } = await open(db);
+  const key = { kind: "meal-template", id: "template" };
+  const food = {
+    id: { provider: "bls", sourceId: "fixture-oats" },
+    name: "Captured oats",
+    release: "fixture-release",
+    preparation: "raw",
+    nutrition: {
+      basis: "per-100-g",
+      nutrients: { kcal: 100, proteinG: 0, availableCarbohydratesG: null, fatG: 1, fiberG: 2 },
+    },
+  } as const;
+  const captured = createDiaryItem("extra-item", food, { unit: "g", amount: 89.125 });
+  const phoneItems = Array.from({ length: 21 }, (_, index) => ({
+    ...captured,
+    id: `item-${index + 1}`,
+    nutrients: { ...captured.nutrients, kcal: index === 20 ? 0 : 92.125 },
+  }));
+  const accountItems = [{ ...captured, nutrients: { ...captured.nutrients, kcal: null } }];
+  const phone = {
+    id: key.id,
+    name: "Latest phone breakfast",
+    items: phoneItems.map((item) => ({ ...item, opaque: "not a displayed field" })),
+    opaque: "private fixture",
+  };
+  const account = {
+    ...key,
+    revision: 3,
+    state: "live",
+    content: { id: key.id, name: "Latest account breakfast", items: accountItems },
+  };
+  const blocked = {
+    key,
+    baseRevision: 1,
+    base: null,
+    pending: { op: "put", submissionId: "latest-phone", content: phone },
+    attempt: null,
+    blocked: {
+      submission: {
+        ...key,
+        baseRevision: 1,
+        submissionId: "original-phone",
+        op: "put",
+        content: { ...phone, name: "Previous phone breakfast" },
+      },
+      result: {
+        submissionId: "original-phone",
+        status: "conflict",
+        reason: "stale",
+        current: {
+          ...account,
+          revision: 2,
+          content: { ...account.content, name: "Previous account breakfast" },
+        },
+      },
+    },
+  };
+  db.exec(`INSERT INTO edo_sync_binding
+    VALUES (1, 'https://example.test', 'fixture-account', 'fixture-lineage', 3, 3)`);
+  db.prepare("INSERT INTO edo_sync_outbox VALUES (?, ?, NULL, NULL, ?)").run(
+    key.kind,
+    key.id,
+    JSON.stringify(blocked),
+  );
+  db.prepare("INSERT INTO edo_sync_remote VALUES (?, ?, ?, ?)").run(
+    key.kind,
+    key.id,
+    account.revision,
+    JSON.stringify(account),
+  );
+  db.exec("PRAGMA query_only = ON");
+  const review = readSyncBlocker(journal, null);
+  if (review.state !== "blocked" || review.savedMeal?.phone.state !== "live") {
+    throw new Error("Expected a saved meal comparison");
+  }
+  expect(review.savedMeal).toEqual({
+    phone: { state: "live", template: { name: phone.name, items: phoneItems } },
+    account: { state: "live", template: { name: account.content.name, items: accountItems } },
+  });
+  expect(reviewItemPage(review.savedMeal.phone.template.items, 1).items).toEqual(
+    phoneItems.slice(20),
+  );
+  expect(db.prepare("SELECT content FROM edo_sync_outbox").get()).toEqual({
+    content: JSON.stringify(blocked),
+  });
+  expect(db.prepare("SELECT content FROM edo_sync_remote").get()).toEqual({
+    content: JSON.stringify(account),
+  });
+  db.exec("PRAGMA query_only = OFF");
+
+  const updateRemote = db.prepare("UPDATE edo_sync_remote SET revision = ?, content = ?");
+  updateRemote.run(3, JSON.stringify({ ...account, content: { ...account.content, id: "other" } }));
+  expect(readSyncBlocker(journal, null)).toMatchObject({
+    savedMeal: { account: { state: "unavailable" } },
+  });
+  db.exec("UPDATE edo_sync_binding SET observed_revision = 4, cursor = 4");
+  updateRemote.run(4, JSON.stringify({ ...key, revision: 4, state: "deleted" }));
+  expect(readSyncBlocker(journal, null)).toMatchObject({
+    savedMeal: { account: { state: "deleted" } },
+  });
+  db.exec("DELETE FROM edo_sync_remote");
+  db.prepare("UPDATE edo_sync_outbox SET content = ?").run(
+    JSON.stringify({
+      ...blocked,
+      pending: { op: "delete", submissionId: "remove-phone" },
+      blocked: {
+        ...blocked.blocked,
+        result: {
+          submissionId: "original-phone",
+          status: "rejected",
+          code: "invalid-content",
+          message: "Fixture refusal detail",
+        },
+      },
+    }),
+  );
+  expect(readSyncBlocker(journal, null)).toMatchObject({
+    savedMeal: { phone: { state: "deleted" }, account: { state: "unknown" } },
+  });
+});
