@@ -20,7 +20,6 @@ final class OfflineSmokeUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 12), .completed, app.debugDescription)
         let scroll = app.scrollViews.firstMatch
         XCTAssertTrue(scroll.waitForExistence(timeout: 15), app.debugDescription)
-        for _ in 0..<5 { scroll.swipeDown() }
         let cardContentWidth = scroll.frame.width - 64
         let threeColumnWidth: CGFloat = 690
         verifyGermanMacros(layout: "landscape", stacked: cardContentWidth < threeColumnWidth)
@@ -72,13 +71,17 @@ final class OfflineSmokeUITests: XCTestCase {
 
     private func reveal(_ label: String, in scroll: XCUIElement) {
         let element = labelled(label)
-        for _ in 0..<16 {
-            if element.exists, scroll.frame.intersects(element.frame) {
-                return
-            }
-            let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.70))
-            let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.42))
-            start.press(forDuration: 0.1, thenDragTo: end)
+        for _ in 0..<22 {
+            let viewport = scroll.frame
+            let target = element.exists ? element.frame : .null
+            if !target.isNull && viewport.intersects(target) { return }
+
+            let direction: CGFloat = !target.isNull && target.maxY <= viewport.minY ? -1 : 1
+            let distance = target.isNull ? 0.32 : abs(target.midY - viewport.midY) / viewport.height
+            let step = min(0.38, max(0.12, distance))
+            let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5 + direction * step / 2))
+            let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5 - direction * step / 2))
+            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.35)
         }
         XCTFail("Could not reveal \(label). \(app.debugDescription)")
     }
