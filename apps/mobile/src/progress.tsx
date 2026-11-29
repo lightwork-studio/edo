@@ -11,6 +11,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { calendarDate, nutritionTargetProgress } from "./diary-view";
 import {
   macroWindowDays,
@@ -165,10 +166,12 @@ export function ProgressScreen({
 }) {
   const [, retry] = useState(0);
   const { width, fontScale } = useWindowDimensions();
+  const { left, right } = useSafeAreaInsets();
   const compact = width < 390 && fontScale > 1.2;
   const macroLabelWidth = Math.ceil(106 * Math.max(1, fontScale));
   // The scroll content and the card each have 16 points of padding on both sides.
-  const compactMacros = width - 64 < 3 * macroLabelWidth + 2 * dayGap;
+  const macroContentWidth = width - left - right - 64;
+  const compactMacros = macroContentWidth < 3 * macroLabelWidth + 2 * dayGap;
   const dayWidth = Math.ceil(42 * Math.max(1, fontScale));
   const dayRing = Math.ceil(34 * Math.max(1, fontScale));
   const summary = loadProgress(diary, today, range);
