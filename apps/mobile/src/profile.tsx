@@ -44,12 +44,14 @@ export function ProfileScreen({
   t,
   locale,
   target,
+  syncNotice,
   onTargets,
   onDiaryFiles,
 }: {
   t: Strings;
   locale: string;
   target: DailyNutritionTarget | null;
+  syncNotice: ReactNode;
   onTargets: () => void;
   onDiaryFiles: () => void;
 }) {
@@ -103,6 +105,7 @@ export function ProfileScreen({
         <Text accessibilityRole="header" style={local.section}>
           {t.profileData}
         </Text>
+        {syncNotice}
         <ProfileRow
           label={t.diaryFiles}
           icon={
