@@ -316,11 +316,11 @@ export function FoodDetail({
                 const value = preview[nutrient];
                 const isKcal = nutrient === "kcal";
                 const unit = isKcal ? "kcal" : "g";
-                const target = day?.target[nutrient] ?? null;
-                const prior = nutritionTargetProgress(before?.[nutrient] ?? null, target);
-                const after = nutritionTargetProgress(daily?.[nutrient] ?? null, target);
+                const beforeValue = beforeDisplay?.[nutrient] ?? null;
                 const afterValue = dailyDisplay?.[nutrient] ?? null;
                 const goal = goals?.[nutrient] ?? null;
+                const prior = nutritionTargetProgress(beforeValue, goal);
+                const after = nutritionTargetProgress(afterValue, goal);
                 const balance = targetAmountStatus(afterValue, goal, unit, locale, t);
                 const comparison =
                   daily && goal !== null
@@ -353,7 +353,7 @@ export function FoodDetail({
                       comparison
                         ? `${t.dayImpactValue(
                             t[label],
-                            describe(beforeDisplay?.[nutrient]),
+                            describe(beforeValue),
                             describe(value),
                             describe(afterValue),
                             describe(goal),
@@ -369,7 +369,7 @@ export function FoodDetail({
                         color={color}
                         fraction={after?.fraction ?? prior?.fraction}
                         baseline={prior?.fraction ?? 0}
-                        overflow={targetOverflow(prior?.ratio ?? null, after?.ratio ?? null)}
+                        overflow={targetOverflow(beforeValue, afterValue, goal)}
                       >
                         {!largeText && numeric}
                       </TargetRing>

@@ -236,6 +236,8 @@ export function TargetRing({
   const segmented = baseline !== undefined;
   const rim = segmented ? 6 : size >= 100 ? 13 : size >= 40 ? 4 : 3;
   const circle = { width: size, height: size, borderRadius: size / 2, borderWidth: rim };
+  const overflowInset = rim + 1;
+  const overflowSize = size - overflowInset * 2;
   return (
     <View style={[ringStyles.shell, { width: size, height: size }]}>
       <View
@@ -252,23 +254,23 @@ export function TargetRing({
           baseline={baseline}
         />
         {overflow && (
-          <>
-            <TargetArc
-              size={size}
-              rim={rim + 2}
-              color={colors.surface}
+          <View
+            style={{
+              position: "absolute",
+              top: overflowInset,
+              left: overflowInset,
+              width: overflowSize,
+              height: overflowSize,
+            }}
+          >
+            <TargetSegments
+              size={overflowSize}
+              rim={3}
+              color={color}
               amount={overflow.fraction}
+              baseline={overflow.baseline}
             />
-            <View style={ringStyles.overflow}>
-              <TargetSegments
-                size={size - 2}
-                rim={rim - 2}
-                color={color}
-                amount={overflow.fraction}
-                baseline={overflow.baseline}
-              />
-            </View>
-          </>
+          </View>
         )}
       </View>
       {children}
@@ -378,7 +380,6 @@ function TargetArc({
 const ringStyles = StyleSheet.create({
   shell: { alignItems: "center", justifyContent: "center", padding: 3 },
   paint: { position: "absolute", top: 0, left: 0, borderColor: "transparent" },
-  overflow: { position: "absolute", top: 1, left: 1, right: 1, bottom: 1 },
   clip: { position: "absolute", top: 0, overflow: "hidden" },
   cap: { position: "absolute", top: 0 },
 });
