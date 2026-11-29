@@ -76,7 +76,7 @@ export function SearchScreen({
   const [probe, setProbe] = useState(0);
   const [printedTrace, setPrintedTrace] = useState<string | null>(null);
   const eventTrace = useRef<string[]>([]);
-  const nativeOnly = probe >= 5;
+  const nativeOnly = probe === 5 || probe === 6;
   const { width, fontScale } = useWindowDimensions();
   // Leave enough room for the longest localized word alongside the icon.
   const stackFoodActions = width < Math.max(304, 296 * fontScale);
@@ -131,7 +131,7 @@ export function SearchScreen({
       </View>
       <View style={local.controls}>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-          {[0, 1, 2, 3, 4, 5, 6].map((mode) => (
+          {[0, 1, 2, 3, 4, 5, 6, 7].map((mode) => (
             <Pressable
               key={mode}
               accessibilityRole="button"
@@ -175,12 +175,12 @@ export function SearchScreen({
               onChangeText={nativeOnly ? undefined : onQuery}
               onFocus={nativeOnly ? undefined : () => setFocused(true)}
               onBlur={nativeOnly ? undefined : () => setFocused(false)}
-              maxLength={[0, 1, 2, 6].includes(probe) ? 120 : undefined}
-              autoCorrect={[0, 1, 3, 6].includes(probe) ? false : undefined}
-              returnKeyType={[0, 2, 3, 6].includes(probe) ? "search" : undefined}
+              maxLength={[0, 1, 2, 6, 7].includes(probe) ? 120 : undefined}
+              autoCorrect={[0, 1, 3, 6, 7].includes(probe) ? false : undefined}
+              returnKeyType={[0, 2, 3, 6, 7].includes(probe) ? "search" : undefined}
               style={local.search}
             />
-            {query !== "" && (
+            {query !== "" ? (
               <Pressable
                 accessibilityLabel={t.clearSearch}
                 accessibilityRole="button"
@@ -192,7 +192,9 @@ export function SearchScreen({
               >
                 <Text style={local.clearText}>×</Text>
               </Pressable>
-            )}
+            ) : probe === 7 ? (
+              <View style={local.clear} importantForAccessibility="no" />
+            ) : null}
           </View>
           <BarcodeShortcut label={t.scanBarcode} onPress={onBarcode} />
         </View>

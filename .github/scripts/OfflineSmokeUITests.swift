@@ -3,53 +3,25 @@ import XCTest
 final class OfflineSmokeUITests: XCTestCase {
     private let app = XCUIApplication(bundleIdentifier: "studio.lightwork.edo")
 
-    func testComparesSearchTraitsAndNativeEvents() throws {
+    func testComparesColdSearchInputAcrossLaunches() throws {
         continueAfterFailure = false
-        launch(language: "en", locale: "en_US")
-        try element("Log", tappable: true).tap()
-
         for (probe, variant) in [
-            "original", "default return key", "default autocorrect",
-            "no maximum length", "editor traits", "native-only editor traits", "native-only search traits",
-        ].enumerated() {
+            (0, "original first"),
+            (7, "reserved clear space"),
+            (1, "default return key"),
+            (6, "native-only original traits"),
+            (7, "reserved clear space repeat"),
+            (0, "original repeat"),
+        ] {
+            launch(language: "en", locale: "en_US")
+            try element("Log", tappable: true).tap()
             try element("Probe \(probe)", tappable: true).tap()
             let value = batchInput(variant, field: try field("Search by food name"))
             let events = try eventTrace()
             XCTAssertTrue(events.contains("change "), events)
-            print("EDO_SEARCH_TRACE \(variant) value=\(String(reflecting: value)) events=\(events)")
+            print("EDO_COLD_SEARCH_TRACE \(variant) value=\(String(reflecting: value)) events=\(events)")
+            app.terminate()
         }
-
-        try element("Probe 0", tappable: true).tap()
-        let search = try field("Search by food name")
-        search.tap()
-        let keyboard = app.keyboards.firstMatch
-        XCTAssertTrue(keyboard.waitForExistence(timeout: 10), app.debugDescription)
-        for letter in "apple" {
-            let key = keyboard.keys.matching(
-                NSPredicate(format: "label ==[c] %@", String(letter))
-            ).firstMatch
-            XCTAssertTrue(key.waitForExistence(timeout: 8), app.debugDescription)
-            key.tap()
-        }
-        let physicalKeys = search.value as? String ?? ""
-        print("EDO_SEARCH_TRACE software keyboard taps value=\(String(reflecting: physicalKeys)) events=\(try eventTrace())")
-
-        try element("Probe 4", tappable: true).tap()
-        try element("Probe 0", tappable: true).tap()
-        try element("Recent", tappable: true).tap()
-        let recent = batchInput("Search Recent", field: try field("Search by food name"))
-        print("EDO_SEARCH_TRACE Search Recent value=\(String(reflecting: recent)) events=\(try eventTrace())")
-
-        try element("Back", tappable: true).tap()
-        try element("Log", tappable: true).tap()
-        try element("Create food", tappable: true).tap()
-        let editor = batchInput("Food editor", field: try field("Name"))
-        print("EDO_SEARCH_TRACE independent food editor value=\(String(reflecting: editor))")
-        try element("Close food editor", tappable: true).tap()
-        try element("Back", tappable: true).tap()
-        try element("Foods", tappable: true).tap()
-        let library = batchInput("Foods library", field: try field("Search your foods"))
-        print("EDO_SEARCH_TRACE independent Foods library value=\(String(reflecting: library))")
     }
 
     private func eventTrace() throws -> String {
