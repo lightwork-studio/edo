@@ -44,6 +44,7 @@ export function ProfileScreen({
   t,
   locale,
   target,
+  fiberGoal,
   onTargets,
   onFddbImport,
   onDiaryFiles,
@@ -51,21 +52,38 @@ export function ProfileScreen({
   t: Strings;
   locale: string;
   target: DailyNutritionTarget | null;
+  fiberGoal: number | null;
   onTargets: () => void;
   onFddbImport?: () => void;
   onDiaryFiles: () => void;
 }) {
   const energy = target ? nutrientValue(target.kcal, locale, "kcal") : null;
-  const amounts =
-    target &&
-    macros.map(({ label, nutrient, color }) => ({
-      label: t[label],
-      color,
-      value: nutrientValue(target[nutrient], locale, "g"),
-    }));
-  const spokenTarget = amounts
-    ? [energy, ...amounts.map(({ label, value }) => `${label} ${value}`)].join(", ")
-    : undefined;
+  const amounts = [
+    ...(target
+      ? macros.map(({ label, nutrient, color }) => ({
+          label: t[label],
+          initial: t[label].slice(0, 1),
+          color,
+          value: nutrientValue(target[nutrient], locale, "g"),
+        }))
+      : []),
+    ...(fiberGoal === null
+      ? []
+      : [
+          {
+            label: t.fibre,
+            initial: t.macroInitials.fibre,
+            color: colors.fibre,
+            value: nutrientValue(fiberGoal, locale, "g"),
+          },
+        ]),
+  ];
+  const spokenTarget =
+    amounts.length > 0
+      ? [energy, ...amounts.map(({ label, value }) => `${label} ${value}`)]
+          .filter(Boolean)
+          .join(", ")
+      : undefined;
   return (
     <>
       <View style={styles.header}>
@@ -88,14 +106,14 @@ export function ProfileScreen({
           onPress={onTargets}
         >
           <Text style={styles.body}>{t.profileNutrition}</Text>
-          {amounts && (
+          {amounts.length > 0 && (
             <View style={local.amounts}>
-              <Text style={[styles.meta, styles.numbers, local.energy]}>{energy}</Text>
-              {amounts.map(({ label, value, color }) => (
+              {energy && <Text style={[styles.meta, styles.numbers, local.energy]}>{energy}</Text>}
+              {amounts.map(({ label, initial, value, color }) => (
                 <View key={label} style={local.amount}>
                   <View style={[local.dot, { backgroundColor: color }]} />
                   <Text style={styles.meta}>
-                    {label.slice(0, 1)} {value}
+                    {initial} {value}
                   </Text>
                 </View>
               ))}

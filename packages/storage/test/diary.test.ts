@@ -1012,12 +1012,15 @@ test("projects saved names and opens only the requested custom foods and recipes
 test("repeats a saved meal with fresh IDs, its new captured offset, and the original portions", async () => {
   const source = createDatabase();
   const diary = await source.start();
+  expect(diary.hasMealTemplates()).toBe(false);
   const template = { id: "saved-meal", name: "Synthetic lunch", items: meal.items };
   const original = meal.items[0];
   if (!original) throw new Error("The test fixture needs a diary item");
   const incomplete: DiaryMeal["items"] = new Array(2);
   expect(() => diary.saveMealTemplate({ ...template, items: incomplete })).toThrow(/record/);
+  expect(diary.hasMealTemplates()).toBe(false);
   diary.saveMealTemplate(template);
+  expect(diary.hasMealTemplates()).toBe(true);
   const saved = diary.listMealTemplates()[0];
   if (!saved) throw new Error("Expected a saved meal template");
   expect(saved).toEqual(template);
@@ -1040,6 +1043,7 @@ test("repeats a saved meal with fresh IDs, its new captured offset, and the orig
     { ...entry, items: [{ ...original, id: "new-item" }] },
   ]);
   expect(reopened.listMealTemplates()).toEqual([template]);
+  expect(reopened.hasMealTemplates()).toBe(true);
 });
 
 test.each(["custom food", "recipe", "template", "favorite"] as const)(
