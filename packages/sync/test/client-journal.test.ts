@@ -63,6 +63,77 @@ function diary(file: string, fresh = true) {
   };
 }
 
+test("rejects attempts and late responses from the original server after a binding move", async () => {
+  const scope = { release: "0.1", accountBinding: "account", lineage: "fixture" };
+  const newOrigin = "https://moved.example.test";
+  const remoteKey = { ...key, id: "remote-weight" };
+  const remoteChange = {
+    ...remoteKey,
+    state: "live",
+    revision: 1,
+    content: { ...edit("unused", 72).content, id: remoteKey.id },
+  };
+  const oldClient = createSyncClient({
+    origin: "https://original.example.test",
+    authorization: () => "Bearer fixture-original",
+    fetch: async (url) => {
+      if (String(url).endsWith("/hello")) {
+        return Response.json({
+          ...scope,
+          revision: 1,
+          restoredFrom: null,
+          features: ["write-records"],
+        });
+      }
+      if (String(url).endsWith("/pull")) {
+        return Response.json({ ...scope, cursor: 1, hasMore: false, changes: [remoteChange] });
+      }
+      return Response.json({
+        ...scope,
+        results: [{ status: "accepted", submissionId: "pending-weight", revision: 2 }],
+      });
+    },
+  });
+  const newClient = createSyncClient({
+    origin: newOrigin,
+    authorization: () => "Bearer fixture-moved",
+    fetch: async () =>
+      Response.json({ ...scope, revision: 2, restoredFrom: null, features: ["write-records"] }),
+  });
+  using local = diary(":memory:");
+  const oldSession = await oldClient.connect();
+  local.journal.bind(oldSession);
+  local.journal.commitLocal(key, edit("pending-weight", 71), () => local.set(71));
+  const attempt = local.journal.prepare(oldSession);
+  const receipt = await oldClient.push(oldSession, attempt);
+  const page = await oldClient.pull(oldSession, 0);
+  const pending = local.journal.queued();
+
+  // Simulate the committed binding change for a reviewed server move.
+  local.connection.run("UPDATE edo_sync_binding SET server = ?", newOrigin);
+  const moved = local.journal.history();
+  const reject = {
+    code: "account-changed",
+    message: expect.stringContaining("different sync server"),
+  };
+  expect(() => local.journal.prepare(oldSession)).toThrow(expect.objectContaining(reject));
+  expect(() => local.journal.applyResults(oldSession, receipt, local.receive)).toThrow(
+    expect.objectContaining(reject),
+  );
+  expect(() => local.journal.applyPage(oldSession, 0, page, local.receive)).toThrow(
+    expect.objectContaining(reject),
+  );
+  expect(local.journal.history()).toEqual(moved);
+  expect(local.journal.queued()).toEqual(pending);
+  expect(local.get()).toBe(71);
+  expect(local.get(remoteKey.id)).toBeNull();
+
+  const resumed = openSyncJournal(local.connection);
+  const newSession = await newClient.connect();
+  resumed.bind(newSession);
+  expect(resumed.prepare(newSession)).toEqual(attempt);
+});
+
 test("pages only persistent refusals and lets a reopened diary review each record", async () => {
   const directory = await mkdtemp(join(tmpdir(), "edo-blocked-sync-records-"));
   try {
