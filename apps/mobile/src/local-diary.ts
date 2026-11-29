@@ -1,7 +1,9 @@
+import { createDiaryItem, type Food } from "@edo/core";
 import { type OpenDiaryOptions, openDiary } from "@edo/storage";
 import { File } from "expo-file-system";
 import { moveAsync } from "expo-file-system/legacy";
 import { backupDatabaseAsync, deleteDatabaseAsync, openDatabaseAsync } from "expo-sqlite";
+import { localDay } from "./diary-view";
 import { connectionFor } from "./local-sqlite";
 
 const diaryName = "edo-diary.db";
@@ -64,6 +66,46 @@ async function openLocalDiaryConnection() {
   const db = await openDatabaseAsync(diaryName, { useNewConnection: true });
   try {
     const diary = await openDiary({ connection: connectionFor(db), backupBeforeMigration });
+    const yogurt: Food = {
+      id: { provider: "local", sourceId: "fractional-yogurt" },
+      name: "Mock yogurt",
+      release: null,
+      preparation: "prepared",
+      nutrition: {
+        basis: "per-100-g",
+        portionSize: { amount: 150, unit: "g" },
+        nutrients: { kcal: 100, proteinG: 8, availableCarbohydratesG: 10, fatG: 3, fiberG: null },
+      },
+    };
+    const applesauce: Food = {
+      ...yogurt,
+      id: { provider: "local", sourceId: "fractional-applesauce" },
+      name: "Äpfelmus",
+      nutrition: {
+        basis: "per-100-g",
+        nutrients: { kcal: 25, proteinG: 2, availableCarbohydratesG: 6, fatG: 1, fiberG: null },
+      },
+    };
+    const recipeId = "fractional-muesli";
+    const recipe = { id: recipeId, name: "Müsli mit Apfel", servings: 2 };
+    const current = diary.listRecipes([recipeId])[0];
+    if (!current) {
+      diary.saveCustomFood(yogurt);
+      diary.saveRecipe({
+        ...recipe,
+        ingredients: [createDiaryItem("applesauce-item", applesauce, { amount: 116, unit: "g" })],
+      });
+    } else if (
+      current.ingredients[0]?.portion.amount === 116 &&
+      diary
+        .listMeals(localDay(new Date()))
+        .some(({ items }) => items.some(({ food }) => food.id.sourceId === `recipe:${recipeId}`))
+    ) {
+      diary.saveRecipe({
+        ...recipe,
+        ingredients: [createDiaryItem("applesauce-item", applesauce, { amount: 464, unit: "g" })],
+      });
+    }
     return {
       diary,
       newId() {
