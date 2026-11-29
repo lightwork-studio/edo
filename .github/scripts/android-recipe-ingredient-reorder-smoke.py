@@ -1,5 +1,6 @@
 """Verify recipe ingredient reordering in an offline Android release."""
 
+import json
 import os
 from pathlib import Path
 import re
@@ -123,11 +124,31 @@ def move_first_sauce_after_second():
     )
 
 
-def open_recipe(foods, recipes, heading):
+def open_recipe(foods, recipes, heading, name="Recipe reorder fixture"):
     tap(foods)
     tap(recipes)
-    tap("Recipe reorder fixture", fragments=True)
+    tap(name, fragments=True)
     find(heading)
+
+
+def reveal(label, fragments=False):
+    width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
+    for attempt in range(12):
+        try:
+            return find(label, fragments=fragments, timeout=3)
+        except AssertionError:
+            if attempt == 11:
+                raise
+            x = str(width // 2)
+            adb("shell", "input", "swipe", x, str(height * 4 // 5), x, str(height * 2 // 5), "350")
+
+
+def fixture_order(log, marker):
+    for line in reversed(log.splitlines()):
+        if marker in line:
+            payload = line.split(marker, 1)[1]
+            return json.loads(payload[payload.index("["):payload.rindex("]") + 1])
+    raise AssertionError(f"Missing persisted order marker {marker!r}")
 
 
 adb("shell", "wm", "size", "780x1688")
@@ -154,6 +175,24 @@ move_first_sauce_after_second()
 expect_order(reordered)
 tap("Save recipe")
 find("Recipe reorder fixture", fragments=True)
+
+tap("Long recipe drag fixture", fragments=True)
+find("Edit recipe")
+first = find("Reorder Ingredient 01 with a long descriptive name")
+try:
+    find("Reorder Ingredient 14", timeout=3)
+except AssertionError:
+    pass
+else:
+    raise AssertionError("The long drag target must start outside the viewport")
+left, top, right, bottom = bounds(first)
+_, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
+x = str((left + right) // 2)
+adb("shell", "input", "swipe", x, str((top + bottom) // 2), x, str(height - 72), "11000")
+reveal("Save recipe")
+tap("Save recipe")
+find("Long recipe drag fixture", fragments=True)
+
 adb("shell", "am", "force-stop", APP)
 adb("logcat", "-c")
 adb("shell", "wm", "size", "640x1680")
@@ -163,10 +202,28 @@ start()
 assert_offline()
 find("Tag auswählen", fragments=True)
 log = adb("logcat", "-d", "-s", "ReactNativeJS")
-expected = '[["fixture-beans",100],["fixture-sauce-second",50],["fixture-sauce-first",125.5]]'
-if "EDO_RECIPE_ORDER_FIXTURE" not in log or expected not in log:
+expected = [["fixture-beans", 100], ["fixture-sauce-second", 50], ["fixture-sauce-first", 125.5]]
+if fixture_order(log, "EDO_RECIPE_ORDER_FIXTURE") != expected:
     raise AssertionError("The reopened SQLite order or portions do not match the saved recipe")
+long_order = fixture_order(log, "EDO_LONG_RECIPE_ORDER_FIXTURE")
+expected_long = {f"fixture-long-{ordinal:02}" for ordinal in range(1, 15)} | {"fixture-wide"}
+if len(long_order) != len(expected_long) or set(long_order) != expected_long:
+    raise AssertionError(f"The persisted long recipe lost an ingredient: {long_order!r}")
+if long_order.index("fixture-long-01") <= long_order.index("fixture-long-10"):
+    raise AssertionError(f"The dragged ingredient did not reach the initially offscreen rows: {long_order!r}")
 open_recipe("Essen", "Rezepte", "Rezept bearbeiten")
 find("Beans verschieben")
 capture("recipe-reordered-de-large-text")
-print("Android preserved both duplicate ingredients and exact portions on offline save and reopen.")
+
+adb("shell", "am", "force-stop", APP)
+adb("shell", "wm", "size", "700x1680")
+adb("shell", "settings", "put", "system", "font_scale", "1.25")
+start()
+open_recipe("Essen", "Rezepte", "Rezept bearbeiten", "Long recipe drag fixture")
+reveal("1.234 kcal")
+find("Long name with a serving verschieben")
+find("Einheit für Long name with a serving, Portion")
+find("1.234 kcal")
+capture("recipe-german-350dp-serving-and-calories")
+assert_offline()
+print("Android reordered visible and offscreen recipe rows and retained every stable ID after reopen.")

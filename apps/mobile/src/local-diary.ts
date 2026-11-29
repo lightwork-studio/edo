@@ -66,26 +66,27 @@ async function openLocalDiaryConnection() {
   try {
     const diary = await openDiary({ connection: connectionFor(db), backupBeforeMigration });
     const recipeId = "edo-recipe-reorder-fixture";
-    if (!diary.listRecipes().some(({ id }) => id === recipeId)) {
-      const ingredient = (id: string, name: string, sourceId: string, amount: number) => {
-        const food: Food = {
-          id: { provider: "local", sourceId },
-          name,
-          release: null,
-          preparation: "prepared",
-          nutrition: {
-            basis: "per-100-g",
-            nutrients: {
-              kcal: 48,
-              proteinG: 1,
-              availableCarbohydratesG: 2,
-              fatG: 3,
-              fiberG: 1,
-            },
+    const longRecipeId = "edo-long-reorder-fixture";
+    const ingredient = (id: string, name: string, sourceId: string, amount: number) => {
+      const food: Food = {
+        id: { provider: "local", sourceId },
+        name,
+        release: null,
+        preparation: "prepared",
+        nutrition: {
+          basis: "per-100-g",
+          nutrients: {
+            kcal: 48,
+            proteinG: 1,
+            availableCarbohydratesG: 2,
+            fatG: 3,
+            fiberG: 1,
           },
-        };
-        return createDiaryItem(id, food, { amount, unit: "g" });
+        },
       };
+      return createDiaryItem(id, food, { amount, unit: "g" });
+    };
+    if (!diary.listRecipes().some(({ id }) => id === recipeId)) {
       diary.saveRecipe({
         id: recipeId,
         name: "Recipe reorder fixture",
@@ -98,10 +99,42 @@ async function openLocalDiaryConnection() {
         ],
       });
     }
+    if (!diary.listRecipes().some(({ id }) => id === longRecipeId)) {
+      const items = Array.from({ length: 14 }, (_, position) => {
+        const ordinal = (position + 1).toString().padStart(2, "0");
+        const id = `fixture-long-${ordinal}`;
+        const name = `Ingredient ${ordinal}${position === 0 ? " with a long descriptive name" : ""}`;
+        return ingredient(id, name, id, 100);
+      });
+      const dense = ingredient("fixture-wide", "Long name with a serving", "fixture-wide", 100);
+      const food: Food = {
+        ...dense.food,
+        nutrition: {
+          basis: "per-portion",
+          portionSize: { amount: 50, unit: "g" },
+          nutrients: { ...dense.food.nutrition.nutrients, kcal: 1_234 },
+        },
+      };
+      diary.saveRecipe({
+        id: longRecipeId,
+        name: "Long recipe drag fixture",
+        servings: 3,
+        ingredients: [...items, createDiaryItem(dense.id, food, { amount: 1, unit: "portion" })],
+      });
+    }
     const fixture = diary.listRecipes().find(({ id }) => id === recipeId);
     console.info(
       "EDO_RECIPE_ORDER_FIXTURE",
       JSON.stringify(fixture?.ingredients.map(({ id, portion }) => [id, portion.amount])),
+    );
+    console.info(
+      "EDO_LONG_RECIPE_ORDER_FIXTURE",
+      JSON.stringify(
+        diary
+          .listRecipes()
+          .find(({ id }) => id === longRecipeId)
+          ?.ingredients.map(({ id }) => id),
+      ),
     );
     return {
       diary,
