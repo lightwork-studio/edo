@@ -300,7 +300,7 @@ export function ProgressScreen({
               ]}
               style={local.weekScroller}
             >
-              {summary.days.map(({ day, nutrition, target }) => {
+              {summary.days.map(({ day, nutrition, target, overTargetKcal }) => {
                 const rawKcal = nutrition?.kcal ?? null;
                 const kcal = rawKcal === null ? null : roundEnergyKcal(rawKcal);
                 const targetKcal = target?.target.kcal ?? null;
@@ -308,9 +308,7 @@ export function ProgressScreen({
                 const dayDate = calendarDate(day);
                 const current = day === today;
                 const progress = nutritionTargetProgress(rawKcal, targetKcal);
-                const deviation =
-                  kcal !== null && roundedTarget !== null && !current ? kcal - roundedTarget : 0;
-                const difference = deviation > 0 ? displayNumber(deviation, locale, 0) : null;
+                const difference = overTargetKcal ? displayNumber(overTargetKcal, locale, 0) : null;
                 const accessibility = [`${weekday.format(dayDate)}, ${dateText(day)}`];
                 if (current) accessibility.push(t.today);
                 accessibility.push(
@@ -365,6 +363,11 @@ export function ProgressScreen({
                   displayNumber(summary.completedDays, locale, 0),
                   summary.completedDays,
                 )}
+                {summary.calorieOverTargetDays !== null &&
+                  ` · ${t.progressDaysOverTarget(
+                    displayNumber(summary.calorieOverTargetDays, locale, 0),
+                    summary.calorieOverTargetDays,
+                  )}`}
               </Text>
             )}
           </View>
