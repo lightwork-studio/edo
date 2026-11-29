@@ -52,7 +52,10 @@ def find(expected, fragments=False, widget=None, resource=None, timeout=55):
 
 
 def tap(label, fragments=False, widget=None, resource=None):
-    node = find(label, fragments=fragments, widget=widget, resource=resource)
+    tap_node(find(label, fragments=fragments, widget=widget, resource=resource))
+
+
+def tap_node(node):
     left, top, right, bottom = map(int, re.findall(r"\d+", node.attrib["bounds"]))
     if right <= left or bottom <= top:
         raise AssertionError(f"Cannot tap empty bounds {node.attrib['bounds']}")
@@ -111,6 +114,10 @@ find("Target 230 g. 42 g over.", fragments=True)
 find("Target 150 g. 22 g left.", fragments=True)
 find("Target 70 g. 12 g over.", fragments=True)
 capture("food-detail-over-target-en")
+tap("250 g")
+find("Target 70 g. 76.5 g over.", fragments=True)
+capture("food-detail-saturated-fat-en")
+tap("100 g")
 tap("Add 100 g · 864 kcal")
 tap("Edoproof Pizza, 100 g, 864 kcal")
 find("Other logged food", fragments=True)
@@ -134,9 +141,9 @@ adb("shell", "settings", "put", "system", "font_scale", "1.5")
 app_locale("de-DE")
 start()
 assert_offline()
-tap("Edoproof Pizza, 100 g, 864 kcal")
-find("Dein Tag mit dieser Portion")
-reveal("Ziel 230 g. 42 g darüber.")
+tap_node(reveal("Edoproof Pizza, 100 g, 864 kcal"))
+reveal("Dein Tag mit dieser Portion")
 reveal("Ziel 150 g. 22 g übrig.")
+reveal("Ziel 230 g. 42 g darüber.")
 capture("food-detail-over-target-de-large")
 print("Verified English and German overflow, partial edit, unknown values and persisted original on offline Android.")
