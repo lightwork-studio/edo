@@ -159,12 +159,22 @@ it("can drag past uneven endpoint centers and scroll within the actual viewport 
   ).toBe(0);
 
   const frame = { top: 80, height: 500, offset: 200, contentHeight: 1_000 };
-  expect(ingredientEdgeScroll(frame, 95)).toBe(180);
-  expect(ingredientEdgeScroll(frame, 330)).toBe(200);
-  expect(ingredientEdgeScroll(frame, 565)).toBe(220);
-  expect(ingredientEdgeScroll({ ...frame, offset: 3 }, 95)).toBe(0);
-  expect(ingredientEdgeScroll({ ...frame, offset: 493 }, 565)).toBe(500);
-  expect(ingredientEdgeScroll({ ...frame, height: 0 }, 565)).toBe(200);
+  expect(ingredientEdgeScroll(frame, 330, 95)).toBe(180);
+  expect(ingredientEdgeScroll(frame, 95, 330)).toBe(200);
+  expect(ingredientEdgeScroll(frame, 330, 565)).toBe(220);
+  expect(ingredientEdgeScroll({ ...frame, offset: 3 }, 330, 95)).toBe(0);
+  expect(ingredientEdgeScroll({ ...frame, offset: 493 }, 330, 565)).toBe(500);
+  expect(ingredientEdgeScroll({ ...frame, height: 0 }, 330, 565)).toBe(200);
+});
+
+it("does not scroll a viewport edge until the drag handle moves beyond touch jitter", () => {
+  const frame = { top: 80, height: 500, offset: 200, contentHeight: 1_000 };
+  expect(ingredientEdgeScroll(frame, 95, 95)).toBe(200);
+  expect(ingredientEdgeScroll(frame, 565, 565)).toBe(200);
+  expect(ingredientEdgeScroll(frame, 95, 91)).toBe(200);
+  expect(ingredientEdgeScroll(frame, 565, 570)).toBe(200);
+  expect(ingredientEdgeScroll(frame, 95, 87)).toBe(180);
+  expect(ingredientEdgeScroll(frame, 565, 573)).toBe(220);
 });
 
 it("moves duplicate names by ingredient identity and saves order without changing portions", async () => {

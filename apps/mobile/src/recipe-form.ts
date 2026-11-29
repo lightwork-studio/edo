@@ -39,8 +39,16 @@ export function ingredientDragBounds(
   return { min: ingredientCenter(first) - center - 1, max: ingredientCenter(last) - center + 1 };
 }
 
-export function ingredientEdgeScroll(frame: IngredientScrollFrame, pointerY: number): number {
-  if (frame.height <= 0) return frame.offset;
+export function ingredientDragHasMoved(startY: number, pointerY: number): boolean {
+  return Math.abs(pointerY - startY) >= 8;
+}
+
+export function ingredientEdgeScroll(
+  frame: IngredientScrollFrame,
+  startY: number,
+  pointerY: number,
+): number {
+  if (frame.height <= 0 || !ingredientDragHasMoved(startY, pointerY)) return frame.offset;
   const edge = Math.min(52, frame.height / 4);
   const position = pointerY - frame.top;
   const direction = position < edge ? -1 : position > frame.height - edge ? 1 : 0;
