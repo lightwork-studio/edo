@@ -24,10 +24,10 @@ their own release paths.
 - The existing production and staging Workers must already exist in the Edo Cloudflare account.
   The CI credential only uploads and activates versions of the existing Worker. It doesn't
   change routes, custom domains, or `workers.dev` settings.
-- For a fresh account, apply the infrastructure first so the bucket exists. Then create the
-  Worker and attach `edo.timweb.app` once from a clean checkout of the current, CI-passing
-  `main` commit, using a short-lived credential that can edit Workers and the zone's routes. Revoke
-  that credential afterwards.
+- For a fresh account, apply the infrastructure repository's Edo configuration first so the
+  bucket exists. Then create the Worker and attach `edo.timweb.app` once from a clean checkout
+  of the current, CI-passing `main` commit, using a short-lived credential that can edit
+  Workers and the zone's routes. Revoke that credential afterwards.
 
   ```sh
   git switch --detach origin/main
@@ -42,8 +42,10 @@ their own release paths.
 ## Install or rotate the Worker credential
 
 From Cloudflare **Manage Account → Account API Tokens**, create a short-lived account-owned
-token with **Account API Tokens Write** on the Edo account. Pass it in a private file and
-use a Workers metadata-read credential as `CLOUDFLARE_API_TOKEN` for this step.
+token with **Account API Tokens Write** on the Edo account. Use Node 24 and the GitHub CLI,
+signed in as a repository admin for `lightwork-studio/edo` that can set environment secrets:
+the script creates the Cloudflare token before it writes the GitHub secret. Pass the token in a
+private file and use a Workers metadata-read credential as `CLOUDFLARE_API_TOKEN` for this step.
 
 ```sh
 node infra/catalog/rotate-worker-token.mjs "$BOOTSTRAP_TOKEN_FILE"
