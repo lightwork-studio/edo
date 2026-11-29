@@ -1,7 +1,7 @@
 import { type CatalogDatabase, searchBls } from "@edo/catalog-import/bls-search";
 import { type Food, type Portion, type Recipe, roundNutritionForDisplay } from "@edo/core";
 import type { PackagedFoodCache } from "@edo/storage";
-import { useEffect, useRef, useState } from "react";
+import { type ComponentRef, useEffect, useRef, useState } from "react";
 import {
   Animated,
   Keyboard,
@@ -10,7 +10,6 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  useWindowDimensions,
   View,
 } from "react-native";
 import { openFoodFactsLicenseUrl } from "./barcode";
@@ -20,7 +19,10 @@ import { searchCachedPackagedFoods } from "./packaged-food-search";
 import {
   type IngredientDraft,
   type IngredientLayout,
+  type IngredientScrollFrame,
+  ingredientDragBounds,
   ingredientDropIndex,
+  ingredientEdgeScroll,
   ingredientUnitChange,
   ingredientUnits,
   moveRecipeIngredient,
@@ -110,11 +112,25 @@ type PortionChanges = Partial<Pick<IngredientDraft, "amount" | "unit">>;
 type IngredientReorder = {
   index: number;
   total: number;
-  start: (pageY: number) => void;
+  start: (pageY: number) => boolean;
   move: (pageY: number) => void;
   end: (pageY?: number) => void;
   step: (direction: -1 | 1) => void;
 };
+
+type IngredientDrag = {
+  id: string;
+  startY: number;
+  pointerY: number;
+  startOffset: number;
+  min: number;
+  max: number;
+};
+
+function dragDisplacement(drag: IngredientDrag, frame: IngredientScrollFrame) {
+  const distance = drag.pointerY - drag.startY + frame.offset - drag.startOffset;
+  return Math.max(drag.min, Math.min(drag.max, distance));
+}
 
 export function RecipeEditor({
   language,
@@ -157,12 +173,28 @@ export function RecipeEditor({
   const [dragged, setDragged] = useState<string>();
   const [dragOffset] = useState(() => new Animated.Value(0));
   const layouts = useRef(new Map<string, IngredientLayout>());
-  const drag = useRef<{ id: string; startY: number; min: number; max: number } | null>(null);
-  const { width, fontScale } = useWindowDimensions();
-  const compactIngredients = width < 350 || fontScale >= 1.35;
+  const editorScroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const drag = useRef<IngredientDrag | null>(null);
+  const scrollFrame = useRef<IngredientScrollFrame>({
+    top: 0,
+    height: 0,
+    offset: 0,
+    contentHeight: 0,
+  });
   const ingredientRefresh = useRef<{ controller: AbortController; food: Food } | null>(null);
   const submitted = useRef(false);
   useEffect(() => () => ingredientRefresh.current?.controller.abort(), []);
+  useEffect(() => {
+    if (dragged === undefined) return;
+    const timer = setInterval(() => {
+      const active = drag.current;
+      if (!active) return;
+      const frame = scrollFrame.current;
+      const next = ingredientEdgeScroll(frame, active.pointerY);
+      if (next !== frame.offset) editorScroll.current?.scrollTo({ y: next, animated: false });
+    }, 40);
+    return () => clearInterval(timer);
+  }, [dragged]);
   const hasPackagedIngredients = ingredients.some(
     ({ original }) => original.food.id.provider === "open-food-facts",
   );
@@ -261,22 +293,24 @@ export function RecipeEditor({
       !Number.isFinite(pageY) ||
       ingredientDropIndex(ingredients, layouts.current, id, 0) === null
     ) {
-      return;
+      return false;
     }
     drag.current = {
       id,
       startY: pageY,
-      min: start.y - row.y,
-      max: end.y + end.height - row.y - row.height,
+      pointerY: pageY,
+      startOffset: scrollFrame.current.offset,
+      ...ingredientDragBounds(row, start, end),
     };
-    Keyboard.dismiss();
     setDragged(id);
+    return true;
   }
 
   function moveDrag(id: string, pageY: number) {
     const active = drag.current;
     if (active?.id === id && Number.isFinite(pageY)) {
-      dragOffset.setValue(Math.max(active.min, Math.min(active.max, pageY - active.startY)));
+      active.pointerY = pageY;
+      dragOffset.setValue(dragDisplacement(active, scrollFrame.current));
     }
   }
 
@@ -286,8 +320,10 @@ export function RecipeEditor({
     drag.current = null;
     dragOffset.setValue(0);
     setDragged(undefined);
-    if (pageY !== undefined) {
-      const target = ingredientDropIndex(ingredients, layouts.current, id, pageY - active.startY);
+    if (pageY !== undefined && Number.isFinite(pageY)) {
+      active.pointerY = pageY;
+      const distance = dragDisplacement(active, scrollFrame.current);
+      const target = ingredientDropIndex(ingredients, layouts.current, id, distance);
       if (target !== null) {
         setIngredients((items) =>
           items === ingredients ? moveRecipeIngredient(items, id, target) : items,
@@ -305,7 +341,24 @@ export function RecipeEditor({
         </Text>
       </View>
       <ScrollView
+        ref={editorScroll}
         scrollEnabled={dragged === undefined}
+        scrollEventThrottle={16}
+        onLayout={({ nativeEvent: { layout } }) => {
+          scrollFrame.current.height = layout.height;
+          editorScroll.current?.measure((_x, _y, _width, _height, _pageX, pageY) => {
+            scrollFrame.current.top = pageY;
+          });
+        }}
+        onScroll={({ nativeEvent: { contentOffset } }) => {
+          scrollFrame.current.offset = contentOffset.y;
+          if (drag.current) {
+            dragOffset.setValue(dragDisplacement(drag.current, scrollFrame.current));
+          }
+        }}
+        onContentSizeChange={(_width, height) => {
+          scrollFrame.current.contentHeight = height;
+        }}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.content}
       >
@@ -395,7 +448,6 @@ export function RecipeEditor({
                     }
                     language={language}
                     locale={locale}
-                    compact={compactIngredients}
                     reorder={
                       ingredients.length > 1
                         ? {
@@ -521,7 +573,6 @@ function IngredientRow({
   kcal,
   language,
   locale,
-  compact,
   reorder,
   onChange,
   onRemove,
@@ -530,7 +581,6 @@ function IngredientRow({
   kcal: number | null;
   language: Language;
   locale: string;
-  compact: boolean;
   reorder?: IngredientReorder;
   onChange: (changes: PortionChanges) => void;
   onRemove: () => void;
@@ -552,8 +602,8 @@ function IngredientRow({
     : [];
   return (
     <View style={local.ingredient}>
-      <View style={[local.ingredientLine, compact && local.compactIngredientLine]}>
-        <View style={[local.ingredientIdentity, !compact && styles.stretch]}>
+      <View style={local.ingredientLine}>
+        <View style={local.ingredientIdentity}>
           {reorder && (
             <View
               accessible
@@ -598,7 +648,7 @@ function IngredientRow({
             )}
           </View>
         </View>
-        <View style={[local.ingredientControls, compact && local.compactIngredientControls]}>
+        <View style={local.ingredientControls}>
           <View style={local.amount}>
             <TextInput
               accessibilityLabel={`${words.ingredientAmount(name)} (${unitName(unit)})`}
@@ -831,11 +881,31 @@ const local = StyleSheet.create({
     borderBottomColor: colors.border,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  ingredientLine: { minHeight: 54, flexDirection: "row", alignItems: "center", gap: 8 },
-  compactIngredientLine: { flexDirection: "column", alignItems: "stretch", gap: 0, paddingTop: 4 },
-  ingredientIdentity: { minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4 },
-  ingredientControls: { flexDirection: "row", alignItems: "center", gap: 8 },
-  compactIngredientControls: { alignSelf: "flex-end", flexWrap: "wrap", maxWidth: "100%" },
+  ingredientLine: {
+    minHeight: 54,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    columnGap: 8,
+  },
+  ingredientIdentity: {
+    flexBasis: 144,
+    flexGrow: 1,
+    flexShrink: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  ingredientControls: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    marginLeft: "auto",
+    maxWidth: "100%",
+    gap: 8,
+  },
   ingredientHandle: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
   grip: { color: colors.muted, fontSize: 17 },
   amount: {

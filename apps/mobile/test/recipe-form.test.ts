@@ -4,7 +4,9 @@ import { openDiary, openPackagedFoodCache, type SqliteConnection } from "@edo/st
 import { expect, it } from "vitest";
 import { searchCachedPackagedFoods } from "../src/packaged-food-search.ts";
 import {
+  ingredientDragBounds,
   ingredientDropIndex,
+  ingredientEdgeScroll,
   ingredientUnitChange,
   ingredientUnits,
   moveRecipeIngredient,
@@ -139,6 +141,31 @@ function sqliteConnection(db: DatabaseSync): SqliteConnection {
     all: (sql, ...parameters) => db.prepare(sql).all(...parameters),
   };
 }
+
+it("can drag past uneven endpoint centers and scroll within the actual viewport bounds", () => {
+  const first = { y: 0, height: 96 };
+  const last = { y: 96, height: 54 };
+  const positions = new Map([
+    ["first", first],
+    ["last", last],
+  ]);
+  const items = [newRecipeIngredient("first", baseFood), newRecipeIngredient("last", baseFood)];
+  expect(ingredientDropIndex(items, positions, "first", 54)).toBe(0);
+  expect(
+    ingredientDropIndex(items, positions, "first", ingredientDragBounds(first, first, last).max),
+  ).toBe(1);
+  expect(
+    ingredientDropIndex(items, positions, "last", ingredientDragBounds(last, first, last).min),
+  ).toBe(0);
+
+  const frame = { top: 80, height: 500, offset: 200, contentHeight: 1_000 };
+  expect(ingredientEdgeScroll(frame, 95)).toBe(180);
+  expect(ingredientEdgeScroll(frame, 330)).toBe(200);
+  expect(ingredientEdgeScroll(frame, 565)).toBe(220);
+  expect(ingredientEdgeScroll({ ...frame, offset: 3 }, 95)).toBe(0);
+  expect(ingredientEdgeScroll({ ...frame, offset: 493 }, 565)).toBe(500);
+  expect(ingredientEdgeScroll({ ...frame, height: 0 }, 565)).toBe(200);
+});
 
 it("moves duplicate names by ingredient identity and saves order without changing portions", async () => {
   using db = new DatabaseSync(":memory:");
