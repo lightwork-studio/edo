@@ -96,21 +96,28 @@ def open_diary():
     find("Choose a day", contains=True)
 
 
+def camera_denial(node):
+    return node.get("resource-id", "").endswith("permission_deny_button") or any(
+        label in labels(node) for label in ("Don’t allow", "Don't allow")
+    )
+
+
+def barcode_input(node):
+    return node.get("class") == EDIT_TEXT and any(
+        label in labels(node) for label in ("Product barcode", "Enter barcode digits")
+    )
+
+
 def enter_barcode(code):
     tap("Scan barcode")
 
-    def ready(node):
-        return (
-            node.get("resource-id", "").endswith(":id/permission_deny_button")
-            or (node.get("class") == EDIT_TEXT
-                and any(value in labels(node) for value in ("Product barcode", "Enter barcode digits")))
-        )
-
-    node = wait_for("manual barcode input or the camera permission prompt", ready)
-    if node.get("class") != EDIT_TEXT:
+    node = wait_for(
+        "manual barcode input or the camera permission prompt",
+        lambda node: camera_denial(node) or barcode_input(node),
+    )
+    if camera_denial(node):
         tap_node(node)
-        node = wait_for("manual barcode input", ready)
-        assert node.get("class") == EDIT_TEXT
+        node = wait_for("manual barcode input", barcode_input)
     tap_node(node)
     adb("shell", "input", "text", code)
     find(code, widget=EDIT_TEXT)
@@ -168,6 +175,7 @@ def main():
     tap(f'Add {logged["amount"]} · {logged["kcal"]} kcal')
     check_saved(logged)
     capture(output, "01-portion-saved-offline")
+    print("Saved the 100 ml / 42 kcal cached portion offline.")
 
     check_lookup(favorite)
     tap(favorite["name"], contains=True)
