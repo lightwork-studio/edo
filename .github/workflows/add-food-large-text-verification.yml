@@ -2,7 +2,7 @@ name: Android Add Food large-text verification
 
 on:
   push:
-    branches: [verify/native-add-food-large-text]
+    branches: [verify/native-add-food-large-text-android]
 
 permissions:
   contents: read
@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Record the integrated source under test
         run: |
           expected=f7565ba0f149dc612820696be2fea9867977d45b
@@ -55,9 +55,12 @@ jobs:
         working-directory: apps/mobile/android
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
-          if ! ./gradlew :app:assembleRelease --console=plain -PreactNativeArchitectures=x86_64; then
-            sleep 15
-            ./gradlew :app:assembleRelease --console=plain --refresh-dependencies -PreactNativeArchitectures=x86_64
+          build() {
+            ./gradlew :app:assembleRelease --console=plain --max-workers=2 -PreactNativeArchitectures=x86_64
+          }
+          if ! build; then
+            sleep 45
+            build
           fi
       - name: Exercise Add Food layouts in the offline diary
         run: |
