@@ -39,6 +39,7 @@ export function BarcodeScreen({
   onPick,
   onBack,
   onSearch,
+  onCacheRetry,
   openCameraInitially,
 }: {
   t: Strings;
@@ -51,6 +52,7 @@ export function BarcodeScreen({
   onPick: (food: PackagedFood) => void;
   onBack: () => void;
   onSearch?: () => void;
+  onCacheRetry?: () => void;
   openCameraInitially?: boolean;
 }) {
   const [digits, setDigits] = useState(code);
@@ -225,6 +227,12 @@ export function BarcodeScreen({
             locale={locale}
             onPick={onPick}
             onSearch={searchByName}
+          />
+        )}
+        {!pending && currentResult?.status === "unavailable" && onCacheRetry && (
+          <Notice
+            text={t.favoriteCacheUnavailable}
+            action={{ label: t.retry, onPress: onCacheRetry }}
           />
         )}
       </ScrollView>
