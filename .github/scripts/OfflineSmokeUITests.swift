@@ -14,7 +14,13 @@ final class OfflineSmokeUITests: XCTestCase {
         tapButton("Add 100 g · 52 kcal")
         requireText("52 kcal so far")
 
-        tapButton("Save meal at")
+        let saveMeal = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Save meal at")).firstMatch
+        XCTAssertTrue(saveMeal.waitForExistence(timeout: 18), app.debugDescription)
+        for _ in 0..<3 where !saveMeal.isHittable {
+            app.scrollViews.firstMatch.swipeUp()
+        }
+        XCTAssertTrue(saveMeal.isHittable, app.debugDescription)
+        saveMeal.tap()
         let name = app.textFields.matching(NSPredicate(format: "label == %@", "Meal name")).firstMatch
         XCTAssertTrue(name.waitForExistence(timeout: 20), app.debugDescription)
         enter("morning", into: name)
@@ -82,7 +88,7 @@ final class OfflineSmokeUITests: XCTestCase {
     @discardableResult
     private func requireButton(_ label: String) -> XCUIElement {
         let button = app.buttons
-            .matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
+            .matching(NSPredicate(format: "label BEGINSWITH[c] %@", label)).firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 18), app.debugDescription)
         XCTAssertTrue(button.isHittable, app.debugDescription)
         return button
