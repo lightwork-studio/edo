@@ -50,4 +50,18 @@ Exercise the app and server with the same release, a previous client against a n
 
 The HTTP compatibility test uses the candidate and an unpublished test release with an extra field and capability. It verifies an older client's write preserves the field, a newer client falls back to the current server, and disjoint releases leave the account revision unchanged. [HTTP compatibility tests](../apps/sync-node/test/sync-http.test.ts)
 
+The [release matrix](../packages/sync/test/compatibility-matrix.test.ts) runs the shared sync client and device journal against the HTTP service and SQLite store for each pair below. Release `0.1` is the only release that the client and server define, so `0.1` with `0.1` is the only supported pair. `0.2` and the read-only server are unpublished test profiles. The shipped record projector refuses `0.2` writes, so those rows check negotiation only.
+
+| Client offers | Server offers   | Result                               |
+| ------------- | --------------- | ------------------------------------ |
+| `0.1`         | `0.1`           | Writes on `0.1` (supported)          |
+| `0.1`         | `0.2`, `0.1`    | Writes on `0.1`                      |
+| `0.2`, `0.1`  | `0.1`           | Writes on `0.1`                      |
+| `0.2`, `0.1`  | `0.2`, `0.1`    | Writes on `0.2`                      |
+| any           | read-only `0.1` | Read only. Pending edits stay queued |
+| `0.1`         | `0.2` only      | Refused. Pending edits stay queued   |
+| `0.2` only    | `0.1`           | Refused. Pending edits stay queued   |
+
+In each refused row the device first binds with a compatible build and saves an edit. The refused hello leaves the edit, its local value and the account revision unchanged. The edit uploads after the device reconnects with a compatible build. The matrix does not cover published releases, builds from earlier commits or the mobile app, which does not yet use the sync client.
+
 The account credential and pairing flow, the retention of submission receipts, and the rule for two different nutrition targets saved for the same day on disconnected devices need decisions before managed rollout. The backup format and offline SQLite migrations have their own versions.
