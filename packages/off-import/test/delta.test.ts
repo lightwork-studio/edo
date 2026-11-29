@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -197,6 +197,58 @@ test("a concurrent restore wins over deltas based on the release it replaced", a
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test.each(["unchanged", "newer"] as const)(
+  "recognizes a byte-identical reactivation before the %s delta decision",
+  async (mode) => {
+    const { root, activePath } = await setup();
+    try {
+      const old = await readFile(activePath);
+      const oldDigest = createHash("sha256").update(old).digest("hex");
+      await refreshOpenFoodFactsDeltas(root, {
+        bootstrapFrom: first,
+        fetcher: feed([[first, second, archive([product("10000000", "Newer", first + 60)])]]),
+        now,
+      });
+      const selected = await readFile(activePath);
+      const selectedDigest = createHash("sha256").update(selected).digest("hex");
+      const receipts = join(root, openFoodFactsCatalog.provider, "delta-sources");
+      const priorReceipts = (await readdir(receipts)).sort();
+      const next = feed(
+        mode === "unchanged"
+          ? [[first, second, archive([])]]
+          : [[second, third, archive([product("10000000", "Newest", second + 60)])]],
+      );
+
+      await expect(
+        refreshOpenFoodFactsDeltas(root, {
+          async fetcher(input) {
+            const index = String(input) === openFoodFactsCatalog.deltaIndexUrl;
+            if (index === (mode === "unchanged")) {
+              await restoreOpenFoodFactsRelease(root, oldDigest);
+              expect(await readFile(activePath)).toEqual(old);
+              await restoreOpenFoodFactsRelease(root, selectedDigest);
+              expect(await readFile(activePath)).toEqual(selected);
+            }
+            return next(input);
+          },
+          now,
+        }),
+      ).rejects.toThrow(
+        mode === "unchanged"
+          ? "Active catalog changed during delta check"
+          : "Active catalog changed before publication",
+      );
+      expect(await readFile(activePath)).toEqual(selected);
+      expect((await readdir(receipts)).sort()).toEqual(priorReceipts);
+      expect((await refreshOpenFoodFactsDeltas(root, { fetcher: next, now })).status).toBe(
+        mode === "unchanged" ? "unchanged" : "published",
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test("rejects old bootstrap windows, incomplete products, and invalid UTF-8 without activating them", async () => {
   const { root, activePath } = await setup();
