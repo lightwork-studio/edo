@@ -1,9 +1,11 @@
 import type { Recipe } from "@edo/core";
 import {
   type DiaryMeal,
+  type NutritionTargetRecord,
   type openDiary,
   readMealSnapshot,
   readMealTemplateSnapshot,
+  readNutritionTargetSnapshot,
   readRecipeSnapshot,
   type SavedMealTemplate,
 } from "@edo/storage";
@@ -43,6 +45,10 @@ export type SyncBlocker = {
     readonly phone: SavedMealReviewSide;
     readonly account: SavedMealReviewSide;
   };
+  readonly nutritionTarget?: {
+    readonly phone: NutritionTargetReviewSide;
+    readonly account: NutritionTargetReviewSide;
+  };
 };
 
 type ReviewSide<T> =
@@ -58,6 +64,9 @@ export type WeighInReviewSide = ReviewSide<{
 export type MealReviewSide = ReviewSide<{ readonly meal: Omit<DiaryMeal, "id"> }>;
 export type RecipeReviewSide = ReviewSide<{ readonly recipe: Omit<Recipe, "id"> }>;
 export type SavedMealReviewSide = ReviewSide<{ readonly template: Omit<SavedMealTemplate, "id"> }>;
+export type NutritionTargetReviewSide = ReviewSide<{
+  readonly snapshot: Omit<NutritionTargetRecord, "id">;
+}>;
 
 export function reviewQuantityFormatter(locale: string): (amount: number) => string {
   const formatter = new Intl.NumberFormat(locale);
@@ -123,6 +132,14 @@ function recipeValues(content: Record<string, unknown>, id: string): RecipeRevie
 function savedMealValues(content: Record<string, unknown>, id: string): SavedMealReviewSide {
   const template = capturedValues(content, id, readMealTemplateSnapshot);
   return template ? { state: "live", template } : { state: "unavailable" };
+}
+
+function nutritionTargetValues(
+  content: Record<string, unknown>,
+  id: string,
+): NutritionTargetReviewSide {
+  const snapshot = capturedValues(content, id, readNutritionTargetSnapshot);
+  return snapshot ? { state: "live", snapshot } : { state: "unavailable" };
 }
 
 function latestAccountSide<T>(
@@ -205,6 +222,15 @@ export function readSyncBlocker(
           phone:
             device.op === "put" ? savedMealValues(device.content, key.id) : { state: "deleted" },
           account: latestAccountSide(review, key, savedMealValues),
+        },
+      }),
+      ...(key.kind === "nutrition-target" && {
+        nutritionTarget: {
+          phone:
+            device.op === "put"
+              ? nutritionTargetValues(device.content, key.id)
+              : { state: "deleted" },
+          account: latestAccountSide(review, key, nutritionTargetValues),
         },
       }),
     };

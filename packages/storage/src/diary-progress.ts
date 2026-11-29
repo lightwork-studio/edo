@@ -59,7 +59,7 @@ export function prepareWeighIn(entry: WeighIn): WeighIn {
   });
 }
 
-export function readNutritionTarget(row: SqlRow): NutritionTargetRecord {
+export function readNutritionTarget(row: Readonly<Record<string, unknown>>): NutritionTargetRecord {
   return {
     id: diaryId(row.id, "target ID"),
     effectiveDay: readDay(row.effective_day),
@@ -72,6 +72,27 @@ export function readNutritionTarget(row: SqlRow): NutritionTargetRecord {
       availableCarbohydratesG: grams(row.carbohydrate_g, "carbohydrate target"),
     },
   };
+}
+
+export function readNutritionTargetSnapshot(input: unknown): NutritionTargetRecord {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new TypeError("Invalid nutrition target snapshot");
+  }
+  const record = input as Record<string, unknown>;
+  if (!record.target || typeof record.target !== "object" || Array.isArray(record.target)) {
+    throw new TypeError("Invalid nutrition target values");
+  }
+  const target = record.target as Record<string, unknown>;
+  return readNutritionTarget({
+    id: record.id,
+    effective_day: record.effectiveDay,
+    configured_at: record.configuredAt,
+    mode: record.mode,
+    kcal: target.kcal,
+    protein_g: target.proteinG,
+    fat_g: target.fatG,
+    carbohydrate_g: target.availableCarbohydratesG,
+  });
 }
 
 export function validateTargetBudget(target: DailyNutritionTarget): void {

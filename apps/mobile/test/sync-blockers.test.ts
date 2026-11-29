@@ -603,3 +603,105 @@ it("reviews both saved meal copies without recalculating or modifying their capt
     savedMeal: { phone: { state: "deleted" }, account: { state: "unknown" } },
   });
 });
+
+it("compares captured nutrition target revisions with their original dates and precision", async () => {
+  using db = new DatabaseSync(":memory:");
+  const {
+    sync: { journal },
+  } = await open(db);
+  const key = { kind: "nutrition-target", id: "target-revision" };
+  const phone = {
+    effectiveDay: "2026-11-04",
+    configuredAt: Date.UTC(2026, 10, 3, 23, 30, 0, 3),
+    mode: "manual",
+    target: { kcal: 2150.125, proteinG: 125.03125, fatG: 0, availableCarbohydratesG: 412.5 },
+  };
+  const account = {
+    effectiveDay: "2026-11-05",
+    configuredAt: Date.UTC(2026, 10, 4, 23, 30, 0, 4),
+    mode: "calculated",
+    target: { kcal: 2020.5, proteinG: 120.125, fatG: 50, availableCarbohydratesG: 272.5 },
+  };
+  const deviceContent = {
+    id: key.id,
+    ...phone,
+    input: "private calculation fixture",
+    target: { ...phone.target, future: "private nutrient fixture" },
+  };
+  const latest = { ...key, revision: 3, state: "live", content: { id: key.id, ...account } };
+  const entry = {
+    key,
+    baseRevision: 1,
+    base: null,
+    pending: { op: "put", submissionId: "latest-target", content: deviceContent },
+    attempt: null,
+    blocked: {
+      submission: {
+        ...key,
+        baseRevision: 1,
+        submissionId: "previous-target",
+        op: "put",
+        content: { ...deviceContent, effectiveDay: "2026-11-03" },
+      },
+      result: {
+        submissionId: "previous-target",
+        status: "conflict",
+        reason: "stale",
+        current: { ...latest, revision: 2, content: { id: key.id, ...phone } },
+      },
+    },
+  };
+  db.exec(`INSERT INTO edo_sync_binding
+    VALUES (1, 'https://example.test', 'fixture-account', 'fixture-lineage', 3, 3)`);
+  db.prepare("INSERT INTO edo_sync_outbox VALUES (?, ?, NULL, NULL, ?)").run(
+    key.kind,
+    key.id,
+    JSON.stringify(entry),
+  );
+  db.prepare("INSERT INTO edo_sync_remote VALUES (?, ?, ?, ?)").run(
+    key.kind,
+    key.id,
+    latest.revision,
+    JSON.stringify(latest),
+  );
+  db.exec("PRAGMA query_only = ON");
+  expect(readSyncBlocker(journal, null)).toEqual({
+    state: "blocked",
+    kind: "nutrition-target",
+    reason: "stale",
+    operation: "put",
+    next: null,
+    nutritionTarget: {
+      phone: { state: "live", snapshot: phone },
+      account: { state: "live", snapshot: account },
+    },
+  });
+  expect(db.prepare("SELECT content FROM edo_sync_outbox").get()).toEqual({
+    content: JSON.stringify(entry),
+  });
+  expect(db.prepare("SELECT content FROM edo_sync_remote").get()).toEqual({
+    content: JSON.stringify(latest),
+  });
+  db.exec("PRAGMA query_only = OFF");
+
+  const update = db.prepare("UPDATE edo_sync_remote SET revision = ?, content = ?");
+  update.run(3, JSON.stringify({ ...latest, content: { ...latest.content, id: "other" } }));
+  expect(readSyncBlocker(journal, null)).toMatchObject({
+    nutritionTarget: { account: { state: "unavailable" } },
+  });
+  update.run(
+    3,
+    JSON.stringify({
+      ...latest,
+      content: { ...latest.content, target: { ...account.target, proteinG: -1 } },
+    }),
+  );
+  expect(readSyncBlocker(journal, null)).toMatchObject({
+    nutritionTarget: { account: { state: "unavailable" } },
+  });
+  db.exec("UPDATE edo_sync_binding SET observed_revision = 4, cursor = 4");
+  update.run(4, JSON.stringify({ ...key, revision: 4, state: "deleted" }));
+  expect(readSyncBlocker(journal, null)).toMatchObject({
+    nutritionTarget: { account: { state: "deleted" } },
+  });
+});
