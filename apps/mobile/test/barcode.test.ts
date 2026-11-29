@@ -807,12 +807,16 @@ it("keeps a cache miss distinct from an unreadable diary day so the favorite can
   expect(result.failedProviders.has("open-food-facts")).toBe(false);
 });
 
-it("shows a catalog rate limit as its own notice and asks the catalog again next time", async () => {
+it("offers local search during a catalog rate limit and can retry the original barcode", async () => {
   expect(barcodeNotice("rate-limited", strings.en)).toEqual({
     text: "Too many product lookups. Try again in a moment.",
-    canSearch: false,
+    canSearch: true,
   });
-  expect(barcodeNotice("rate-limited", strings.de).text).toBe(strings.de.barcodeRateLimited);
+  expect(barcodeNotice("rate-limited", strings.de)).toEqual({
+    text: strings.de.barcodeRateLimited,
+    canSearch: true,
+  });
+  expect(barcodeNotice("invalid", strings.en).canSearch).toBe(false);
   expect(barcodeNotice("not-found", strings.en).text).toBe(strings.en.barcodeNotFound);
   expect(barcodeNotice("unavailable", strings.en).text).toBe(strings.en.barcodeUnavailable);
 
