@@ -184,12 +184,15 @@ if right <= left or bottom - top < 80:
     raise AssertionError(f"No scrollable result viewport above the keyboard: {viewport}")
 print(f"Android reported results bottom {reported_bottom}. Using visible viewport {viewport}.")
 capture("german-320dp-large-text-cache-error-keyboard")
+if reported_bottom > bottom + 32:
+    raise AssertionError(f"The results list still extends behind the keyboard: {viewport}, reported bottom {reported_bottom}")
 scroll_results(viewport)
 find("apfelkorn", widget="android.widget.EditText")
 adb("shell", "input", "tap", *visible_result("Erneut versuchen", viewport))
 if not keyboard_shown():
     raise AssertionError("Tapping cache Retry dismissed the keyboard")
 scroll_results(viewport, toward_start=True)
+capture("german-320dp-after-cache-retry")
 visible_result("Fixture Apfelkorn drink", viewport, fragments=True)
 find("apfelkorn", widget="android.widget.EditText")
 absence("Der Produktcache konnte nicht geladen werden.")
