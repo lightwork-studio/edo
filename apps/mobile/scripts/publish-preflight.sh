@@ -10,11 +10,25 @@ if [[ "${GITHUB_ACTIONS:-}" != true || "${GITHUB_REPOSITORY:-}" != lightwork-stu
 fi
 : "${EXPO_TOKEN:?Configure EXPO_TOKEN in the Edo Preflight environment.}"
 : "${RUNNER_TEMP:?GitHub runner temporary storage is required.}"
+local_ipa="$RUNNER_TEMP/edo-preflight.ipa"
+local_archive_file="$RUNNER_TEMP/local-archive.json"
+actions_token="${GH_TOKEN:-}"
+unset GH_TOKEN
 umask 077
 work="$(mktemp -d "$RUNNER_TEMP/edo-preflight.XXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
+printf '[]\n' > "$work/local-archives.json"
 
-eas() { pnpm exec eas "$@"; }
+eas() { env -u ASC_API_KEY_P8 pnpm exec eas "$@"; }
+
+submit_preflight_archive() {
+  export ASC_API_KEY_PATH="$work/app-store-connect.p8"
+  node -e 'require("node:fs").writeFileSync(process.env.ASC_API_KEY_PATH,
+    process.env.ASC_API_KEY_P8.replaceAll("\\n", "\n").trim() + "\n", {mode:0o600})'
+  eas submit --platform ios --profile preflight "$@" --wait --no-auto-testflight-setup --non-interactive
+  rm -f -- "$ASC_API_KEY_PATH"
+  unset ASC_API_KEY_PATH
+}
 
 require_current_main() {
   local remote
@@ -94,9 +108,11 @@ require_preflight_channel() {
 
 plan() {
   jq -n --arg revision "$TARGET" --arg runtime "$runtime" --arg message "$message" --arg force "${FORCE_BUILD:-false}" \
+    --arg runId "$GITHUB_RUN_ID" --slurpfile localArchives "$work/local-archives.json" \
     --slurpfile builds "$work/builds.json" --slurpfile submissions "$work/submissions.json" \
     --slurpfile testflight "$work/testflight.json" --slurpfile trusted "$work/trusted.json" \
-    '{revision:$revision,runtime:$runtime,message:$message,forceBuild:($force=="true"),
+    '{revision:$revision,runtime:$runtime,message:$message,runId:$runId,forceBuild:($force=="true"),
+      localArchives:$localArchives[0],
       builds:$builds[0],submissions:$submissions[0],testFlight:$testflight[0],nativeBuildIds:$trusted[0]}' \
     | node scripts/preflight-plan.mts > "$work/plan.json"
 }
@@ -131,10 +147,101 @@ read_runtime_evidence() {
   printf '%s' "${TESTFLIGHT_EVIDENCE:?Fresh TestFlight evidence is required.}" > "$work/testflight.json"
   check_preview_profile
   runtime="$(resolve_runtime)"
+  GH_TOKEN="${actions_token:?GitHub Actions read access is required.}" PREFLIGHT_LOCAL_RUNTIME="$runtime" \
+    bash scripts/load-preflight-native-handoffs.sh > "$work/local-archives.json"
   eas build:list --platform ios --channel preflight --runtime-version "$runtime" \
     --app-identifier studio.lightwork.edo --distribution store --limit 50 --json --non-interactive > "$work/builds.json"
   read_submissions
 }
+
+describe_local_ipa() {
+  env -u EXPO_TOKEN -u ASC_API_KEY_P8 -u ASC_API_KEY_ID -u ASC_API_ISSUER_ID \
+    bash scripts/describe-preflight-ipa.sh "$local_ipa" "$TARGET" "$runtime" "$GITHUB_RUN_ID"
+}
+
+if [[ "$1" == build-local ]]; then
+  test ! -e "$local_ipa"
+  check_preview_profile
+  require_preflight_channel true
+  runtime="$(resolve_runtime)"
+  test "$runtime" = "$PREFLIGHT_LOCAL_RUNTIME"
+  require_current_main
+  eas build --platform ios --profile preflight --local --non-interactive --freeze-credentials \
+    --output "$local_ipa" --message "$message"
+  require_current_main
+  test -z "$(git status --porcelain)"
+  describe_local_ipa > "$work/draft.json"
+  printf 'built=true\n' >> "$GITHUB_OUTPUT"
+  exit 0
+fi
+
+if [[ "$1" == prepare-local ]]; then
+  runtime="$(resolve_runtime)"
+  test "$runtime" = "$PREFLIGHT_LOCAL_RUNTIME"
+  describe_local_ipa > "$work/draft.json"
+  node scripts/preflight-apple.mts > "$work/testflight.json"
+  jq -ce --slurpfile archive "$work/draft.json" '
+    if (.knownBuilds | type) != "array" then error("Invalid Apple build list") else . end
+    | $archive[0] as $draft
+    | if any(.knownBuilds[]; .platform == "IOS" and .marketingVersion == $draft.marketingVersion
+           and .buildNumber == $draft.buildNumber)
+      then error("Apple already knows this version and build number")
+      else $draft + {preparedAt:.observedAt} end
+  ' "$work/testflight.json" > "$work/approved-local.json"
+  require_current_main
+  cp "$work/approved-local.json" "$local_archive_file"
+  printf 'ready=true\n' >> "$GITHUB_OUTPUT"
+  exit 0
+fi
+
+if [[ "$1" == submit-local || "$1" == verify-local ]]; then
+  runtime="$(resolve_runtime)"
+  test "$runtime" = "$PREFLIGHT_LOCAL_RUNTIME"
+  if [[ "$1" == submit-local ]]; then
+    describe_local_ipa > "$work/draft.json"
+    jq -e --slurpfile draft "$work/draft.json" 'del(.preparedAt) == $draft[0]' \
+      "$local_archive_file" >/dev/null
+    cp "$local_archive_file" "$work/local-archive.json"
+  else
+    printf '%s\n' "${PREFLIGHT_LOCAL_EXISTING:?A verified archive is required.}" > "$work/local-archive.json"
+  fi
+  jq -se --arg runtime "$runtime" 'select(length == 1 and .[0].runtime == $runtime)' \
+    "$work/local-archive.json" > "$work/local-archives.json"
+  printf '[]\n' > "$work/builds.json"
+  printf '[]\n' > "$work/submissions.json"
+  printf '[]\n' > "$work/trusted.json"
+  marketing_version="$(jq -er '.marketingVersion' "$work/local-archive.json")"
+  build_number="$(jq -er '.buildNumber' "$work/local-archive.json")"
+  require_preflight_channel false
+
+  local_apple_plan() {
+    node scripts/preflight-apple.mts > "$work/testflight.json" || return
+    plan || return
+    jq -er '.action | select(. == "ota" or . == "verify-local")' "$work/plan.json"
+  }
+
+  action="$(local_apple_plan)"
+  if [[ "$1" == submit-local && "$action" != ota ]] &&
+    jq -e --arg version "$marketing_version" --arg number "$build_number" '
+      all(.knownBuilds[]; .platform != "IOS" or .marketingVersion != $version or .buildNumber != $number)
+    ' "$work/testflight.json" >/dev/null; then
+    require_current_main
+    submit_preflight_archive --path "$local_ipa"
+  fi
+  deadline=$((SECONDS + 1500))
+  while [[ "$action" != ota ]]; do
+    if (( SECONDS >= deadline )); then
+      echo "Apple has not made the approved local build available. Inspect the originating submission before forcing a new build." >&2
+      exit 1
+    fi
+    sleep 30
+    require_current_main
+    action="$(local_apple_plan)"
+  done
+  require_current_main
+  printf 'Edo iOS build %s is available in internal TestFlight.\n' "$build_number" >> "$GITHUB_STEP_SUMMARY"
+  exit 0
+fi
 
 if [[ "$1" == ota ]]; then
   : "${PREFLIGHT_OTA_DIR:?The exported iOS bundle is required.}"
@@ -158,7 +265,6 @@ if [[ "$1" == expo ]]; then
   read_runtime_evidence
   plan
   action="$(jq -er '.action' "$work/plan.json")"
-  new_archive=false
   case "$action" in
     ota)
       : "${PREFLIGHT_OTA_DIR:?The iOS export destination is required.}"
@@ -167,13 +273,13 @@ if [[ "$1" == expo ]]; then
       exit 0
       ;;
     build)
-      check_preview_profile
-      require_preflight_channel true
-      require_current_main
-      eas build --platform ios --profile preflight --non-interactive --freeze-credentials \
-        --no-wait --json --message "$message" > "$work/created.json"
-      build_id="$(jq -er 'if length == 1 then .[0].id else error("Expected one EAS build") end' "$work/created.json")"
-      new_archive=true
+      printf 'action=build-local\nruntime=%s\n' "$runtime" >> "$GITHUB_OUTPUT"
+      exit 0
+      ;;
+    verify-local)
+      archive="$(jq -ce '.archive' "$work/plan.json")"
+      printf 'action=verify-local\nruntime=%s\nlocal_archive=%s\n' "$runtime" "$archive" >> "$GITHUB_OUTPUT"
+      exit 0
       ;;
     wait-for-build|submit|verify-delivery)
       build_id="$(jq -er '.buildId' "$work/plan.json")"
@@ -183,11 +289,7 @@ if [[ "$1" == expo ]]; then
   [[ "$build_id" =~ ^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$ ]]
   native="$(jq -nc --arg id "$build_id" --arg revision "$TARGET" --arg runtime "$runtime" \
     '{id:$id,revision:$revision,runtime:$runtime}')"
-  if [[ "$new_archive" == true ]]; then
-    : "${PREFLIGHT_NATIVE_FILE:?The attested build destination is required.}"
-    printf '%s\n' "$native" > "$PREFLIGHT_NATIVE_FILE"
-  fi
-  printf 'action=native\nnew_archive=%s\nnative=%s\n' "$new_archive" "$native" >> "$GITHUB_OUTPUT"
+  printf 'action=native\nnative=%s\n' "$native" >> "$GITHUB_OUTPUT"
   exit 0
 fi
 
@@ -235,13 +337,7 @@ while true; do
   fi
   if [[ "$action" == submit && "$did_submit" == false ]]; then
     require_current_main
-    export ASC_API_KEY_PATH="$work/app-store-connect.p8"
-    node -e 'require("node:fs").writeFileSync(process.env.ASC_API_KEY_PATH,
-      process.env.ASC_API_KEY_P8.replaceAll("\\n", "\n").trim() + "\n", {mode:0o600})'
-    eas submit --platform ios --profile preflight --id "$build_id" --wait \
-      --no-auto-testflight-setup --non-interactive
-    rm -f -- "$ASC_API_KEY_PATH"
-    unset ASC_API_KEY_PATH
+    submit_preflight_archive --id "$build_id"
     did_submit=true
   elif [[ "$action" != verify-delivery && "$action" != submit ]]; then
     echo "The exact EAS build is no longer eligible for TestFlight submission." >&2

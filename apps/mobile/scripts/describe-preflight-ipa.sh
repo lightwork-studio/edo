@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ipa="${1:?The signed iOS archive is required.}"
+revision="${2:?The approved revision is required.}"
+runtime="${3:?The approved runtime is required.}"
+run_id="${4:?The authorized workflow run is required.}"
+[[ -f "$ipa" && ! -L "$ipa" && "$revision" =~ ^[0-9a-f]{40}$ &&
+   "$runtime" =~ ^[0-9a-f]{40}$ && "$run_id" =~ ^[1-9][0-9]*$ ]]
+
+umask 077
+work="$(mktemp -d "${RUNNER_TEMP:?}/edo-preflight-ipa.XXXXXX")"
+trap 'rm -rf -- "$work"' EXIT
+unset UNZIP UNZIPOPT ZIPINFO ZIPINFOOPT
+unzip -Z -1 "$ipa" > "$work/files"
+info="$(grep -E '^Payload/[A-Za-z0-9 _.-]+\.app/Info\.plist$' "$work/files")"
+[[ "$info" != *$'\n'* ]]
+expo="${info%/Info.plist}/Expo.plist"
+test "$(grep -Fxc "$expo" "$work/files")" -eq 1
+unzip -p "$ipa" "$info" > "$work/Info.plist"
+unzip -p "$ipa" "$expo" > "$work/Expo.plist"
+
+plist() { plutil -extract "$1" raw -o - "$work/$2.plist"; }
+test "$(plist CFBundleIdentifier Info)" = studio.lightwork.edo
+test "$(plist DTPlatformName Info)" = iphoneos
+test "$(plist EXUpdatesURL Expo)" = https://u.expo.dev/fd9dba15-d0b8-4594-a2b0-aed4cc0a0b7a
+test "$(plist EXUpdatesRequestHeaders.expo-channel-name Expo)" = preflight
+test "$(plist EXUpdatesRuntimeVersion Expo)" = "$runtime"
+version="$(plist CFBundleShortVersionString Info)"
+build="$(plist CFBundleVersion Info)"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$build" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]
+digest="$(shasum -a 256 "$ipa" | cut -d ' ' -f 1)"
+[[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+jq -nc --arg revision "$revision" --arg runtime "$runtime" --arg runId "$run_id" \
+  --arg marketingVersion "$version" --arg buildNumber "$build" --arg archiveSha256 "$digest" \
+  '{$revision,$runtime,$runId,$marketingVersion,$buildNumber,$archiveSha256}'

@@ -3,6 +3,7 @@ import {
   type DeliveryEvidence,
   describePreflightBuild,
   findDeliveredPreflightBuild,
+  matchesLocalArchiveUpload,
   matchesPreflightStoreBuild,
   type TestFlightBuild,
   targetsPreflightSubmission,
@@ -11,6 +12,7 @@ import {
 type SubmissionEvidence = Omit<TestFlightBuild, "internalBuildState">;
 type PlanInput = DeliveryEvidence & {
   readonly revision: string;
+  readonly runId?: string;
   readonly nativeBuildIds: readonly string[];
   readonly forceBuild: boolean;
   readonly message: string;
@@ -102,6 +104,30 @@ export function planPreflight(input: PlanInput) {
       "An EAS build exists without a verified native handoff. Inspect its publishing run before retrying.",
     );
   }
+  for (const archive of input.localArchives ?? []) {
+    if (
+      archive.runtime !== input.runtime ||
+      (input.forceBuild && (archive.runId !== input.runId || archive.revision !== input.revision))
+    ) {
+      continue;
+    }
+    const apple = input.testFlight.knownBuilds.find(
+      (receipt) =>
+        receipt?.platform === "IOS" &&
+        receipt.marketingVersion === archive.marketingVersion &&
+        receipt.buildNumber === archive.buildNumber,
+    );
+    if (apple?.expired === true && !input.forceBuild) continue;
+    if (apple && !matchesLocalArchiveUpload(archive, apple)) {
+      throw new Error("Apple build identity does not match the approved local archive.");
+    }
+    if (apple?.processingState === "FAILED" || apple?.processingState === "INVALID") {
+      throw new Error(
+        "Apple rejected this archive. Resolve that issue before dispatching force_build.",
+      );
+    }
+    return { action: "verify-local", archive };
+  }
   return { action: "build" };
 }
 
@@ -111,7 +137,9 @@ if (import.meta.main) {
   } catch (error) {
     if (
       error instanceof Error &&
-      /^(Apple rejected|Apple has the build|An EAS build exists)/.test(error.message)
+      /^(Apple rejected|Apple has the build|Apple build identity|An EAS build exists)/.test(
+        error.message,
+      )
     ) {
       console.error(error.message);
     } else {

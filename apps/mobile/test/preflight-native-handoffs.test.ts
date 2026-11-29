@@ -42,7 +42,7 @@ const archive = (id: string) => ({
   content: JSON.stringify({ id, revision, runtime }),
 });
 
-function lookup(responses: Record<string, unknown>) {
+function lookup(responses: Record<string, unknown>, localRuntime = "") {
   const root = mkdtempSync(join(tmpdir(), "edo-preflight-native-handoffs-test-"));
   const bin = join(root, "bin");
   const trace = join(root, "trace");
@@ -88,7 +88,7 @@ if (args.length !== 3) process.exit(2);
 if (args[0] === "-Z" && args[1] === "-1") {
   const archive = JSON.parse(fs.readFileSync(args[2], "utf8"));
   console.log(archive.files.join("\n"));
-} else if (args[0] === "-p" && args[2] === "native-archive.json") {
+} else if (args[0] === "-p" && ["native-archive.json", "local-archive.json"].includes(args[2])) {
   const archive = JSON.parse(fs.readFileSync(args[1], "utf8"));
   process.stdout.write(archive.content);
 } else {
@@ -110,6 +110,7 @@ if (args[0] === "-Z" && args[1] === "-1") {
         GITHUB_REPOSITORY: "lightwork-studio/edo",
         GITHUB_REPOSITORY_ID: String(repositoryId),
         TARGET: revision,
+        PREFLIGHT_LOCAL_RUNTIME: localRuntime,
         RUNNER_TEMP: root,
         MOCK_TRACE: trace,
         MOCK_FIXTURES: fixtures,
@@ -232,4 +233,54 @@ test("reports an empty array when the revision has no handoffs", () => {
   const result = lookup({ [page(1)]: { total_count: 0, artifacts: [] } });
   expect(result.status, result.stderr).toBe(0);
   expect(JSON.parse(result.stdout)).toEqual([]);
+});
+
+test("loads local metadata from an earlier approved main run for the same runtime", () => {
+  const olderRevision = "d".repeat(40);
+  const localName = `edo-preflight-local-${runtime}`;
+  const localRow = {
+    ...row,
+    name: localName,
+    workflow_run: { ...row.workflow_run, head_sha: olderRevision },
+  };
+  const forkRow = { ...localRow, id: 2, workflow_run: { ...localRow.workflow_run, id: 102 } };
+  const receipt = {
+    revision: olderRevision,
+    runtime,
+    runId: "101",
+    marketingVersion: "0.1.0",
+    buildNumber: "7",
+    archiveSha256: "f".repeat(64),
+    preparedAt: Date.now(),
+  };
+  const endpoint = `actions/artifacts?name=${localName}&per_page=100&page=1`;
+  const responses = {
+    [endpoint]: { total_count: 2, artifacts: [localRow, forkRow] },
+    "actions/runs/101": { ...run, head_sha: olderRevision },
+    "actions/runs/102": { ...run, head_sha: olderRevision, id: 102, head_repository: { id: 99 } },
+  };
+  const payload = (content: string) => ({ files: ["local-archive.json"], content });
+  const found = lookup(
+    {
+      ...responses,
+      "actions/artifacts/1/zip": payload(JSON.stringify(receipt)),
+    },
+    runtime,
+  );
+  expect(found.status, found.stderr).toBe(0);
+  expect(JSON.parse(found.stdout)).toEqual([receipt]);
+  expect(found.trace).not.toContain("actions/artifacts/2/zip");
+
+  for (const value of [
+    JSON.stringify({ ...receipt, runId: "102" }),
+    JSON.stringify({ ...receipt, runtime: olderRevision }),
+    JSON.stringify({ ...receipt, revision }),
+    JSON.stringify({ ...receipt, preparedAt: 0 }),
+    `{"runId":"101",${JSON.stringify(receipt).slice(1)}`,
+  ]) {
+    const invalid = lookup({ ...responses, "actions/artifacts/1/zip": payload(value) }, runtime);
+    expect(invalid.status).toBe(1);
+    expect(invalid.stdout).toBe("");
+    expect(invalid.stderr).toContain("Invalid payload");
+  }
 });

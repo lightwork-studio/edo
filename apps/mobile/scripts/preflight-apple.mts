@@ -102,17 +102,20 @@ export async function readPreflightTestFlight() {
     list<Record<string, never>>(`/v1/betaGroups/${group.id}/builds`, {
       "fields[builds]": "version",
     }),
-    list<{ version: string; processingState: string; expired: boolean; expirationDate: string }>(
-      "/v1/builds",
-      {
-        "filter[app]": appStoreApp,
-        include: "preReleaseVersion,buildBetaDetail",
-        "fields[builds]":
-          "version,processingState,expired,expirationDate,preReleaseVersion,buildBetaDetail",
-        "fields[preReleaseVersions]": "version,platform",
-        "fields[buildBetaDetails]": "internalBuildState",
-      },
-    ),
+    list<{
+      version: string;
+      uploadedDate?: string;
+      processingState: string;
+      expired: boolean;
+      expirationDate: string;
+    }>("/v1/builds", {
+      "filter[app]": appStoreApp,
+      include: "preReleaseVersion,buildBetaDetail",
+      "fields[builds]":
+        "version,uploadedDate,processingState,expired,expirationDate,preReleaseVersion,buildBetaDetail",
+      "fields[preReleaseVersions]": "version,platform",
+      "fields[buildBetaDetails]": "internalBuildState",
+    }),
   ]);
   const memberIds = new Set(members.rows.map(({ id }) => id));
   const knownBuilds = [];
@@ -129,6 +132,7 @@ export async function readPreflightTestFlight() {
       buildNumber: attributes.version,
       platform: release.platform,
       processingState: attributes.processingState,
+      ...(attributes.uploadedDate ? { uploadedDate: attributes.uploadedDate } : {}),
       expired: attributes.expired,
       expirationDate: attributes.expirationDate,
     };

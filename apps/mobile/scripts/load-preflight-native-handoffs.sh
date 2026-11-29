@@ -24,7 +24,16 @@ workflow_id="$(api actions/workflows/preflight.yml | jq -ser '
   | .id | numbers | tostring | select(test("\\A[1-9][0-9]*\\z"))
 ' 2>/dev/null)" || fail "Could not verify the Edo Preflight workflow ID."
 
+local_runtime="${PREFLIGHT_LOCAL_RUNTIME:-}"
+if [[ -n "$local_runtime" && ! "$local_runtime" =~ ^[0-9a-f]{40}$ ]]; then
+  fail "The local Preflight archive lookup requires an iOS runtime."
+fi
 artifact_name="edo-preflight-native-$TARGET"
+payload_file=native-archive.json
+if [[ -n "$local_runtime" ]]; then
+  artifact_name="edo-preflight-local-$local_runtime"
+  payload_file=local-archive.json
+fi
 page_size=100
 max_pages=5
 max_archive_bytes=16384
@@ -54,14 +63,17 @@ for ((page = 1; page <= max_pages; page++)); do
   if (( seen_count == expected_total )); then break; fi
 done
 
-jq -cs --arg name "$artifact_name" --arg repo "$GITHUB_REPOSITORY_ID" --arg revision "$TARGET" '
+jq -cs --arg name "$artifact_name" --arg repo "$GITHUB_REPOSITORY_ID" --arg revision "$TARGET" \
+  --arg runtime "$local_runtime" '
   [.[].artifacts[]] as $artifacts
   | [$artifacts[].id | numbers | tostring | select(test("\\A[1-9][0-9]*\\z"))] as $ids
   | if ($ids | unique | length) == ($artifacts | length) then $artifacts[] else error("Invalid artifact IDs") end
   | select(.name == $name and .expired == false and (.workflow_run
       | (.repository_id | tostring) == $repo and (.head_repository_id | tostring) == $repo
-      and .head_branch == "main" and .head_sha == $revision))
-  | {id, size_in_bytes, run: .workflow_run.id}
+      and .head_branch == "main"
+      and (if $runtime == "" then .head_sha == $revision
+           else (.head_sha | type == "string" and test("\\A[0-9a-f]{40}\\z")) end)))
+  | {id, size_in_bytes, run: .workflow_run.id, revision: .workflow_run.head_sha}
   | if (.run | type == "number" and (tostring | test("\\A[1-9][0-9]*\\z"))) then . else error("Invalid run ID") end
 ' "$work/pages.json" > "$work/candidates.jsonl" 2>/dev/null || fail "Invalid Edo Preflight artifact metadata."
 
@@ -69,9 +81,10 @@ jq -cs --arg name "$artifact_name" --arg repo "$GITHUB_REPOSITORY_ID" --arg revi
 while IFS= read -r candidate; do
   artifact_id="$(jq -r '.id' <<< "$candidate")"
   run_id="$(jq -r '.run' <<< "$candidate")"
+  revision="$(jq -r '.revision' <<< "$candidate")"
   approved="$(api "actions/runs/$run_id" |
     jq -sr --arg run "$run_id" --arg workflow "$workflow_id" \
-      --arg repo "$GITHUB_REPOSITORY_ID" --arg revision "$TARGET" '
+      --arg repo "$GITHUB_REPOSITORY_ID" --arg revision "$revision" '
       if length != 1 or (.[0].id | tostring) != $run then error("Invalid run response") else .[0]
       | (.workflow_id | tostring) == $workflow and .head_branch == "main" and .head_sha == $revision
         and (.repository.id | tostring) == $repo and (.head_repository.id | tostring) == $repo
@@ -87,13 +100,28 @@ while IFS= read -r candidate; do
       (( $(wc -c < "$work/artifact.zip") > max_archive_bytes )); then
     fail "Could not download the approved Edo Preflight handoff archive."
   fi
-  if ! unzip -Z -1 "$work/artifact.zip" 2>/dev/null | cmp -s - <(printf 'native-archive.json\n') ||
-      ! unzip -p "$work/artifact.zip" native-archive.json </dev/null 2>/dev/null |
-        head -c "$((max_payload_bytes + 1))" > "$work/native-archive.json" ||
-      (( $(wc -c < "$work/native-archive.json") > max_payload_bytes )); then
+  if ! unzip -Z -1 "$work/artifact.zip" 2>/dev/null | cmp -s - <(printf '%s\n' "$payload_file") ||
+      ! unzip -p "$work/artifact.zip" "$payload_file" </dev/null 2>/dev/null |
+        head -c "$((max_payload_bytes + 1))" > "$work/payload.json" ||
+      (( $(wc -c < "$work/payload.json") > max_payload_bytes )); then
     fail "Invalid archive for an approved Edo Preflight handoff."
   fi
   # Read the JSON key paths so repeated keys are rejected before constructing the object.
+  if [[ -n "$local_runtime" ]]; then
+    jq --stream -cse --arg revision "$revision" --arg runtime "$local_runtime" --arg run "$run_id" '
+      select(length == 8 and (.[-1] | length == 1))
+      | [.[] | select(length == 2 and (.[0] | length == 1)) | {key: .[0][0], value: .[1]}]
+      | select((map(.key) | sort) == ["archiveSha256", "buildNumber", "marketingVersion", "preparedAt", "revision", "runId", "runtime"])
+      | from_entries
+      | select(.revision == $revision and .runtime == $runtime and .runId == $run
+        and (.archiveSha256 | type == "string" and test("\\A[0-9a-f]{64}\\z"))
+        and (.preparedAt | type == "number" and . == floor and . > 0 and . <= 9007199254740991)
+        and (.marketingVersion | type == "string" and test("\\A[0-9]+\\.[0-9]+\\.[0-9]+\\z"))
+        and (.buildNumber | type == "string" and test("\\A[0-9]+(\\.[0-9]+){0,2}\\z")))
+    ' "$work/payload.json" >> "$work/ids.json" 2>/dev/null ||
+      fail "Invalid payload for an approved local Edo Preflight archive."
+    continue
+  fi
   jq --stream -se --arg revision "$TARGET" '
     select(length == 4 and (.[-1] | length == 1))
     | [.[] | select(length == 2 and (.[0] | length == 1)) | {key: .[0][0], value: .[1]}]
@@ -102,7 +130,7 @@ while IFS= read -r candidate; do
     | select(.revision == $revision
       and (.id | type == "string" and test("\\A[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\z"))
       and (.runtime | type == "string" and test("\\A[0-9a-f]{40}\\z"))) | .id
-  ' "$work/native-archive.json" >> "$work/ids.json" 2>/dev/null ||
+  ' "$work/payload.json" >> "$work/ids.json" 2>/dev/null ||
     fail "Invalid payload for an approved Edo Preflight handoff."
 done < "$work/candidates.jsonl"
 

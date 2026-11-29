@@ -27,6 +27,7 @@ const build = {
   },
   attributes: {
     version: "3",
+    uploadedDate: "2026-11-29T17:00:00Z",
     processingState: "VALID",
     expired: false,
     expirationDate: "2099-02-28T17:30:00.123-08:00",
@@ -63,6 +64,7 @@ test("joins the app's build versions, build state and exact internal group membe
     if (input.pathname === "/v1/builds") {
       expect(input.searchParams.get("filter[app]")).toBe(appStoreApp);
       expect(input.searchParams.get("include")).toBe("preReleaseVersion,buildBetaDetail");
+      expect(input.searchParams.get("fields[builds]")?.split(",")).toContain("uploadedDate");
       return Response.json({
         data: [
           build,
@@ -84,6 +86,7 @@ test("joins the app's build versions, build state and exact internal group membe
     expect.objectContaining({
       id: build.id,
       buildNumber: "3",
+      uploadedDate: build.attributes.uploadedDate,
       internalBuildState: "IN_BETA_TESTING",
     }),
   ]);

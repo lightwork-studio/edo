@@ -5,18 +5,20 @@ The current `main` revision becomes eligible after its own successful CI push ru
 `EDO_PREFLIGHT_ENABLED`. **Edo Preflight** also supports manual dispatch against the current
 checked revision. Use **force_build** to request a new native archive.
 
-- A runtime qualifies for OTA when Expo reports a completed iOS store build and its exact
-  successful submission, and fresh App Store Connect data reports the same version and build
-  active in the internal **Archive Restore** group. A separate job refreshes that evidence
-  after export. The publish job requires a snapshot no more than five minutes old and sends the
-  bundle directly to the dedicated `preflight` branch.
-- A runtime without a delivered binary uses the signed Expo build path. The runner can follow
-  an existing build of that exact revision once its originating GitHub run recorded the archive.
-  A fresh runner checks and submits the finished build by ID to the internal TestFlight group.
-  It waits for Apple to make the binary available.
-- The Expo preparation runner holds the Expo token. The read-only TestFlight runner holds the
-  App Store Connect key. The submission runner uses the key with the standalone EAS submission
-  command and the committed app configuration.
+- A runtime qualifies for OTA when fresh App Store Connect data reports its iOS build active
+  in the internal **Archive Restore** group. A completed Expo store build and successful EAS
+  submission establish the runtime for hosted builds. For local builds, metadata from the
+  protected Preflight run ties the packaged runtime to the Apple version and build number.
+  A separate job refreshes that evidence after export. The publish job requires a snapshot no
+  more than five minutes old and sends the bundle directly to the dedicated `preflight` branch.
+- A runtime without a delivered binary builds a signed archive through EAS on GitHub's
+  macOS runner. The runner verifies the app identifier, channel and runtime in the IPA and
+  checks that Apple has no build with that version and number. It keeps the IPA on the runner,
+  records only the archive metadata, submits the verified file, and waits for the build to
+  appear in the internal group. Existing hosted handoffs can still submit their build by ID.
+- The Expo build step uses the Expo token and existing signing credentials. The App Store
+  Connect key is available to the Apple checks and the submission step in the protected
+  environment.
 
 The native worker pins Node 24.22.3 and pnpm 10.21.0. Declare Edo's public app variables in the
 Preflight build profile so the native and OTA bundles share the same configuration. The Expo
@@ -30,12 +32,12 @@ Check the installed beta on both platforms before external release.
 
 ## Retry and rollback
 
-For a failed build, start a new run on the current checked revision. If the archive exists and
-submission failed, the workflow reuses that exact archive and checks existing submission status
-and Apple processing before retrying. Inspect the originating workflow if Expo has an archive
-without a recorded handoff. An Apple processing rejection needs investigation before a new
-`force_build` run. If Apple has the binary and either group access or the EAS receipt is missing,
-inspect the exact version and archive in both services.
+For a failed build, start a new run on the current checked revision. If a local handoff exists,
+the workflow checks Apple for that version and build number and waits for the exact submission.
+If Apple still has no record, inspect the originating submission before using `force_build`.
+Confirm that no upload is pending before requesting a new archive. For existing hosted archives,
+inspect the original workflow if Expo has an archive without a handoff. Investigate Apple
+processing rejections or missing group access before starting another build.
 
 To roll back an OTA, set `EDO_PREFLIGHT_ENABLED` to `false`. Wait for active publishing runs to
 finish or cancel them, and check whether EAS still has a build or submission in progress.
