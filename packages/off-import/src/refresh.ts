@@ -5,8 +5,11 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pipeline } from "node:stream/promises";
 import {
+  type CatalogActivationFile,
+  type CatalogActivationState,
   type CatalogManifest,
   clearPreparedCatalogSource,
+  confirmCatalogActivation,
   recordCatalogSourceLastModified,
 } from "@edo/catalog-import";
 import {
@@ -182,32 +185,42 @@ function missingFile(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 
-async function readActiveRelease(
-  providerRoot: string,
-): Promise<(ActiveRelease & { sha256: string }) | null> {
+async function readActiveRelease(providerRoot: string): Promise<{
+  activation: CatalogActivationState;
+  release: (ActiveRelease & CatalogActivationFile) | null;
+}> {
+  let activation: CatalogActivationState = "missing";
   try {
     const activePath = join(providerRoot, "active.json");
     const entry = await lstat(activePath);
-    if (entry.isSymbolicLink()) return null;
+    if (entry.isSymbolicLink()) return { activation: "symlink", release: null };
     if (!entry.isFile()) throw new Error("Open Food Facts active.json must be a regular file");
 
     await using active = await open(activePath, "r");
-    const manifestText = await active.readFile("utf8");
-    const manifest = compatibleOpenFoodFactsManifest(JSON.parse(manifestText));
-    if (!manifest) return null;
+    const bytes = await active.readFile();
+    const info = await active.stat({ bigint: true });
+    const observed = { sha256: createHash("sha256").update(bytes).digest("hex"), identity: info };
+    activation = observed;
 
-    const manifestDigest = createHash("sha256").update(manifestText).digest("hex");
-    const immutableManifest = join(providerRoot, "releases", `${manifestDigest}.json`);
-    if (!(await lstat(immutableManifest)).isFile()) return null;
-    if ((await readFile(immutableManifest, "utf8")) !== manifestText) return null;
+    const manifestText = bytes.toString("utf8");
+    if (!Buffer.from(manifestText).equals(bytes)) return { activation, release: null };
+    const manifest = compatibleOpenFoodFactsManifest(JSON.parse(manifestText));
+    if (!manifest) return { activation, release: null };
+
+    const immutableManifest = join(providerRoot, "releases", `${observed.sha256}.json`);
+    if (!(await lstat(immutableManifest)).isFile()) return { activation, release: null };
+    if (!(await readFile(immutableManifest)).equals(bytes)) return { activation, release: null };
 
     return {
-      manifest,
-      activatedAt: (await active.stat()).mtime.toISOString(),
-      sha256: manifestDigest,
+      activation,
+      release: {
+        ...observed,
+        manifest,
+        activatedAt: (await active.stat()).mtime.toISOString(),
+      },
     };
   } catch (error) {
-    if (error instanceof SyntaxError || missingFile(error)) return null;
+    if (error instanceof SyntaxError || missingFile(error)) return { activation, release: null };
     throw error;
   }
 }
@@ -247,7 +260,7 @@ export async function checkOpenFoodFactsHealth(
 
   const checkedAt = now.toISOString();
   const providerRoot = join(root, provider);
-  const active = await readActiveRelease(providerRoot);
+  const { release: active } = await readActiveRelease(providerRoot);
   if (!active || !(await verifyActiveArtifact(providerRoot, active.manifest))) {
     return { status: "unverified" as const, checkedAt, maxSourceAgeHours };
   }
@@ -286,7 +299,7 @@ export async function refreshOpenFoodFactsCatalog(
     if (sourceTime !== null && sourceTime > checked.getTime()) {
       throw new Error("Open Food Facts export has a future source timestamp");
     }
-    const active = await readActiveRelease(providerRoot);
+    const { activation, release: active } = await readActiveRelease(providerRoot);
     const previous =
       active && (await verifyActiveArtifact(providerRoot, active.manifest)) ? active : null;
     const previousTimestamp = previous?.manifest.source.lastModified;
@@ -305,33 +318,34 @@ export async function refreshOpenFoodFactsCatalog(
       previous.manifest.importerVersion === importerVersion
     ) {
       if (upstream.lastModified && (previousTime === null || previousIsFuture)) {
-        const manifest = await recordCatalogSourceLastModified(
+        const publication = await recordCatalogSourceLastModified(
           root,
           provider,
-          previous.sha256,
+          previous,
           upstream.lastModified,
         );
         return {
           status: "published",
           checkedAt,
-          activatedAt: (await stat(join(providerRoot, "active.json"))).mtime.toISOString(),
-          manifest,
+          ...publication,
         };
       }
       if (!previousIsFuture) {
+        const activatedAt = await confirmCatalogActivation(root, provider, previous);
         return {
           status: "unchanged",
           checkedAt,
           manifest: previous.manifest,
-          activatedAt: previous.activatedAt,
+          activatedAt,
         };
       }
     }
 
-    const manifest = await publishOpenFoodFactsRelease({
+    const publication = await publishOpenFoodFactsRelease({
       root,
       release: upstream.release,
       lastModified: upstream.lastModified,
+      expectedActivation: activation,
       minimumAccepted: previous ? Math.ceil(previous.manifest.counts.accepted / 2) : undefined,
       async prepareInput(destination) {
         await downloadExport(upstream, destination, fetchExport);
@@ -341,8 +355,7 @@ export async function refreshOpenFoodFactsCatalog(
     return {
       status: "published",
       checkedAt,
-      activatedAt: (await stat(join(providerRoot, "active.json"))).mtime.toISOString(),
-      manifest,
+      ...publication,
     };
   });
 }

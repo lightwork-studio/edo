@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { constants, createReadStream, lstatSync } from "node:fs";
+import { type BigIntStats, constants, createReadStream, lstatSync } from "node:fs";
 import {
   copyFile,
   link,
@@ -29,12 +29,23 @@ export * from "./manifest.ts";
 export { matchesCatalogDatabaseMetadata } from "./metadata.ts";
 export { listPublishedCatalogReleases } from "./publication-history.ts";
 
+/** File identity distinguishes a verified restore with the same manifest bytes. */
+export interface CatalogActivationFile {
+  readonly sha256: string;
+  readonly identity: Readonly<Pick<BigIntStats, "dev" | "ino" | "birthtimeNs" | "ctimeNs">>;
+}
+
+/** Observed identity of the local pointer, including a pointer that needs repair. */
+export type CatalogActivationState = "missing" | "symlink" | CatalogActivationFile;
+
 interface CatalogImportMetadata
   extends Pick<CatalogManifest, "provider" | "schemaVersion" | "importerVersion" | "attribution"> {
   root: string;
   source: Omit<CatalogManifest["source"], "sha256">;
   /** Reject a derived release if the active manifest changed since its baseline was selected. */
   expectedActiveSha256?: string;
+  /** Fence an observed repair state before preparing a replacement catalog. */
+  expectedActivation?: CatalogActivationState;
 }
 
 export interface CatalogImportInput extends CatalogImportMetadata {
@@ -52,6 +63,11 @@ export interface CatalogBuilder {
   build(inputPath: string, artifactPath: string): Promise<CatalogManifest["counts"]>;
   /** Check the staged file using the provider's schema and row-level invariants. */
   validate(artifactPath: string, counts: CatalogManifest["counts"]): Promise<void>;
+}
+
+export interface CatalogPublication {
+  readonly manifest: CatalogManifest;
+  readonly activatedAt: string;
 }
 
 async function fileDigest(path: string): Promise<CatalogManifest["artifact"]> {
@@ -183,6 +199,7 @@ async function activateManifest(
 
   const activation = join(stage, "active.json");
   await writeFile(activation, manifestText, { flush: true });
+  const activatedAt = (await stat(activation)).mtime.toISOString();
   if (process.platform !== "win32") {
     // Order immutable files and their directory entries before publishing the pointer.
     await Promise.all([syncFile(artifacts), syncFile(releases)]);
@@ -196,6 +213,7 @@ async function activateManifest(
   } catch {
     // The pointer rename already committed. It proves the new release until a receipt is written.
   }
+  return activatedAt;
 }
 
 /** Restore an activated release after rechecking its file and provider compatibility. */
@@ -252,30 +270,75 @@ export async function restoreCatalogRelease(
   }
 }
 
+function sameActivationFile(current: BigIntStats, expected: CatalogActivationFile["identity"]) {
+  return (
+    current.dev === expected.dev &&
+    current.ino === expected.ino &&
+    current.birthtimeNs === expected.birthtimeNs &&
+    current.ctimeNs === expected.ctimeNs
+  );
+}
+
+async function readExpectedActivation(
+  path: string,
+  expected: CatalogActivationFile,
+  conflict: string,
+): Promise<{ bytes: Buffer; activatedAt: string }> {
+  if (!(await lstat(path)).isFile()) throw new Error("Catalog activation must be a regular file");
+  const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+  await using active = await open(path, flags);
+  const info = await active.stat({ bigint: true });
+  if (!info.isFile() || !sameActivationFile(info, expected.identity)) throw new Error(conflict);
+  const bytes = await active.readFile();
+  if (createHash("sha256").update(bytes).digest("hex") !== expected.sha256) {
+    throw new Error(conflict);
+  }
+  return { bytes, activatedAt: (await active.stat()).mtime.toISOString() };
+}
+
+/** Confirm the expected activation and read its timestamp while publication and restore are excluded. */
+export async function confirmCatalogActivation(
+  root: string,
+  provider: CatalogManifest["provider"],
+  expected: CatalogActivationFile,
+  conflict = "Active catalog changed during activation check",
+): Promise<string> {
+  if (!isCatalogProvider(provider)) throw new Error("Unknown catalog provider");
+  const providerRoot = join(root, provider);
+  await requireCatalogDirectory(providerRoot);
+  using _lock = lockPublisher(providerRoot);
+  const { activatedAt } = await readExpectedActivation(
+    join(providerRoot, "active.json"),
+    expected,
+    conflict,
+  );
+  return activatedAt;
+}
+
 /** Record a source timestamp on the expected active release without rebuilding its database. */
 export async function recordCatalogSourceLastModified(
   root: string,
   provider: CatalogManifest["provider"],
-  expectedActiveSha256: string,
+  expected: CatalogActivationFile,
   lastModified: string,
-): Promise<CatalogManifest> {
+): Promise<CatalogPublication> {
   if (!isCatalogProvider(provider)) throw new Error("Unknown catalog provider");
   const providerRoot = join(root, provider);
   await requireCatalogDirectory(providerRoot);
   await requireCatalogDirectory(join(providerRoot, "artifacts"));
   await requireCatalogDirectory(join(providerRoot, "releases"));
   using _lock = lockPublisher(providerRoot);
-  const active = join(providerRoot, "active.json");
-  if (!(await lstat(active)).isFile()) throw new Error("Catalog activation must be a regular file");
-  const text = await readFile(active, "utf8");
-  const digest = createHash("sha256").update(text).digest("hex");
-  if (digest !== expectedActiveSha256)
-    throw new Error("Active catalog changed before timestamp update");
+  const { bytes } = await readExpectedActivation(
+    join(providerRoot, "active.json"),
+    expected,
+    "Active catalog changed before timestamp update",
+  );
+  const text = bytes.toString("utf8");
   const manifest: unknown = JSON.parse(text);
   if (!isCatalogManifest(manifest) || manifest.provider !== provider) {
     throw new Error("Invalid active catalog manifest");
   }
-  const immutable = join(providerRoot, "releases", `${digest}.json`);
+  const immutable = join(providerRoot, "releases", `${expected.sha256}.json`);
   if (!(await lstat(immutable)).isFile() || (await readFile(immutable, "utf8")) !== text) {
     throw new Error("Stored catalog manifest does not match its activation");
   }
@@ -289,18 +352,43 @@ export async function recordCatalogSourceLastModified(
   const next = { ...manifest, source: { ...manifest.source, lastModified } };
   const stage = await mkdtemp(join(providerRoot, ".stage-"));
   try {
-    await activateManifest(providerRoot, stage, next);
-    return next;
+    const activatedAt = await activateManifest(providerRoot, stage, next);
+    return { manifest: next, activatedAt };
   } finally {
     await rm(stage, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
-/** Serialize writers per provider. Independent providers use separate activation pointers. */
+async function matchesCatalogActivation(
+  providerRoot: string,
+  expected: CatalogActivationState | { readonly sha256: string },
+): Promise<boolean> {
+  const path = join(providerRoot, "active.json");
+  const entry = await lstat(path, { bigint: true }).catch((error: unknown) => {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (expected === "missing") return entry === null;
+  if (expected === "symlink") return entry?.isSymbolicLink() === true;
+  return (
+    entry?.isFile() === true &&
+    (!("identity" in expected) || sameActivationFile(entry, expected.identity)) &&
+    (await fileDigest(path)).sha256 === expected.sha256
+  );
+}
+
 export async function publishCatalog(
   input: CatalogImportInput | PreparedCatalogImportInput,
   builder: CatalogBuilder,
 ): Promise<CatalogManifest> {
+  return (await publishCatalogWithActivation(input, builder)).manifest;
+}
+
+/** Serialize writers per provider. Independent providers use separate activation pointers. */
+export async function publishCatalogWithActivation(
+  input: CatalogImportInput | PreparedCatalogImportInput,
+  builder: CatalogBuilder,
+): Promise<CatalogPublication> {
   if (!isCatalogProvider(input.provider)) throw new Error("Unknown catalog provider");
 
   const root = join(input.root, input.provider);
@@ -311,12 +399,11 @@ export async function publishCatalog(
     await requireCatalogDirectory(directory);
   }
   using _lock = lockPublisher(root);
-  if (input.expectedActiveSha256 !== undefined) {
-    const active = join(root, "active.json");
-    const entry = await lstat(active);
-    if (!entry.isFile() || (await fileDigest(active)).sha256 !== input.expectedActiveSha256) {
-      throw new Error("Active catalog changed before publication");
-    }
+  const expected =
+    input.expectedActivation ??
+    (input.expectedActiveSha256 === undefined ? undefined : { sha256: input.expectedActiveSha256 });
+  if (expected !== undefined && !(await matchesCatalogActivation(root, expected))) {
+    throw new Error("Active catalog changed before publication");
   }
   await ensureCatalogReceiptDirectory(root);
   const stage = await mkdtemp(join(root, ".stage-"));
@@ -384,8 +471,8 @@ export async function publishCatalog(
 
     await syncFile(stagedDatabase);
     await installImmutable(stagedDatabase, join(artifacts, `${artifact.sha256}.sqlite`), artifact);
-    await activateManifest(root, stage, manifest);
-    return manifest;
+    const activatedAt = await activateManifest(root, stage, manifest);
+    return { manifest, activatedAt };
   } finally {
     // Cleanup must preserve the import result and must not mask the underlying failure.
     if (managed) await rm(managedSource, { force: true }).catch(() => undefined);
