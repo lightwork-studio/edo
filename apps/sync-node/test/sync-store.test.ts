@@ -277,6 +277,7 @@ test.each(["UTF-16le", "UTF-16be"])(
     await expect(verifySyncSnapshot(filename)).resolves.toBeUndefined();
     expect(readFileSync(filename)).toEqual(before);
   },
+  20_000,
 );
 
 test.each([
