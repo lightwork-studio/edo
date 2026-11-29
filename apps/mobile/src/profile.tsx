@@ -11,6 +11,7 @@ function ProfileRow({
   icon,
   children,
   onPress,
+  onExpandedChange,
 }: {
   label: string;
   value?: string;
@@ -18,6 +19,7 @@ function ProfileRow({
   icon: ReactNode;
   children: ReactNode;
   onPress: () => void;
+  onExpandedChange?: (expanded: boolean) => void;
 }) {
   return (
     <Pressable
@@ -25,6 +27,17 @@ function ProfileRow({
       accessibilityLabel={label}
       accessibilityValue={value ? { text: value } : undefined}
       accessibilityState={expanded === undefined ? undefined : { expanded }}
+      accessibilityActions={
+        expanded === undefined ? undefined : [{ name: expanded ? "collapse" : "expand" }]
+      }
+      onAccessibilityAction={
+        onExpandedChange
+          ? ({ nativeEvent: { actionName } }) => {
+              if (actionName === "expand") onExpandedChange(true);
+              if (actionName === "collapse") onExpandedChange(false);
+            }
+          : undefined
+      }
       onPress={onPress}
       style={({ pressed }) => [styles.row, local.row, pressed && styles.pressed]}
     >
@@ -63,6 +76,10 @@ export function ProfileScreen({
   const [languageOpen, setLanguageOpen] = useState(false);
   const [languageFailed, setLanguageFailed] = useState(false);
   const languageLabels = { system: t.profileSystemLanguage, en: "English", de: "Deutsch" };
+  function setLanguagePicker(open: boolean) {
+    setLanguageFailed(false);
+    setLanguageOpen(open);
+  }
   const energy = target ? nutrientValue(target.kcal, locale, "kcal") : null;
   const amounts =
     target &&
@@ -133,10 +150,8 @@ export function ProfileScreen({
           value={languageLabels[languagePreference]}
           expanded={languageOpen}
           icon={<Text style={local.languageIcon}>A</Text>}
-          onPress={() => {
-            setLanguageFailed(false);
-            setLanguageOpen(!languageOpen);
-          }}
+          onPress={() => setLanguagePicker(!languageOpen)}
+          onExpandedChange={setLanguagePicker}
         >
           <View style={local.languageSummary}>
             <Text style={styles.body}>{t.profileLanguage}</Text>
@@ -161,11 +176,20 @@ export function ProfileScreen({
                   pressed && styles.pressed,
                 ]}
               >
-                <Text style={styles.body}>{languageLabels[choice]}</Text>
+                <Text style={[styles.body, styles.stretch]}>{languageLabels[choice]}</Text>
+                {choice === languagePreference && (
+                  <Text
+                    accessibilityElementsHidden
+                    importantForAccessibility="no"
+                    style={local.selectedMark}
+                  >
+                    ✓
+                  </Text>
+                )}
               </Pressable>
             ))}
             {languageFailed && (
-              <Text accessibilityRole="alert" style={styles.error}>
+              <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
                 {t.profileLanguageError}
               </Text>
             )}
@@ -216,8 +240,16 @@ const local = StyleSheet.create({
     alignItems: "center",
     gap: 8,
   },
-  languageOption: { minHeight: 44, justifyContent: "center", borderRadius: 12, padding: 8 },
+  languageOption: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderRadius: 12,
+    padding: 8,
+  },
   selectedLanguage: { backgroundColor: colors.accentSoft },
+  selectedMark: { color: colors.accent, fontSize: 15 },
   amounts: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6, marginTop: 4 },
   amount: { flexDirection: "row", alignItems: "center", gap: 3 },
   energy: { color: colors.text },
