@@ -437,6 +437,30 @@ test("distinguishes lookup failures from a missing favorite in an available cata
   expect(resolved.failedProviders).toEqual(new Set(["open-food-facts"]));
 });
 
+test("resolves a saved USDA favorite without any primary catalog connection", async () => {
+  const [selected] = usdaAfterConfirmedMiss("tomatillo roh", "de", {
+    bls: [],
+    packaged: [],
+    personal: [],
+  });
+  if (!selected) throw new Error("Expected the USDA pilot label to resolve.");
+  const unknown = { provider: "usda", sourceId: "constructor" } as const;
+  using db = new DatabaseSync(":memory:");
+  const diary = await diaryConnection(db);
+  diary.setFavorite(selected.id, true);
+  diary.setFavorite(unknown, true);
+  const resolved = await resolveFavoriteFoods({
+    ids: diary.listFavorites(),
+    localFoods: [],
+    catalog: null,
+    cache: null,
+    language: "en",
+    accessedAt: 1,
+  });
+  expect(resolved.byId.get(foodKey(selected.id))).toEqual(selected);
+  expect(resolved.byId.has(foodKey(unknown))).toBe(false);
+});
+
 test("keeps a saved day reachable when the device calendar moves back a week boundary", async () => {
   using database = new DatabaseSync(":memory:");
   const diary = await diaryConnection(database);
@@ -582,7 +606,8 @@ test("logs an attributed USDA fallback portion offline and reopens its captured 
   const filename = join(directory, "diary.db");
   const primary = { bls: [], packaged: [], personal: [] };
   const selected = usdaAfterConfirmedMiss("TOMATILLO ROH", "de", primary)[0];
-  if (!selected) throw new Error("The checked fallback fixture has no SR Legacy tomatillo.");
+  const cooked = usdaAfterConfirmedMiss("bison ground cooked", "en", primary)[0];
+  if (!selected || !cooked) throw new Error("The checked raw and cooked USDA rows are required.");
   const capture = entryTime(null, new Date(2026, 10, 29, 12));
   try {
     {
@@ -594,6 +619,12 @@ test("logs an attributed USDA fallback portion offline and reopens its captured 
         { amount: 125, unit: "g" },
         () => "usda-item",
       );
+      saveFood(
+        diary,
+        { kind: "add", ...capture, mealId: "usda-cooked-meal", food: cooked },
+        { amount: 100, unit: "g" },
+        () => "usda-cooked-item",
+      );
     }
     using db = new DatabaseSync(filename);
     const reopened = await diaryConnection(db);
@@ -601,8 +632,13 @@ test("logs an attributed USDA fallback portion offline and reopens its captured 
     expect(item?.food).toEqual(selected);
     expect(item?.food.id).toEqual({ provider: "usda", sourceId: "168566" });
     expect(item?.food.release).toBe("2018-04");
+    expect(item?.food.preparation).toBe("raw");
     expect(item?.portion).toEqual({ amount: 125, unit: "g" });
     expect(item?.nutrients).toMatchObject({ kcal: 40, availableCarbohydratesG: null });
+    expect(reopened.getMeal("usda-cooked-meal")?.items[0]?.food).toMatchObject({
+      id: { provider: "usda", sourceId: "174422" },
+      preparation: "cooked",
+    });
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

@@ -39,7 +39,8 @@ checksums. USDA publishes the data under CC0 1.0. [FoodData Central licensing](h
 Add Food shows a USDA result after BLS, the packaged-food cache and the personal
 library all return a confirmed miss. Each language has curated aliases. An
 exact alias takes priority. A reordered match must use the same words and map
-to one unambiguous candidate list. Food details show the source release.
+to one unambiguous candidate list. The app preserves explicitly raw and cooked
+preparation from the source descriptions. Food details show the source release.
 
 A synthetic evaluation used 60 English and German searches outside the initial
 alias comparison. Of 44 intended fallback searches that missed the primary

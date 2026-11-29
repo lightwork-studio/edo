@@ -98,6 +98,8 @@ test("reorders the same vetted words only after all primary lookups miss", () =>
 
   expect(ids("bison ground raw", "en")).toEqual(["2727571"]);
   expect(ids("bison ground cooked", "en")).toEqual(["174422"]);
+  expect(usdaAfterConfirmedMiss("bison ground raw", "en", empty)[0]?.preparation).toBe("raw");
+  expect(usdaAfterConfirmedMiss("bison ground cooked", "en", empty)[0]?.preparation).toBe("cooked");
   expect(ids("HOMINY Mais gelber", "de")).toEqual(["169752"]);
   expect(ids("hominy mais gelber", "en")).toEqual([]);
   expect(ids("bison ground", "en")).toEqual([]);
@@ -105,4 +107,16 @@ test("reorders the same vetted words only after all primary lookups miss", () =>
   expect(ids("bison ground raw/cooked", "en")).toEqual([]);
   expect(ids("bison ground raw", "en", { ...empty, packaged: [fixtureFood()] })).toEqual([]);
   expect(ids("bison ground raw", "en", { ...empty, personal: undefined })).toEqual([]);
+});
+
+test("limits explicit raw fish to the source row that confirms raw preparation", () => {
+  const raw = usdaAfterConfirmedMiss("Goldmakrele roh", "de", empty);
+  expect(raw.map(({ id, preparation }) => [id.sourceId, preparation])).toEqual([["171959", "raw"]]);
+  const frozen = usdaAfterConfirmedMiss("Goldmakrele tiefgekühlt", "de", empty);
+  expect(frozen.map(({ id, preparation }) => [id.sourceId, preparation])).toEqual([
+    ["2747658", "unknown"],
+  ]);
+  expect(usdaAfterConfirmedMiss("Goldmakrele gegart", "de", empty)[0]?.preparation).toBe("cooked");
+  expect(usdaAfterConfirmedMiss("hirse roh", "de", empty)).toEqual([]);
+  expect(usdaAfterConfirmedMiss("Vollkornhirse", "de", empty)[0]?.preparation).toBe("unknown");
 });

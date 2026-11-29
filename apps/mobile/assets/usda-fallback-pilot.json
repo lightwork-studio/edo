@@ -26,7 +26,7 @@
       },
       "release": "2018-04",
       "name": "Tomatillos, raw",
-      "preparation": "unknown",
+      "preparation": "raw",
       "nutrition": {
         "basis": "per-100-g",
         "nutrients": {
@@ -45,7 +45,7 @@
       },
       "release": "2018-04",
       "name": "Millet, cooked",
-      "preparation": "unknown",
+      "preparation": "cooked",
       "nutrition": {
         "basis": "per-100-g",
         "nutrients": {
@@ -64,7 +64,7 @@
       },
       "release": "2018-04",
       "name": "Teff, cooked",
-      "preparation": "unknown",
+      "preparation": "cooked",
       "nutrition": {
         "basis": "per-100-g",
         "nutrients": {
@@ -102,7 +102,7 @@
       },
       "release": "2018-04",
       "name": "Teff, uncooked",
-      "preparation": "unknown",
+      "preparation": "raw",
       "nutrition": {
         "basis": "per-100-g",
         "nutrients": {
@@ -140,7 +140,7 @@
       },
       "release": "2018-04",
       "name": "Yambean (jicama), raw",
-      "preparation": "unknown",
+      "preparation": "raw",
       "nutrition": {
         "basis": "per-100-g",
         "nutrients": {
@@ -159,7 +159,7 @@
       },
       "release": "2018-04",
       "name": "Yambean (jicama), cooked, boiled, drained, without salt",
-      "preparation": "unknown",
+      "preparation": "cooked",
       "nutrition": {
         "basis": "per-100-g",
         "nutrients": {
@@ -178,7 +178,7 @@
       },
       "release": "2018-04",
       "name": "Fish, mahimahi, raw",
-      "preparation": "unknown",
+      "preparation": "raw",
       "nutrition": {
         "basis": "per-100-g",
         "nutrients": {
@@ -197,7 +197,7 @@
       },
       "release": "2018-04",
       "name": "Fish, mahimahi, cooked, dry heat",
-      "preparation": "unknown",
+      "preparation": "cooked",
       "nutrition": {
         "basis": "per-100-g",
         "nutrients": {
@@ -235,7 +235,7 @@
       },
       "release": "2018-04",
       "name": "Game meat, bison, ground, cooked, pan-broiled",
-      "preparation": "unknown",
+      "preparation": "cooked",
       "nutrition": {
         "basis": "per-100-g",
         "nutrients": {
@@ -330,7 +330,7 @@
       },
       "release": "2026-10",
       "name": "Sorghum, whole grain, white, dry, raw",
-      "preparation": "unknown",
+      "preparation": "raw",
       "nutrition": {
         "basis": "per-100-g",
         "nutrients": {
@@ -349,7 +349,7 @@
       },
       "release": "2026-10",
       "name": "Bison, ground, raw",
-      "preparation": "unknown",
+      "preparation": "raw",
       "nutrition": {
         "basis": "per-100-g",
         "nutrients": {
@@ -368,7 +368,7 @@
       },
       "release": "2026-10",
       "name": "Tomatillos, dehusked, raw",
-      "preparation": "unknown",
+      "preparation": "raw",
       "nutrition": {
         "basis": "per-100-g",
         "nutrients": {
@@ -406,7 +406,7 @@
       },
       "release": "2026-10",
       "name": "Peppers, poblano, seeded, raw",
-      "preparation": "unknown",
+      "preparation": "raw",
       "nutrition": {
         "basis": "per-100-g",
         "nutrients": {
@@ -524,10 +524,10 @@
       "gepuffte hirse": ["2779257"],
       "gepuffte kichererbsen": ["2779255"],
       "goldmakrele gegart": ["171992"],
-      "goldmakrele roh": ["2747658", "171959"],
+      "goldmakrele roh": ["171959"],
+      "goldmakrele tiefgekühlt": ["2747658"],
       "hirse gekocht": ["168871"],
       "hirse gepufft": ["2779257"],
-      "hirse roh": ["2512379"],
       "kichererbsen aus der dose": ["2644288"],
       "kichererbsen gepufft": ["2779255"],
       "kichererbsen konserve": ["2644288"],
@@ -535,7 +535,7 @@
       "mais-tortilla": ["2758997", "173241"],
       "maistortilla": ["2758997", "173241"],
       "poblano paprika": ["2747662"],
-      "rohe goldmakrele": ["2747658", "171959"],
+      "rohe goldmakrele": ["171959"],
       "rohe tomatillos": ["168566", "2727582"],
       "rohe yambohne": ["170073"],
       "sorghum ganz roh": ["2710842"],
@@ -548,6 +548,7 @@
       "tomatillo roh": ["168566", "2727582"],
       "tortillachips mais": ["167558"],
       "vollkorn-sorghum roh": ["2710842"],
+      "vollkornhirse": ["2512379"],
       "weisser hominy mais": ["169701"],
       "weizentortilla": ["2758996"],
       "yambohne gekocht": ["170074"],
@@ -571,7 +572,6 @@
       "mahi mahi cooked": ["171992"],
       "millet cooked": ["168871"],
       "millet puffed": ["2779257"],
-      "millet raw": ["2512379"],
       "poblano pepper": ["2747662"],
       "puffed chickpeas": ["2779255"],
       "puffed sorghum": ["2779251"],
@@ -585,6 +585,7 @@
       "uncooked teff": ["169747"],
       "wheat tortilla": ["2758996"],
       "white hominy": ["169701"],
+      "whole grain millet": ["2512379"],
       "whole grain sorghum": ["2710842"],
       "whole-grain sorghum": ["2710842"],
       "yellow hominy": ["169752"],

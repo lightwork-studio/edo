@@ -29,6 +29,19 @@ function indexByWordOrder(aliasesForLanguage: Readonly<Record<string, readonly s
 
 const reorderedAliases = { en: indexByWordOrder(aliases.en), de: indexByWordOrder(aliases.de) };
 
+export function findPilotUsdaFood(id: string): Food | undefined {
+  if (!Object.hasOwn(foodRows, id)) return undefined;
+  const row = foodRows[id];
+  if (!row) return undefined;
+  return {
+    ...row,
+    id: { provider: "usda", sourceId: id },
+    preparation:
+      row.preparation === "raw" || row.preparation === "cooked" ? row.preparation : "unknown",
+    nutrition: { ...row.nutrition, basis: "per-100-g" },
+  };
+}
+
 export function usdaAfterConfirmedMiss(
   query: string,
   language: Language,
@@ -47,15 +60,8 @@ export function usdaAfterConfirmedMiss(
     : reorderedAliases[language].get(wordOrderKey(key));
 
   return (ids ?? []).flatMap((id) => {
-    const row = foodRows[id];
-    if (!row) return [];
-    const food: Food = {
-      ...row,
-      id: { provider: "usda", sourceId: id },
-      preparation: "unknown",
-      nutrition: { ...row.nutrition, basis: "per-100-g" },
-    };
-    return [food];
+    const food = findPilotUsdaFood(id);
+    return food ? [food] : [];
   });
 }
 
