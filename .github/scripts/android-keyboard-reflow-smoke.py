@@ -218,3 +218,45 @@ find("Fixture Apfelkorn drink", fragments=True)
 absence(notice)
 capture("german-wrapped-filters-and-recovered-sqlite-result")
 print(f"German 320dp/200 percent kept {visible_bottom - result_top} visible result pixels with the keyboard open. It kept the query through horizontal and vertical swipes, restored wrapped filters and recovered the cached result using the original term.")
+
+# Confirm a real food can also be reached from the result viewport while typing.
+tap("apfelkorn", widget="android.widget.EditText")
+assert ime_visible(), "Expected Gboard to reopen on the existing query."
+filter_bottom = bounds(scroll_area(350, "Alle"))[3]
+list_left, list_top, list_right, list_bottom = bounds(scroll_area(filter_bottom))
+uncovered_bottom = min(list_bottom, keyboard_top())
+assert uncovered_bottom - list_top >= 54
+food_label = "Apfelkorn, BLS 4.0,"
+try:
+    food = find(food_label, fragments=True, timeout=6)
+except AssertionError:
+    food = None
+if food is not None:
+    food_left, food_top, food_right, food_bottom = bounds(food)
+    visible_top = max(food_top, list_top)
+    visible_bottom = min(food_bottom, uncovered_bottom)
+else:
+    visible_bottom = visible_top = 0
+capture("german-real-results-while-typing")
+if visible_bottom - visible_top >= 44:
+    adb(
+        "shell", "input", "tap",
+        str((food_left + food_right) // 2), str((visible_bottom + visible_top) // 2),
+    )
+    print("The actual BLS row was tappable in the uncovered view while Gboard was open.")
+else:
+    x = str((list_left + list_right) // 2)
+    adb("shell", "input", "swipe", x, str(uncovered_bottom - 10), x, str(list_top + 10), "430")
+    find("apfelkorn", widget="android.widget.EditText")
+    target = find(food_label, fragments=True)
+    x1, y1, x2, y2 = bounds(target)
+    current_bottom = keyboard_top() if ime_visible() else 1280
+    if y2 >= current_bottom:
+        capture("german-result-after-native-drag")
+    assert current_bottom - y1 >= 44, (target.attrib["bounds"], current_bottom)
+    y = (y1 + min(y2, current_bottom)) // 2
+    adb("shell", "input", "tap", str((x1 + x2) // 2), str(y))
+    print("Dragging from the uncovered result area exposed the actual BLS row for selection.")
+find("Menge (g)", widget="android.widget.EditText")
+find("g eintragen", fragments=True)
+capture("german-bls-portion-after-keyboard-search")
