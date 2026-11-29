@@ -1,18 +1,20 @@
 import type { DailyNutritionTarget } from "@edo/core";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import type { Strings } from "./strings";
+import type { LanguagePreference, Strings } from "./strings";
 import { colors, macros, nutrientValue, styles } from "./ui";
 
 function ProfileRow({
   label,
   value,
+  expanded,
   icon,
   children,
   onPress,
 }: {
   label: string;
   value?: string;
+  expanded?: boolean;
   icon: ReactNode;
   children: ReactNode;
   onPress: () => void;
@@ -22,6 +24,7 @@ function ProfileRow({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityValue={value ? { text: value } : undefined}
+      accessibilityState={expanded === undefined ? undefined : { expanded }}
       onPress={onPress}
       style={({ pressed }) => [styles.row, local.row, pressed && styles.pressed]}
     >
@@ -44,15 +47,22 @@ export function ProfileScreen({
   t,
   locale,
   target,
+  languagePreference,
+  onLanguageChange,
   onTargets,
   onDiaryFiles,
 }: {
   t: Strings;
   locale: string;
   target: DailyNutritionTarget | null;
+  languagePreference: LanguagePreference;
+  onLanguageChange: (choice: LanguagePreference) => boolean;
   onTargets: () => void;
   onDiaryFiles: () => void;
 }) {
+  const [languageOpen, setLanguageOpen] = useState(false);
+  const [languageFailed, setLanguageFailed] = useState(false);
+  const languageLabels = { system: t.profileSystemLanguage, en: "English", de: "Deutsch" };
   const energy = target ? nutrientValue(target.kcal, locale, "kcal") : null;
   const amounts =
     target &&
@@ -115,6 +125,52 @@ export function ProfileScreen({
         >
           <Text style={styles.body}>{t.diaryFiles}</Text>
         </ProfileRow>
+        <Text accessibilityRole="header" style={local.section}>
+          {t.profileApp}
+        </Text>
+        <ProfileRow
+          label={t.profileLanguage}
+          value={languageLabels[languagePreference]}
+          expanded={languageOpen}
+          icon={<Text style={local.languageIcon}>A</Text>}
+          onPress={() => {
+            setLanguageFailed(false);
+            setLanguageOpen(!languageOpen);
+          }}
+        >
+          <View style={local.languageSummary}>
+            <Text style={styles.body}>{t.profileLanguage}</Text>
+            <Text style={styles.meta}>{languageLabels[languagePreference]}</Text>
+          </View>
+        </ProfileRow>
+        {languageOpen && (
+          <View accessibilityRole="radiogroup" style={styles.card}>
+            {(["system", "en", "de"] as const).map((choice) => (
+              <Pressable
+                key={choice}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: choice === languagePreference }}
+                onPress={() => {
+                  const saved = onLanguageChange(choice);
+                  setLanguageFailed(!saved);
+                  if (saved) setLanguageOpen(false);
+                }}
+                style={({ pressed }) => [
+                  local.languageOption,
+                  choice === languagePreference && local.selectedLanguage,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.body}>{languageLabels[choice]}</Text>
+              </Pressable>
+            ))}
+            {languageFailed && (
+              <Text accessibilityRole="alert" style={styles.error}>
+                {t.profileLanguageError}
+              </Text>
+            )}
+          </View>
+        )}
       </ScrollView>
     </>
   );
@@ -152,6 +208,16 @@ const local = StyleSheet.create({
     justifyContent: "center",
   },
   fileLine: { width: 5, height: 1, backgroundColor: colors.muted },
+  languageIcon: { color: colors.muted, fontSize: 16, fontWeight: "600" },
+  languageSummary: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 8,
+  },
+  languageOption: { minHeight: 44, justifyContent: "center", borderRadius: 12, padding: 8 },
+  selectedLanguage: { backgroundColor: colors.accentSoft },
   amounts: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6, marginTop: 4 },
   amount: { flexDirection: "row", alignItems: "center", gap: 3 },
   energy: { color: colors.text },

@@ -252,6 +252,10 @@ export const strings = {
     nutritionTargets: "Targets",
     profileNutrition: "Calories and macros",
     profileData: "Data",
+    profileApp: "App",
+    profileLanguage: "Language",
+    profileSystemLanguage: "System language",
+    profileLanguageError: "Couldn’t save the language. Try again.",
     proteinTargetDays: (hits: number, days: number) =>
       `Protein target reached on ${hits} of ${days} days`,
     progressError: "Couldn’t read progress.",
@@ -524,6 +528,10 @@ export const strings = {
     nutritionTargets: "Ziele",
     profileNutrition: "Kalorien und Makros",
     profileData: "Daten",
+    profileApp: "App",
+    profileLanguage: "Sprache",
+    profileSystemLanguage: "Systemsprache",
+    profileLanguageError: "Die Sprache konnte nicht gespeichert werden. Versuche es erneut.",
     proteinTargetDays: (hits: number, days: number) =>
       `Eiweißziel an ${hits} von ${days} Tagen erreicht`,
     progressError: "Der Fortschritt konnte nicht geladen werden.",
@@ -545,15 +553,22 @@ export const strings = {
 
 export type Language = keyof typeof strings;
 export type Strings = (typeof strings)[Language];
+export type LanguagePreference = Language | "system";
+
+export function readLanguagePreference(value: string | null): LanguagePreference {
+  return value === "de" || value === "en" ? value : "system";
+}
 
 export function appLocale(
   preferences: readonly { languageCode: string | null; languageTag: string }[],
+  choice: LanguagePreference = "system",
 ): { language: Language; locale: string } {
-  const preference = preferences.find(
-    ({ languageCode }) => languageCode === "en" || languageCode === "de",
+  const preference = preferences.find(({ languageCode }) =>
+    choice === "system" ? languageCode === "en" || languageCode === "de" : languageCode === choice,
   );
+  const language = choice === "system" ? (preference?.languageCode === "de" ? "de" : "en") : choice;
   return {
-    language: preference?.languageCode === "de" ? "de" : "en",
-    locale: preference?.languageTag ?? "en-GB",
+    language,
+    locale: preference?.languageTag ?? (language === "de" ? "de-DE" : "en-GB"),
   };
 }

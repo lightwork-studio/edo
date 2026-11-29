@@ -31,6 +31,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { saveAppLanguage, storedAppLanguage } from "./src/app-preferences";
 import { pruneArchiveExports } from "./src/archive-files";
 import { ArchiveScreen } from "./src/archive-screen";
 import {
@@ -80,7 +81,7 @@ import { RecipeEditor } from "./src/recipe-editor";
 import { RecipeList } from "./src/recipe-list";
 import { SavedMealEditor, SavedMealList } from "./src/saved-meals";
 import { SearchScreen } from "./src/search";
-import { appLocale, type Language, strings } from "./src/strings";
+import { appLocale, type Language, type LanguagePreference, strings } from "./src/strings";
 import { SyncBlockerNotice, SyncBlockerScreen } from "./src/sync-blocker-screen";
 import { syncBlockerNotice } from "./src/sync-blockers";
 import { TargetsScreen } from "./src/targets-screen";
@@ -98,7 +99,13 @@ type SearchContext = EntryTime & {
 };
 type FoodSelection = SearchContext & { food: Food; mealId: string; fromCustomFoods?: boolean };
 type BarcodeCapture = { state: BarcodeState; fromToday?: true; scanNext?: true };
-type DeviceContext = { today: string; language: Language; locale: string };
+type DeviceContext = {
+  today: string;
+  language: Language;
+  locale: string;
+  languagePreference: LanguagePreference;
+  onLanguageChange: (choice: LanguagePreference) => boolean;
+};
 type SettingsParent = "progress" | "profile";
 type Route =
   | { kind: "diary" }
@@ -127,7 +134,8 @@ type Route =
 
 function useDeviceContext(): DeviceContext {
   const [today, setToday] = useState(() => localDay(new Date()));
-  const [locale, setLocale] = useState(() => appLocale(getLocales()));
+  const [systemLocales, setSystemLocales] = useState(getLocales);
+  const [languagePreference, setLanguagePreference] = useState(storedAppLanguage);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     function refresh() {
@@ -142,7 +150,7 @@ function useDeviceContext(): DeviceContext {
     const subscription = AppState.addEventListener("change", (state) => {
       if (state === "active") {
         refresh();
-        setLocale(appLocale(getLocales()));
+        setSystemLocales(getLocales());
       }
     });
     return () => {
@@ -150,7 +158,21 @@ function useDeviceContext(): DeviceContext {
       clearTimeout(timer);
     };
   }, []);
-  return { today, ...locale };
+  function onLanguageChange(choice: LanguagePreference) {
+    try {
+      saveAppLanguage(choice);
+      setLanguagePreference(choice);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return {
+    today,
+    ...appLocale(systemLocales, languagePreference),
+    languagePreference,
+    onLanguageChange,
+  };
 }
 
 export default function App() {
@@ -210,6 +232,8 @@ function DiaryApp({
   today,
   language,
   locale,
+  languagePreference,
+  onLanguageChange,
 }: DeviceContext & { connection: LocalDiary }) {
   const [route, setRoute] = useState<Route>({ kind: "diary" });
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
@@ -661,6 +685,8 @@ function DiaryApp({
         t={t}
         locale={locale}
         target={readTarget(diary, today)?.target ?? null}
+        languagePreference={languagePreference}
+        onLanguageChange={onLanguageChange}
         onTargets={() => setRoute({ kind: "targets", returnTo: "profile" })}
         onDiaryFiles={() => setRoute({ kind: "archive", returnTo: "profile" })}
       />,
