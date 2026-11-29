@@ -148,7 +148,10 @@ function deferred<T>() {
 }
 
 function jsonResponse(value: unknown) {
-  const body = JSON.stringify(value);
+  return rawJsonResponse(JSON.stringify(value));
+}
+
+function rawJsonResponse(body: string) {
   return new Response(body, {
     headers: {
       "Content-Type": "application/json",
@@ -421,15 +424,18 @@ it("aborts a stalled manifest request and allows a subsequent catalog open to re
 it("retries an explicitly pinned BLS release after the active manifest advances", async () => {
   const { searchBls } = await import("@edo/catalog-import/bls-search");
   const { refreshBlsPreview } = await import("../src/bls-preview-update");
-  const manifestDigest = sha256(Buffer.from(JSON.stringify(manifest)));
+  const publishedManifest = `${JSON.stringify(manifest, null, 2)}\n`;
+  const manifestDigest = sha256(Buffer.from(publishedManifest));
   const immutable = `${route}/releases/${manifestDigest}.json`;
   const artifactUrl = `${route}/artifacts/${digest}.sqlite`;
   const config = { origin, digest, manifestDigest };
+  const pinnedFile = `${cache}/${manifestDigest}-${digest}.sqlite`;
   let current = manifest;
   let downloads = 0;
+  sdk.files.set(installed, artifact);
   sdk.fetch.mockImplementation(async (url) => {
     if (url === `${route}/active.json`) return jsonResponse(current);
-    if (url === immutable) return jsonResponse(manifest);
+    if (url === immutable) return rawJsonResponse(publishedManifest);
     if (url === artifactUrl) {
       downloads += 1;
       const body = downloads === 1 ? artifact.slice(0, -1) : artifact;
@@ -472,14 +478,17 @@ it("retries an explicitly pinned BLS release after the active manifest advances"
         (await openFixtureDiary(db)).saveMeal(meal);
       }
       await refreshBlsPreview(config);
-      expect(sdk.files.has(installed)).toBe(false);
+      expect(sdk.files.has(pinnedFile)).toBe(false);
 
       const newer = syntheticCatalog("Banane aus der nächsten Vorschau", 1, 100);
       current = { ...manifest, artifact: { bytes: newer.byteLength, sha256: sha256(newer) } };
-      await refreshBlsPreview(config);
-      const committed = sdk.files.get(installed);
-      expect(committed && sha256(committed)).toBe(digest);
-      expect(sdk.files.has(`${cache}/${current.artifact.sha256}.sqlite`)).toBe(false);
+      const retry = await open();
+      await retry.close();
+      await vi.waitFor(() => {
+        const committed = sdk.files.get(pinnedFile);
+        expect(committed && sha256(committed)).toBe(digest);
+        expect(sdk.files.has(installed)).toBe(false);
+      });
       expect(sdk.files.has(`${cache}/pending.sqlite`)).toBe(false);
       expect(sdk.fetch.mock.calls.map(([url]) => url)).toEqual([
         immutable,
@@ -493,10 +502,12 @@ it("retries an explicitly pinned BLS release after the active manifest advances"
     } finally {
       await original.close();
     }
+    sdk.fetch.mockRejectedValue(new Error("Offline"));
     const reopened = await open();
     expect(await searchBls(reopened.db, "Banane", "de")).toMatchObject([
       { name: "Banane aus dem Preview", nutrition: { nutrients: { kcal: 80 } } },
     ]);
+    expect(sdk.fetch).toHaveBeenCalledTimes(4);
     await reopened.close();
     using db = new DatabaseSync(diaryPath);
     expect((await openFixtureDiary(db)).getMeal(meal.id)).toEqual(meal);
@@ -509,15 +520,34 @@ it("retries an explicitly pinned BLS release after the active manifest advances"
 it("refuses different bytes at the pinned release manifest URL", async () => {
   const { refreshBlsPreview } = await import("../src/bls-preview-update");
   const manifestDigest = sha256(Buffer.from(JSON.stringify(manifest)));
-  sdk.fetch.mockResolvedValueOnce(
-    jsonResponse({
-      ...manifest,
-      attribution: { ...manifest.attribution, changes: "Different manifest bytes" },
-    }),
-  );
+  sdk.fetch.mockResolvedValueOnce(rawJsonResponse(`${JSON.stringify(manifest, null, 2)}\n`));
   await refreshBlsPreview({ origin, digest, manifestDigest });
   expect(sdk.fetch.mock.calls.map(([url]) => url)).toEqual([
     `${route}/releases/${manifestDigest}.json`,
   ]);
-  expect(sdk.files.has(installed)).toBe(false);
+  expect(sdk.files.has(`${cache}/${manifestDigest}-${digest}.sqlite`)).toBe(false);
+});
+
+it("does not reuse a digest-only cached catalog for a different pinned manifest", async () => {
+  const { searchBls } = await import("@edo/catalog-import/bls-search");
+  const { refreshBlsPreview } = await import("../src/bls-preview-update");
+  const newer = { ...manifest, artifact: { ...manifest.artifact, sha256: "f".repeat(64) } };
+  const manifestDigest = sha256(Buffer.from(JSON.stringify(newer)));
+  sdk.files.set(installed, artifact);
+  sdk.fetch.mockResolvedValueOnce(jsonResponse(newer));
+
+  const open = await startApp(origin, digest, manifestDigest);
+  const bundled = await open();
+  try {
+    expect(await searchBls(bundled.db, "Banane", "de")).toMatchObject([
+      { name: "Banane im Paket" },
+    ]);
+    await refreshBlsPreview({ origin, digest, manifestDigest });
+    expect(sdk.fetch.mock.calls.map(([url]) => url)).toEqual([
+      `${route}/releases/${manifestDigest}.json`,
+    ]);
+    expect(sdk.files.has(`${cache}/${manifestDigest}-${digest}.sqlite`)).toBe(false);
+  } finally {
+    await bundled.close();
+  }
 });

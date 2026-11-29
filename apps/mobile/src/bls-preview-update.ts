@@ -26,6 +26,10 @@ interface PreviewConfig {
   manifestDigest?: string;
 }
 
+function cacheFileName({ digest, manifestDigest }: PreviewConfig) {
+  return manifestDigest ? `${manifestDigest}-${digest}.sqlite` : `${digest}.sqlite`;
+}
+
 function eligibleManifest(value: unknown, digest: string) {
   const manifest = compatibleCatalog(value, provider, [schema]);
   if (
@@ -159,20 +163,22 @@ async function openCheckedCatalog(file: File, digest: string) {
   }
 }
 
-export async function openBlsPreview({ digest }: PreviewConfig) {
+export async function openBlsPreview(config: PreviewConfig) {
+  const { digest } = config;
   if (digest === bundleSha256) return null;
   try {
-    const file = new File(Paths.cache, cacheDirectoryName, `${digest}.sqlite`);
+    const file = new File(Paths.cache, cacheDirectoryName, cacheFileName(config));
     return file.exists ? await openCheckedCatalog(file, digest) : null;
   } catch {
     return null;
   }
 }
 
-async function installPreview({ origin, digest, manifestDigest }: PreviewConfig) {
+async function installPreview(config: PreviewConfig) {
+  const { origin, digest, manifestDigest } = config;
   if (digest === bundleSha256) return;
   const directory = new Directory(Paths.cache, cacheDirectoryName);
-  const installedName = `${digest}.sqlite`;
+  const installedName = cacheFileName(config);
   const installed = new File(directory, installedName);
   const staged = new File(directory, stagedName);
   if (staged.exists) staged.delete();
@@ -190,7 +196,7 @@ async function installPreview({ origin, digest, manifestDigest }: PreviewConfig)
   if (!manifest) return;
 
   const artifact = await readBounded(
-    `${endpoint}/artifacts/${installedName}`,
+    `${endpoint}/artifacts/${digest}.sqlite`,
     "application/vnd.sqlite3",
     manifest.artifact.bytes,
     true,
@@ -206,7 +212,7 @@ async function installPreview({ origin, digest, manifestDigest }: PreviewConfig)
     for (const entry of directory.list()) {
       if (
         entry instanceof File &&
-        /^[a-f0-9]{64}\.sqlite$/.test(entry.name) &&
+        /^(?:[a-f0-9]{64}-)?[a-f0-9]{64}\.sqlite$/.test(entry.name) &&
         entry.name !== installedName
       ) {
         entry.delete();
