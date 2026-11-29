@@ -1,0 +1,134 @@
+name: iOS immutable BLS preview recovery
+
+on:
+  push:
+    branches: [verify/native-bls-preview-manifest-pin-ios]
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    name: Verify immutable BLS recovery on iPhone 17
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+      - name: Record the integrated source under test
+        shell: bash
+        run: |
+          expected=3f313c740aee602e863ce199a43e88374e5a03b1
+          git merge-base --is-ancestor "$expected" HEAD
+          git diff --exit-code "$expected" HEAD -- apps packages pnpm-lock.yaml .node-version
+          git log -1 --format='Verification checkout %H'
+          echo "Integrated app source $expected"
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Make test-only BLS catalogs and a simulator trust root
+        env:
+          EXPO_NO_DOTENV: "1"
+        run: |
+          fixture="$RUNNER_TEMP/edo-bls-pin-fixture"
+          mkdir -m 700 "$fixture"
+          cat > "$fixture/root.cnf" <<'ROOT'
+          [req]
+          distinguished_name=distinguished_name
+          [distinguished_name]
+          [fixture_ca]
+          basicConstraints=critical,CA:TRUE
+          keyUsage=critical,keyCertSign,cRLSign
+          subjectKeyIdentifier=hash
+          ROOT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=EdoFixtureRoot \
+            -config "$fixture/root.cnf" -extensions fixture_ca \
+            -keyout "$fixture/root-key.pem" -out "$fixture/root.pem"
+          openssl req -new -newkey rsa:2048 -nodes -subj /CN=localhost \
+            -keyout "$fixture/key.pem" -out "$fixture/leaf.csr"
+          cat > "$fixture/leaf.ext" <<'EXT'
+          basicConstraints=critical,CA:FALSE
+          keyUsage=critical,digitalSignature,keyEncipherment
+          extendedKeyUsage=serverAuth
+          subjectAltName=DNS:localhost
+          EXT
+          openssl x509 -req -in "$fixture/leaf.csr" -CA "$fixture/root.pem" \
+            -CAkey "$fixture/root-key.pem" -CAcreateserial -days 1 \
+            -extfile "$fixture/leaf.ext" -out "$fixture/cert.pem"
+          node .github/scripts/bls-pin/bls-release-native-fixture.mjs prepare "$fixture" \
+            apps/mobile/assets/bls.sqlite >> "$GITHUB_ENV"
+      - name: Generate iOS and install pods
+        working-directory: apps/mobile
+        run: |
+          xcodebuild -version
+          pnpm exec expo prebuild --platform ios --no-install
+          pod install --project-directory=ios
+          if ! ruby -e 'require "xcodeproj"'; then
+            gem install xcodeproj --version 1.27.0 --user-install --no-document
+          fi
+          cp ../../.github/scripts/OfflineSmokeUITests.swift ios/
+          ruby ../../.github/scripts/add-offline-smoke-target.rb ios/Edo.xcodeproj
+      - name: Choose and boot an iPhone simulator
+        run: |
+          device=$(xcrun simctl list devices available -j | node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const { devices } = JSON.parse(readFileSync(0, "utf8"));
+            const runtime = "com.apple.CoreSimulator.SimRuntime.iOS-26-5";
+            const iphone = (devices[runtime] ?? []).find(({ name }) => name === "iPhone 17");
+            if (!iphone) throw new Error("The runner has no iPhone 17 with iOS 26.5");
+            console.error("Testing iOS 26.5 on " + iphone.name);
+            console.log(iphone.udid);
+          ')
+          xcrun simctl bootstatus "$device" -b
+          echo "EDO_SIMULATOR=$device" >> "$GITHUB_ENV"
+      - name: Compile the simulator app with the immutable preview pins
+        env:
+          EXPO_PUBLIC_EDO_CATALOG_ORIGIN: ''
+          EXPO_NO_DOTENV: "1"
+        working-directory: apps/mobile/ios
+        run: |
+          xcodebuild -quiet -workspace Edo.xcworkspace -scheme OfflineSmoke \
+            -configuration Release -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=$EDO_SIMULATOR" \
+            -derivedDataPath "$RUNNER_TEMP/edo-ios" build-for-testing
+      - name: Verify immutable retry, cold reopen and both captured portions
+        run: |
+          products="$RUNNER_TEMP/edo-ios/Build/Products"
+          app="$products/Release-iphonesimulator/Edo.app"
+          xcrun simctl install "$EDO_SIMULATOR" "$app"
+          fixture="$RUNNER_TEMP/edo-bls-pin-fixture"
+          xcrun simctl keychain "$EDO_SIMULATOR" add-root-cert "$fixture/root.pem"
+          node .github/scripts/bls-pin/bls-release-native-fixture.mjs serve "$fixture" > "$RUNNER_TEMP/edo-fixture.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl -fsS --max-time 2 --retry 5 --retry-connrefused --retry-delay 1 \
+            --cacert "$fixture/root.pem" "https://localhost:39873/health"
+          test_files=("$products"/*.xctestrun)
+          test "${#test_files[@]}" = 1
+          test -f "${test_files[0]}"
+          xcodebuild -xctestrun "${test_files[0]}" \
+            -destination "platform=iOS Simulator,id=$EDO_SIMULATOR" \
+            -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/edo-offline.xcresult" \
+            test-without-building
+          jq -s -e '
+            (map(.outcome) - ["pinned-manifest","interrupted-and-rotated","deferred-retry","complete-pinned-asset"] | length == 0) and
+            ([.[] | select(.outcome=="pinned-manifest")] | length >= 2) and
+            ([.[] | select(.outcome=="interrupted-and-rotated")] | length == 1) and
+            ([.[] | select(.outcome=="complete-pinned-asset")] | length >= 1)
+          ' "$fixture/requests.jsonl"
+      - name: Keep the UI test report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ios-immutable-bls-preview
+          path: |
+            ${{ runner.temp }}/edo-offline.xcresult
+            ${{ runner.temp }}/edo-bls-pin-fixture/requests.jsonl
+            ${{ runner.temp }}/edo-fixture.log
+          if-no-files-found: ignore
+          retention-days: 3
