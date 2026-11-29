@@ -12,7 +12,7 @@ import {
   View,
 } from "react-native";
 import { calendarDate, nutritionTargetProgress } from "./diary-view";
-import type { FiberIntake } from "./fiber";
+import { describeFiberAverage, type FiberIntake } from "./fiber";
 import {
   macroWindowDays,
   type ProgressRange,
@@ -559,18 +559,8 @@ function FiberAverage({
   locale: string;
   t: Strings;
 }) {
-  const incomplete = (average?.unknown ?? 0) > 0;
-  const value =
-    average === null ? null : `${incomplete ? "≥" : ""}${displayNumber(average.grams, locale, 1)}`;
-  const description = [
-    t.fibre,
-    average === null
-      ? t.unavailable
-      : incomplete
-        ? t.fibreAtLeast(nutrientValue(average.grams, locale, "g"))
-        : nutrientValue(average.grams, locale, "g"),
-    `${t.targetLabel} ${nutrientValue(goal, locale, "g")}`,
-  ];
+  const { amount, spoken } = describeFiberAverage(average, locale, t);
+  const description = [t.fibre, spoken, `${t.targetLabel} ${nutrientValue(goal, locale, "g")}`];
   return (
     <View
       accessible
@@ -587,7 +577,7 @@ function FiberAverage({
           numberOfLines={1}
           adjustsFontSizeToFit
         >
-          {value ?? "—"}
+          {amount ?? "—"}
         </Text>
       </TargetRing>
       <Text style={local.macroLabel} numberOfLines={1} adjustsFontSizeToFit>

@@ -112,19 +112,33 @@ test("reads compact captured totals for inclusive local days", async () => {
   const { start } = createDatabase();
   const diary = await start();
   const serving = (id: string) => createDiaryItem(id, sourceFood, { amount: 100, unit: "ml" });
-  const save = (id: string, localDay: string, items: DiaryMeal["items"]) =>
-    diary.saveMeal({ id, localDay, occurredAt: Date.parse(`${localDay}T12:00:00Z`), items });
+  const save = (
+    id: string,
+    localDay: string,
+    items: DiaryMeal["items"],
+    time: Pick<DiaryMeal, "occurredAt" | "utcOffsetMinutes"> = {
+      occurredAt: Date.parse(`${localDay}T12:00:00Z`),
+    },
+  ) => diary.saveMeal({ id, localDay, items, ...time });
 
   const saved = serving("historical-capture");
   save("before", "2026-10-29", [serving("earlier-capture")]);
-  save("first", "2026-10-30", [
-    serving("regular-capture"),
-    { ...saved, nutrients: { ...saved.nutrients, kcal: 123, proteinG: null, fiberG: 16 } },
-  ]);
+  save(
+    "first",
+    "2026-10-30",
+    [
+      serving("regular-capture"),
+      { ...saved, nutrients: { ...saved.nutrients, kcal: 123, proteinG: null, fiberG: 16 } },
+    ],
+    { occurredAt: Date.parse("2026-10-29T23:30:00Z"), utcOffsetMinutes: 60 },
+  );
   save("empty", "2026-11-06", []);
   const last = serving("latest-capture");
   const lastNutrients = { ...last.nutrients, fiberG: 0 };
-  save("last", "2026-11-20", [{ ...last, nutrients: lastNutrients }]);
+  save("last", "2026-11-20", [{ ...last, nutrients: lastNutrients }], {
+    occurredAt: Date.parse("2026-11-21T00:30:00Z"),
+    utcOffsetMinutes: -60,
+  });
   save("after", "2026-11-21", [serving("outside-capture")]);
 
   expect(diary.listDailyNutrition("2026-10-30", "2026-11-20")).toEqual([

@@ -232,7 +232,7 @@ it("uses the previous 28 calendar days for macros without moving the calorie wee
           day: oldest,
           nutrition: {
             kcal: 180,
-            proteinG: 30,
+            proteinG: 20,
             availableCarbohydratesG: 20,
             fatG: 6,
             fiberG: null,
@@ -268,9 +268,9 @@ it("uses the previous 28 calendar days for macros without moving the calorie wee
     availableCarbohydratesG: 10,
     fatG: 5,
   });
-  expect(summary.averageMacros).toEqual({ proteinG: 20, availableCarbohydratesG: 16, fatG: 4 });
+  expect(summary.averageMacros).toEqual({ proteinG: 15, availableCarbohydratesG: 16, fatG: 4 });
   expect(summary.averageFiber).toEqual({ grams: 12, unknown: 1 });
-  expect(summary.proteinHits).toBe(1);
+  expect(summary.proteinHits).toBe(0);
   expect(summary.proteinTargetDays).toBe(2);
   expect(summary.macroHistoryUnavailable).toBe(false);
 
