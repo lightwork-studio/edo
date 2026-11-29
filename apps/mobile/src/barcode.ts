@@ -34,7 +34,7 @@ export function barcodeNotice(
     unavailable: t.barcodeUnavailable,
     "rate-limited": t.barcodeRateLimited,
   };
-  return { text: copy[status], canSearch: status === "not-found" || status === "unavailable" };
+  return { text: copy[status], canSearch: status !== "invalid" };
 }
 
 const freshnessMs = 7 * 24 * 60 * 60 * 1000;

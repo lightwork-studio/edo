@@ -56,9 +56,9 @@ Open Food Facts history.
 
 ## GitHub Actions and Cloudflare
 
-[Catalog infrastructure](catalog-infrastructure.md) provisions the private R2 bucket
-`edo-catalogs`, the `main`-only `catalog-production` environment, and its
-`EDO_R2_ACCOUNT_ID` variable with OpenTofu. It also covers Worker CI setup and credential
+[Catalog infrastructure](catalog-infrastructure.md) describes where the private R2 bucket
+`edo-catalogs`, the `main`-only `catalog-production` environment and its
+`EDO_R2_ACCOUNT_ID` variable are managed. It also covers Worker CI setup and credential
 rotation. Production publication also requires `main` to be protected with pull requests and
 the repository's existing check. Set the environment secrets `EDO_R2_ACCESS_KEY_ID` and
 `EDO_R2_SECRET_ACCESS_KEY` using an R2 token limited to object read/write for this bucket.
