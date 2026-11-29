@@ -54,7 +54,7 @@ export function ProfileScreen({
   target: DailyNutritionTarget | null;
   syncNotice: ReactNode;
   onTargets: () => void;
-  onFddbImport: () => void;
+  onFddbImport?: () => void;
   onDiaryFiles: () => void;
 }) {
   const energy = target ? nutrientValue(target.kcal, locale, "kcal") : null;
@@ -108,17 +108,19 @@ export function ProfileScreen({
           {t.profileData}
         </Text>
         {syncNotice}
+        {onFddbImport && (
+          <ProfileRow
+            label={t.fddbImport}
+            value="CSV"
+            icon={<Text style={styles.actionText}>↓</Text>}
+            onPress={onFddbImport}
+          >
+            <Text style={styles.body}>{t.fddbImport}</Text>
+            <Text style={styles.meta}>CSV</Text>
+          </ProfileRow>
+        )}
         <ProfileRow
-          label={t.fddbImport}
-          value="CSV"
-          icon={<Text style={styles.actionText}>↓</Text>}
-          onPress={onFddbImport}
-        >
-          <Text style={styles.body}>{t.fddbImport}</Text>
-          <Text style={styles.meta}>CSV</Text>
-        </ProfileRow>
-        <ProfileRow
-          label={t.profileArchive}
+          label={t.profileExport}
           icon={
             <View style={local.fileIcon}>
               <View style={local.fileLine} />
@@ -127,7 +129,7 @@ export function ProfileScreen({
           }
           onPress={onDiaryFiles}
         >
-          <Text style={styles.body}>{t.profileArchive}</Text>
+          <Text style={styles.body}>{t.profileExport}</Text>
         </ProfileRow>
       </ScrollView>
     </>
