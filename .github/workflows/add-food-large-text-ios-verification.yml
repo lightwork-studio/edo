@@ -2,7 +2,7 @@ name: iOS Add Food ranking and layout
 
 on:
   push:
-    branches: [verify/native-add-food-large-text]
+    branches: [verify/native-add-food-large-text-ios]
 
 permissions:
   contents: read

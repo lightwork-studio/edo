@@ -42,7 +42,7 @@ final class OfflineSmokeUITests: XCTestCase {
 
     func testGermanAddFoodAtAccessibilitySize() {
         startInGerman()
-        let heading = app.staticTexts["Lebensmittel hinzufügen"]
+        let heading = app.staticTexts.matching(identifier: "Lebensmittel hinzufügen").firstMatch
         XCTAssertTrue(heading.waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertGreaterThan(heading.frame.width, 190, app.debugDescription)
         let recipeTab = labelled("Rezepte")
