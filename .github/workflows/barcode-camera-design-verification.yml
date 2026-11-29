@@ -19,7 +19,7 @@ jobs:
           fetch-depth: 8
       - name: Check the exact scanner source
         run: |
-          source=6095c5d48d1353de8ddfc8b8d585ab3708f580a4
+          source=6284cda3bcabf314a09a7bf7609d3af989e1b015
           echo "Scanner source: $source"
           git diff --name-only "$source" HEAD
           test "$(git diff --name-only "$source" HEAD)" = "$(printf '%s\n' \
