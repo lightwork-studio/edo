@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { type Change, knownReleases, type SyncRelease } from "@edo/contract";
+import { type Change, knownReleases, negotiateHello, type SyncRelease } from "@edo/contract";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { applyRecordContent } from "../../../apps/sync-node/src/record-projection.ts";
 import { createHealthServer } from "../../../apps/sync-node/src/server.ts";
@@ -95,6 +95,7 @@ describe.each(cases)("server $server with archived peer $peer", (pair) => {
   let origin: string;
   let module: typeof currentPeer;
   let frozen: currentPeer.FrozenContract;
+  let laterWriter: SyncRelease | null;
 
   const transport =
     (device: string): currentPeer.Transport =>
@@ -111,7 +112,17 @@ describe.each(cases)("server $server with archived peer $peer", (pair) => {
 
   beforeEach(async () => {
     ({ module, contract: frozen } = await loadPeer(pair.peer));
-    store = openSyncStore(":memory:", { applyContent: applyRecordContent });
+    const peerRelease = knownReleases.find(({ release }) => release === pair.peer);
+    laterWriter = peerRelease ? { ...peerRelease, release: "99.0" } : null;
+    store = openSyncStore(":memory:", {
+      applyContent(input) {
+        if (input.release !== laterWriter?.release) return applyRecordContent(input);
+        // A test writer for a later release adds one field on top of the archived release.
+        const { device, ...submitted } = input.submitted;
+        const saved = applyRecordContent({ ...input, release: pair.peer, submitted });
+        return device === undefined ? saved : { ...saved, device };
+      },
+    });
     store.createAccount("account", "registry-history");
     server = createHealthServer({
       sync: {
@@ -181,6 +192,59 @@ describe.each(cases)("server $server with archived peer $peer", (pair) => {
     expect(pulled.map(({ kind, id, content }) => ({ kind, id, content }))).toEqual(
       puts.map(({ kind, id, content }) => ({ kind, id, content })),
     );
+  });
+
+  it("keeps a later writer's field when the archived peer edits the record", async () => {
+    const weight = (examples(pair.peer).pushRequest.submissions as Json[]).find(
+      ({ kind, op }) => kind === "weigh-in" && op === "put",
+    );
+    const history = store.history("account");
+    if (!weight || !history || !laterWriter) throw new Error("Missing later writer fixture");
+    const later = negotiateHello(
+      { releases: [laterWriter.release], features: [...laterWriter.features] },
+      history,
+      [laterWriter],
+    );
+    if (later.status !== "ready") throw new Error("The later writer did not negotiate");
+    const device = { source: "scale", readings: [74.2, 74.25] };
+    const id = String(weight.id);
+    const created = store.push("account", later.session, {
+      accountBinding: "account",
+      release: laterWriter.release,
+      lineage: "registry-history",
+      submissions: [
+        {
+          op: "put",
+          submissionId: "later-write",
+          kind: "weigh-in",
+          id,
+          baseRevision: null,
+          content: { ...(weight.content as Json), device },
+        },
+      ],
+    });
+    expect(created.results).toMatchObject([{ status: "accepted", revision: 1 }]);
+
+    const phone = peer();
+    await phone.hello();
+    await phone.pull();
+    const stored = phone.records.get(`weigh-in/${id}`)?.content;
+    expect(stored).toMatchObject({ device });
+    if (!stored) throw new Error("The archived peer did not keep the record");
+    // The archived peer may repeat the later field unchanged, or leave it out, but not change it.
+    expect(() => phone.put("weigh-in", id, { ...stored, device: { source: "phone" } })).toThrow(
+      /device/,
+    );
+    const echoed = await phone.push([phone.put("weigh-in", id, { ...stored, kg: 75.1 })]);
+    expect(echoed.body.results).toMatchObject([{ status: "accepted", revision: 2 }]);
+    const { device: _omitted, ...known } = stored;
+    const omitted = await phone.push([phone.put("weigh-in", id, { ...known, kg: 75.2 })]);
+    expect(omitted.body.results).toMatchObject([{ status: "accepted", revision: 3 }]);
+    await phone.pull();
+    expect(phone.records.get(`weigh-in/${id}`)).toMatchObject({
+      revision: 3,
+      content: { kg: 75.2, device },
+    });
   });
 
   it("exchanges records with the current client and keeps stale writes and tombstones", async () => {

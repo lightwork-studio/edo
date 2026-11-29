@@ -687,22 +687,38 @@
         "revision": 10
       },
       {
+        "state": "live",
+        "kind": "weigh-in",
+        "id": "weight-4",
+        "revision": 11,
+        "content": {
+          "id": "weight-4",
+          "localDay": "2026-11-26",
+          "occurredAt": 1795678200000,
+          "kg": 74.4,
+          "device": {
+            "source": "scale",
+            "model": "synthetic"
+          }
+        }
+      },
+      {
         "state": "unavailable",
         "kind": "recipe",
         "id": "recipe-2",
-        "revision": 11
+        "revision": 12
       },
       {
         "state": "live",
         "kind": "later-kind",
         "id": "later-1",
-        "revision": 12,
+        "revision": 13,
         "content": {
           "note": "kept by older peers"
         }
       }
     ],
-    "cursor": 12,
+    "cursor": 13,
     "hasMore": false
   },
   "errors": [
@@ -715,7 +731,7 @@
     {
       "error": {
         "code": "cursor-reset",
-        "message": "The pull cursor is beyond the account revision"
+        "message": "The sync cursor is ahead of this account history"
       }
     },
     {

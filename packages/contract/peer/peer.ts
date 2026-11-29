@@ -71,10 +71,15 @@ export function check(
       if (!text(value, 16) || !/^\d+\.\d+(?:\.\d+)?$/.test(value)) fail("is not a release");
       break;
     case "local-day": {
+      const date =
+        typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
+          ? new Date(`${value}T00:00:00Z`)
+          : null;
+      // An impossible month or day gives an invalid date, which toISOString cannot format.
       const valid =
-        typeof value === "string" &&
-        /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-        new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+        date !== null &&
+        Number.isFinite(date.valueOf()) &&
+        date.toISOString().slice(0, 10) === value;
       if (!valid) fail("is not a calendar day");
       break;
     }
@@ -251,11 +256,23 @@ export class HistoricalPeer {
     return { accountBinding: this.accountBinding, release: this.release, lineage: this.lineage };
   }
 
-  /** Builds a put of `content` and checks it against this release's record description. */
+  /**
+   * Builds a put of `content` and checks it against this release's record description. Fields
+   * outside the release are allowed only when they repeat the stored copy unchanged.
+   */
   put(kind: string, id: string, content: Json, submissionId = this.newSubmissionId()): Json {
     const definition = this.contract.kinds[kind];
     if (!definition) throw new PeerProtocolError(`${kind} is not in release ${this.release}`);
-    expectValid(definition, content, `${kind} content`);
+    const stored = this.records.get(`${kind}/${id}`)?.content;
+    const echoed = Object.keys(content).filter((key) => !Object.hasOwn(definition.properties, key));
+    for (const key of echoed) {
+      if (!stored || JSON.stringify(stored[key]) !== JSON.stringify(content[key])) {
+        throw new PeerProtocolError(
+          `${kind} content sets ${key}, which release ${this.release} lacks`,
+        );
+      }
+    }
+    expectValid(definition, content, `${kind} content`, echoed.length > 0);
     return {
       op: "put",
       submissionId,
@@ -340,11 +357,17 @@ export class HistoricalPeer {
       expectValid(this.contract.messages.pullResponse, response.body, "pull response");
       const changes = response.body.changes as Json[];
       const cursor = Number(response.body.cursor);
+      if (cursor < this.cursor || (response.body.hasMore && cursor === this.cursor)) {
+        throw new PeerProtocolError("pull page does not advance");
+      }
       let last = this.cursor;
+      const keys = new Set<string>();
       for (const change of changes) {
-        if (Number(change.revision) <= last || Number(change.revision) > cursor) {
-          throw new PeerProtocolError("pull changes out of order");
+        const key = JSON.stringify([change.kind, change.id]);
+        if (Number(change.revision) <= last || Number(change.revision) > cursor || keys.has(key)) {
+          throw new PeerProtocolError("pull changes out of order or repeated");
         }
+        keys.add(key);
         last = Number(change.revision);
         this.apply(change);
         received.push(change);

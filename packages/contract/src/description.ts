@@ -59,8 +59,16 @@ function text(value: unknown, maxLength?: number): value is string {
   );
 }
 
-/** Validates one value against a description and returns its problems as text. */
-export function check(description: Description, value: unknown, path = "$"): string[] {
+/**
+ * Validates one value against a description and returns its problems as text. With `open`, objects
+ * may carry fields the description does not list, as record content from a later release.
+ */
+export function check(
+  description: Description,
+  value: unknown,
+  path = "$",
+  open = false,
+): string[] {
   const problems: string[] = [];
   const fail = (message: string) => problems.push(`${path} ${message}`);
   switch (description.type) {
@@ -82,10 +90,15 @@ export function check(description: Description, value: unknown, path = "$"): str
       if (!text(value, 16) || !/^\d+\.\d+(?:\.\d+)?$/.test(value)) fail("is not a release");
       break;
     case "local-day": {
+      const date =
+        typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
+          ? new Date(`${value}T00:00:00Z`)
+          : null;
+      // An impossible month or day gives an invalid date, which toISOString cannot format.
       const valid =
-        typeof value === "string" &&
-        /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-        new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+        date !== null &&
+        Number.isFinite(date.valueOf()) &&
+        date.toISOString().slice(0, 10) === value;
       if (!valid) fail("is not a calendar day");
       break;
     }
@@ -115,7 +128,7 @@ export function check(description: Description, value: unknown, path = "$"): str
         fail("is not an allowed value");
       break;
     case "nullable":
-      if (value !== null) problems.push(...check(description.of, value, path));
+      if (value !== null) problems.push(...check(description.of, value, path, open));
       break;
     case "array":
       if (!Array.isArray(value)) fail("is not a list");
@@ -128,7 +141,7 @@ export function check(description: Description, value: unknown, path = "$"): str
         )
           fail("repeats an item");
         value.forEach((item, index) => {
-          problems.push(...check(description.of, item, `${path}[${index}]`));
+          problems.push(...check(description.of, item, `${path}[${index}]`, open));
         });
       }
       break;
@@ -137,12 +150,14 @@ export function check(description: Description, value: unknown, path = "$"): str
         fail("is not an object");
         break;
       }
-      for (const key of Object.keys(value)) {
-        if (!Object.hasOwn(description.properties, key)) fail(`has unknown field ${key}`);
+      if (!open) {
+        for (const key of Object.keys(value)) {
+          if (!Object.hasOwn(description.properties, key)) fail(`has unknown field ${key}`);
+        }
       }
       for (const [key, property] of Object.entries(description.properties)) {
         if (Object.hasOwn(value, key))
-          problems.push(...check(property, value[key], `${path}.${key}`));
+          problems.push(...check(property, value[key], `${path}.${key}`, open));
         else if (description.required.includes(key)) fail(`is missing ${key}`);
       }
       break;
@@ -157,7 +172,7 @@ export function check(description: Description, value: unknown, path = "$"): str
         const id = isObject(item) ? item.id : undefined;
         if (typeof id !== "string" || ids.has(id)) fail(`[${index}] has a missing or repeated id`);
         else ids.add(id);
-        problems.push(...check(description.of, item, `${path}[${index}]`));
+        problems.push(...check(description.of, item, `${path}[${index}]`, open));
       });
       break;
     }
@@ -171,7 +186,7 @@ export function check(description: Description, value: unknown, path = "$"): str
         return property?.type === "literal" && property.value === tag;
       });
       if (!variant) fail(`has no ${description.discriminator} variant`);
-      else problems.push(...check(variant, value, path));
+      else problems.push(...check(variant, value, path, open));
       break;
     }
   }

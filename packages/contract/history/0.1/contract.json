@@ -1821,7 +1821,12 @@
     "POST /sync/hello: the server picks the first release in its own preference order that the client offers and returns the features both sides list. With no common release it answers 426 with the refusal and ends any negotiated session for that credential.",
     "POST /sync/history reads the same hello response with no features and leaves negotiated sessions intact.",
     "POST /sync/push and /sync/pull carry the negotiated release, account binding and lineage. Without a negotiated session they answer 426 with an update-required error.",
-    "Push results keep submission order. A pull page lists each record once, in ascending revision, and its cursor equals the last listed revision.",
-    "Other failures answer with the error response and a 4xx or 5xx status."
+    "A restored history's restoredFrom lineage differs from the current lineage, and its revision does not exceed the current revision.",
+    "Push results keep submission order and submission IDs. An accepted revision is at least the submission's base revision.",
+    "A conflict copy has the submission's kind and ID and a revision at least its base. A deleted reason comes with a deleted copy, and an exists reason with a copy that is not deleted. A put that meets a deleted copy has the deleted reason.",
+    "A pull page lists each record once, in ascending revision after the request cursor, and its cursor equals the last listed revision. A page with more to follow advances the cursor. A final page reaches at least the revision negotiated in hello.",
+    "A request or response body is at most 1 MiB of JSON. Record content has at most 50,000 values and a depth of 40.",
+    "A request that is not a POST answers 405 with no body. Other failures answer with the error response and a 4xx or 5xx status.",
+    "A later release may add record kinds and optional fields. It does not widen an existing field's values, because an older peer checks them."
   ]
 }

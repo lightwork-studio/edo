@@ -134,8 +134,13 @@ const negotiationRules = [
   "POST /sync/hello: the server picks the first release in its own preference order that the client offers and returns the features both sides list. With no common release it answers 426 with the refusal and ends any negotiated session for that credential.",
   "POST /sync/history reads the same hello response with no features and leaves negotiated sessions intact.",
   "POST /sync/push and /sync/pull carry the negotiated release, account binding and lineage. Without a negotiated session they answer 426 with an update-required error.",
-  "Push results keep submission order. A pull page lists each record once, in ascending revision, and its cursor equals the last listed revision.",
-  "Other failures answer with the error response and a 4xx or 5xx status.",
+  "A restored history's restoredFrom lineage differs from the current lineage, and its revision does not exceed the current revision.",
+  "Push results keep submission order and submission IDs. An accepted revision is at least the submission's base revision.",
+  "A conflict copy has the submission's kind and ID and a revision at least its base. A deleted reason comes with a deleted copy, and an exists reason with a copy that is not deleted. A put that meets a deleted copy has the deleted reason.",
+  "A pull page lists each record once, in ascending revision after the request cursor, and its cursor equals the last listed revision. A page with more to follow advances the cursor. A final page reaches at least the revision negotiated in hello.",
+  "A request or response body is at most 1 MiB of JSON. Record content has at most 50,000 values and a depth of 40.",
+  "A request that is not a POST answers 405 with no body. Other failures answer with the error response and a 4xx or 5xx status.",
+  "A later release may add record kinds and optional fields. It does not widen an existing field's values, because an older peer checks them.",
 ];
 
 /** Releases this build defines. Each one needs a frozen copy and an archived peer. */
@@ -392,17 +397,31 @@ export function exampleMessages(release: SyncRelease = syncCandidate) {
         content: sample(kind).content,
       })),
       { state: "deleted", kind: "meal", id: "meal-2", revision: 10 },
-      { state: "unavailable", kind: "recipe", id: "recipe-2", revision: 11 },
+      // A later writer added a field. An older peer keeps it and repeats it unchanged.
+      {
+        state: "live",
+        kind: "weigh-in",
+        id: "weight-4",
+        revision: 11,
+        content: {
+          id: "weight-4",
+          localDay: "2026-11-26",
+          occurredAt: T - 86_400_000,
+          kg: 74.4,
+          device: { source: "scale", model: "synthetic" },
+        },
+      },
+      { state: "unavailable", kind: "recipe", id: "recipe-2", revision: 12 },
       // An older peer keeps a record kind from a later release as an opaque copy.
       {
         state: "live",
         kind: "later-kind",
         id: "later-1",
-        revision: 12,
+        revision: 13,
         content: { note: "kept by older peers" },
       },
     ],
-    cursor: 12,
+    cursor: 13,
     hasMore: false,
   };
   const examples = {
@@ -425,7 +444,10 @@ export function exampleMessages(release: SyncRelease = syncCandidate) {
     errors: [
       { error: { code: "update-required", message: "Connect again before syncing records" } },
       {
-        error: { code: "cursor-reset", message: "The pull cursor is beyond the account revision" },
+        error: {
+          code: "cursor-reset",
+          message: "The sync cursor is ahead of this account history",
+        },
       },
       { error: { code: "account-changed", message: "The message belongs to a different account" } },
     ],

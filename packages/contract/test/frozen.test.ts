@@ -5,12 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import * as currentPeer from "../peer/peer.ts";
 import { check, type Description } from "../src/description.ts";
-import {
-  describeFrozenRelease,
-  exampleMessages,
-  knownReleases,
-  sampleRecords,
-} from "../src/frozen.ts";
+import { describeFrozenRelease, exampleMessages, knownReleases } from "../src/frozen.ts";
 import {
   decodeHelloRequest,
   decodeHelloResponse,
@@ -137,12 +132,25 @@ describe("frozen releases", () => {
       ...examples.errors.map((error: unknown) => [contract.negotiation.errorResponse, error]),
     ];
     for (const [description, example] of pairs) expect(check(description, example)).toEqual([]);
-    const contents = [...examples.pushRequest.submissions, ...examples.pullResponse.changes].filter(
-      (entry) => entry.content && contract.kinds[entry.kind],
+    const known = (entry: { kind: string; content?: unknown }) =>
+      entry.content !== undefined && contract.kinds[entry.kind];
+    const sent = examples.pushRequest.submissions.filter(known);
+    expect(new Set(sent.map(({ kind }: { kind: string }) => kind))).toEqual(
+      new Set(Object.keys(contract.kinds)),
     );
-    expect(new Set(contents.map(({ kind }) => kind))).toEqual(new Set(Object.keys(contract.kinds)));
-    for (const { kind, content } of contents) {
+    for (const { kind, content } of sent) {
       expect(check(contract.kinds[kind], content), kind).toEqual([]);
+    }
+    // Received copies may carry fields from a later release.
+    const received = examples.pullResponse.changes.filter(known);
+    expect(
+      received.some(
+        ({ kind, content }: { kind: string; content: object }) =>
+          check(contract.kinds[kind], content).length > 0,
+      ),
+    ).toBe(true);
+    for (const { kind, content } of received) {
+      expect(check(contract.kinds[kind], content, "$", true), kind).toEqual([]);
     }
   });
 
@@ -183,29 +191,100 @@ describe("frozen releases", () => {
   });
 });
 
-describe("peer and contract checks agree", () => {
-  const contract = describeFrozenRelease(knownReleases[0] ?? releaseOf("0.1"));
-  const examples = exampleMessages();
-  const weight = examples.pushRequest.submissions.find(({ kind }) => kind === "weigh-in");
-  const mutations: [Description, unknown][] = [
-    [contract.kinds["weigh-in"] as Description, { ...weight?.content, kg: 0 }],
-    [contract.kinds["weigh-in"] as Description, { ...weight?.content, localDay: "2026-02-30" }],
-    [contract.kinds["weigh-in"] as Description, { ...weight?.content, occurredAt: 1.5 }],
-    [contract.kinds["weigh-in"] as Description, { ...weight?.content, extra: true }],
-    [contract.kinds["weigh-in"] as Description, { id: "weight-1" }],
-    [contract.kinds.meal as Description, { ...sampleRecords.meal?.content, items: [{}] }],
-    [contract.messages.pushRequest, { ...examples.pushRequest, submissions: [] }],
-    [contract.messages.pushRequest, { ...examples.pushRequest, release: "9.9" }],
-    [contract.messages.pullResponse, { ...examples.pullResponse, hasMore: "no" }],
-    [contract.negotiation.helloRequest, { releases: ["0.1", "0.1"], features: [] }],
-    [contract.negotiation.errorResponse, { error: { code: "teapot", message: " " } }],
+describe("archived peers and the contract check agree", () => {
+  const object = (properties: Record<string, Description>, required = Object.keys(properties)) =>
+    ({ type: "object", properties, required }) as const;
+  const day: Description = { type: "local-day" };
+  // Each description with values on both sides of its boundaries.
+  const table: [Description, unknown[]][] = [
+    [{ type: "text", maxLength: 3 }, ["abc", "abcd", " ", "", 1, null]],
+    [{ type: "id" }, ["meal-1", "a\0b", "\ud800", " ", 7]],
+    [{ type: "token" }, ["write-records", "Write", "a--b", "-a", "x".repeat(65)]],
+    [{ type: "release" }, ["0.1", "1.2.3", "1", "v1.0", "1.2.3.4"]],
+    [day, ["2026-02-28", "2024-02-29", "2026-02-29", "2026-13-01", "2026-00-10", "26-01-01", 1]],
+    [{ type: "instant" }, [0, -1, 8.64e15, -8.64e15, 8.64e15 + 1, 1.5, "1"]],
+    [
+      { type: "number", minimum: 0, exclusiveMinimum: true },
+      [0.001, 0, -0, -1, Number.NaN, Number.POSITIVE_INFINITY, "1"],
+    ],
+    [{ type: "number", integer: true, minimum: -2, maximum: 2 }, [-2, 2, 3, -3, 1.5]],
+    [{ type: "boolean" }, [true, false, 0, "true"]],
+    [{ type: "literal", value: "0.1" }, ["0.1", "0.2", 0.1]],
+    [{ type: "enum", values: ["g", "ml"] }, ["g", "kg", 1]],
+    [{ type: "nullable", of: day }, [null, "2026-01-01", "2026-13-01", undefined]],
+    [
+      { type: "array", of: { type: "token" }, minItems: 1, maxItems: 2, unique: true },
+      [["a"], ["a", "b"], [], ["a", "a"], ["a", "b", "c"], ["A"], "a"],
+    ],
+    [
+      object({ a: { type: "boolean" }, b: day }, ["a"]),
+      [{ a: true }, { a: true, b: "2026-01-01" }, {}, { a: true, c: 1 }, [], null],
+    ],
+    [
+      {
+        type: "keyed-items",
+        of: object({ id: { type: "id" }, n: { type: "boolean" } }),
+        minItems: 1,
+      },
+      [
+        [{ id: "x", n: true }],
+        [],
+        [
+          { id: "x", n: true },
+          { id: "x", n: false },
+        ],
+        [{ n: true }],
+        {},
+      ],
+    ],
+    [{ type: "json-object" }, [{}, { any: [1] }, [], null, "x"]],
+    [
+      {
+        type: "union",
+        discriminator: "op",
+        variants: [
+          object({ op: { type: "literal", value: "put" }, n: { type: "boolean" } }),
+          object({ op: { type: "literal", value: "delete" } }),
+        ],
+      },
+      [{ op: "put", n: true }, { op: "delete" }, { op: "delete", n: true }, { op: "move" }, {}],
+    ],
   ];
-  it.each(mutations.map((entry, index) => [index, ...entry] as const))(
-    "case %i finds the same problems",
-    (_index, description, value) => {
-      const problems = check(description, value);
-      expect(problems.length).toBeGreaterThan(0);
-      expect(currentPeer.check(description, value)).toEqual(problems);
-    },
+  const cases = table.flatMap(([description, values]) =>
+    values.flatMap((value) => [false, true].map((open) => ({ description, value, open }))),
   );
+
+  it.each(frozenReleases)("archived peer %s matches every boundary", async (release) => {
+    const directory = pathToFileURL(join(root, "history", release, sep));
+    const peer = (await import(new URL("peer.ts", directory).href)) as typeof currentPeer;
+    let accepted = 0;
+    for (const { description, value, open } of cases) {
+      const problems = check(description, value, "$", open);
+      if (problems.length === 0) accepted += 1;
+      expect(
+        peer.check(description, value, "$", open),
+        JSON.stringify({ description, value }),
+      ).toEqual(problems);
+      expect(currentPeer.check(description, value, "$", open)).toEqual(problems);
+    }
+    // The table must exercise both outcomes.
+    expect(accepted).toBeGreaterThan(20);
+    expect(cases.length - accepted).toBeGreaterThan(40);
+  });
+
+  it("every description type in a frozen contract appears in the table", () => {
+    const covered = new Set(table.map(([description]) => description.type));
+    const used = new Set<string>();
+    const visit = (value: unknown): void => {
+      if (Array.isArray(value)) value.forEach(visit);
+      else if (value && typeof value === "object") {
+        const type = (value as { type?: unknown }).type;
+        if (typeof type === "string") used.add(type);
+        Object.values(value).forEach(visit);
+      }
+    };
+    for (const release of frozenReleases)
+      visit(readJson(join(root, "frozen", release, "contract.json")));
+    for (const type of used) expect(covered, type).toContain(type);
+  });
 });
