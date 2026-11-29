@@ -3,6 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { createDiaryItem } from "@edo/core";
+import { openDiary } from "@edo/storage";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const sdk = vi.hoisted(() => ({
@@ -155,7 +157,7 @@ function jsonResponse(value: unknown) {
   });
 }
 
-function syntheticCatalog(banana: string, version = 1) {
+function syntheticCatalog(banana: string, version = 1, kcal = 1) {
   const directory = mkdtempSync(join(tmpdir(), "edo-mobile-bls-fixture-"));
   const path = join(directory, "test.sqlite");
   try {
@@ -178,7 +180,10 @@ function syntheticCatalog(banana: string, version = 1) {
       publisher,
       licenseUrl,
     );
-    db.prepare("UPDATE food SET name = ? WHERE source_id = 'synthetic-1'").run(banana);
+    db.prepare("UPDATE food SET name = ?, kcal = ? WHERE source_id = 'synthetic-1'").run(
+      banana,
+      kcal,
+    );
     db.exec("INSERT INTO food_search(food_search) VALUES ('rebuild')");
     return Uint8Array.from(readFileSync(path));
   } finally {
@@ -187,7 +192,7 @@ function syntheticCatalog(banana: string, version = 1) {
 }
 
 const bundled = syntheticCatalog("Banane im Paket");
-const artifact = syntheticCatalog("Banane aus dem Preview");
+const artifact = syntheticCatalog("Banane aus dem Preview", 1, 80);
 const digest = sha256(artifact);
 const installed = `${cache}/${digest}.sqlite`;
 const manifest = {
@@ -217,10 +222,11 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-async function startApp(previewOrigin?: string, pin?: string) {
+async function startApp(previewOrigin?: string, pin?: string, manifestPin?: string) {
   vi.stubEnv("EXPO_PUBLIC_EDO_CATALOG_ORIGIN", origin);
   vi.stubEnv("EXPO_PUBLIC_EDO_BLS_PREVIEW_ORIGIN", previewOrigin);
   vi.stubEnv("EXPO_PUBLIC_EDO_BLS_PREVIEW_SHA256", pin);
+  vi.stubEnv("EXPO_PUBLIC_EDO_BLS_PREVIEW_MANIFEST_SHA256", manifestPin);
   return (await import("../src/local-catalog")).openLocalCatalog;
 }
 
@@ -230,10 +236,11 @@ it.each([
   ["http://edo.example.test", digest],
   [`${origin}/other`, digest],
   [origin, `${digest}\n`],
+  [origin, digest, `${digest}\n`],
 ])(
   "opens the bundled BLS catalog without network when preview opt-in is invalid",
-  async (url, pin) => {
-    const open = await startApp(url, pin);
+  async (url, pin, manifestPin?: string) => {
+    const open = await startApp(url, pin, manifestPin);
     const result = await open();
     expect(sdk.fetch).not.toHaveBeenCalled();
     await result.close();
@@ -409,4 +416,108 @@ it("aborts a stalled manifest request and allows a subsequent catalog open to re
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("retries an explicitly pinned BLS release after the active manifest advances", async () => {
+  const { searchBls } = await import("@edo/catalog-import/bls-search");
+  const { refreshBlsPreview } = await import("../src/bls-preview-update");
+  const manifestDigest = sha256(Buffer.from(JSON.stringify(manifest)));
+  const immutable = `${route}/releases/${manifestDigest}.json`;
+  const artifactUrl = `${route}/artifacts/${digest}.sqlite`;
+  const config = { origin, digest, manifestDigest };
+  let current = manifest;
+  let downloads = 0;
+  sdk.fetch.mockImplementation(async (url) => {
+    if (url === `${route}/active.json`) return jsonResponse(current);
+    if (url === immutable) return jsonResponse(manifest);
+    if (url === artifactUrl) {
+      downloads += 1;
+      const body = downloads === 1 ? artifact.slice(0, -1) : artifact;
+      return new Response(body, { headers: { "Content-Length": String(artifact.byteLength) } });
+    }
+    throw new Error("Unexpected preview request");
+  });
+  const directory = mkdtempSync(join(tmpdir(), "edo-pinned-bls-diary-"));
+  const diaryPath = join(directory, "diary.sqlite");
+  async function openFixtureDiary(db: DatabaseSync) {
+    return openDiary({
+      connection: {
+        exec: (sql) => db.exec(sql),
+        run: (sql, ...params) => void db.prepare(sql).run(...params),
+        get: (sql, ...params) => db.prepare(sql).get(...params),
+        all: (sql, ...params) => db.prepare(sql).all(...params),
+      },
+      async backupBeforeMigration() {
+        throw new Error("The fixture does not require migration");
+      },
+    });
+  }
+  try {
+    const open = await startApp(origin, digest, manifestDigest);
+    const original = await open();
+    let meal: import("@edo/core").DiaryMeal;
+    try {
+      const [banana] = await searchBls(original.db, "Banane", "de");
+      if (!banana) throw new Error("Missing fixture food");
+      const item = createDiaryItem("fixture-item", banana, { amount: 125, unit: "g" });
+      meal = {
+        id: "fixture-meal",
+        localDay: "2026-11-29",
+        occurredAt: Date.parse("2026-11-29T10:00:00Z"),
+        utcOffsetMinutes: 60,
+        items: [item],
+      };
+      {
+        using db = new DatabaseSync(diaryPath);
+        (await openFixtureDiary(db)).saveMeal(meal);
+      }
+      await refreshBlsPreview(config);
+      expect(sdk.files.has(installed)).toBe(false);
+
+      const newer = syntheticCatalog("Banane aus der nächsten Vorschau", 1, 100);
+      current = { ...manifest, artifact: { bytes: newer.byteLength, sha256: sha256(newer) } };
+      await refreshBlsPreview(config);
+      const committed = sdk.files.get(installed);
+      expect(committed && sha256(committed)).toBe(digest);
+      expect(sdk.files.has(`${cache}/${current.artifact.sha256}.sqlite`)).toBe(false);
+      expect(sdk.files.has(`${cache}/pending.sqlite`)).toBe(false);
+      expect(sdk.fetch.mock.calls.map(([url]) => url)).toEqual([
+        immutable,
+        artifactUrl,
+        immutable,
+        artifactUrl,
+      ]);
+      expect(await searchBls(original.db, "Banane", "de")).toMatchObject([
+        { name: "Banane im Paket" },
+      ]);
+    } finally {
+      await original.close();
+    }
+    const reopened = await open();
+    expect(await searchBls(reopened.db, "Banane", "de")).toMatchObject([
+      { name: "Banane aus dem Preview", nutrition: { nutrients: { kcal: 80 } } },
+    ]);
+    await reopened.close();
+    using db = new DatabaseSync(diaryPath);
+    expect((await openFixtureDiary(db)).getMeal(meal.id)).toEqual(meal);
+    expect(meal.items[0]?.nutrients.kcal).toBe(1.25);
+  } finally {
+    rmSync(directory, { recursive: true });
+  }
+});
+
+it("refuses different bytes at the pinned release manifest URL", async () => {
+  const { refreshBlsPreview } = await import("../src/bls-preview-update");
+  const manifestDigest = sha256(Buffer.from(JSON.stringify(manifest)));
+  sdk.fetch.mockResolvedValueOnce(
+    jsonResponse({
+      ...manifest,
+      attribution: { ...manifest.attribution, changes: "Different manifest bytes" },
+    }),
+  );
+  await refreshBlsPreview({ origin, digest, manifestDigest });
+  expect(sdk.fetch.mock.calls.map(([url]) => url)).toEqual([
+    `${route}/releases/${manifestDigest}.json`,
+  ]);
+  expect(sdk.files.has(installed)).toBe(false);
 });
