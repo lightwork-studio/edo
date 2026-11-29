@@ -238,6 +238,27 @@ describe("archived peers repeat later fields unchanged", () => {
       /\$\.device/,
     );
   });
+  it.each(frozenReleases)(
+    "records of %s nest values only where later fields are kept",
+    (release) => {
+      // The server keeps later fields only inside objects and keyed items, and the archived peer
+      // compares them only there. Another nesting needs both to change before a release is frozen.
+      const scalar = new Set(["text", "id", "local-day", "instant", "number", "enum"]);
+      const visit = (description: Description, path: string): void => {
+        if (description.type === "object") {
+          for (const [key, property] of Object.entries(description.properties)) {
+            visit(property, `${path}.${key}`);
+          }
+        } else if (description.type === "keyed-items") visit(description.of, `${path}[]`);
+        else if (description.type === "nullable") {
+          expect(scalar.has(description.of.type), path).toBe(true);
+        } else expect(scalar.has(description.type), path).toBe(true);
+      };
+      const { kinds } = readJson(join(root, "frozen", release, "contract.json"));
+      for (const [kind, description] of Object.entries(kinds))
+        visit(description as Description, kind);
+    },
+  );
 });
 
 describe("archived peers and the contract check agree", () => {
