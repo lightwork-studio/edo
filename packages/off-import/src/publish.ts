@@ -2,8 +2,9 @@ import { DatabaseSync } from "node:sqlite";
 import {
   type CatalogActivationState,
   type CatalogManifest,
+  type CatalogPublication,
   matchesCatalogDatabaseMetadata,
-  publishCatalog,
+  publishCatalogWithActivation,
   restoreCatalogRelease,
 } from "@edo/catalog-import";
 import type { ParsedProduct } from "./format.ts";
@@ -104,8 +105,8 @@ interface OpenFoodFactsRefresh extends OpenFoodFactsRelease {
 /** Publish a complete export while the caller holds the Open Food Facts job lock. */
 export async function publishOpenFoodFactsRelease(
   input: OpenFoodFactsImport | OpenFoodFactsRefresh,
-): Promise<CatalogManifest> {
-  return publishCatalog(
+): Promise<CatalogPublication> {
+  return publishCatalogWithActivation(
     {
       ...input,
       provider,
