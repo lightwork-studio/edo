@@ -9,7 +9,7 @@ final class OfflineSmokeUITests: XCTestCase {
         launch(language: "en", locale: "en_US")
         tapTab("Foods")
         buttonStartingWith("Add Cup fruit juice to favorites").tap()
-        buttonStartingWith("Favorites").tap()
+        tapTab("Favorites")
         requireFavoriteReference(quantity: "250.5 ml", source: "My Foods")
         capture("Favorites with the English saved serving")
 
@@ -25,7 +25,7 @@ final class OfflineSmokeUITests: XCTestCase {
         launch(language: "de", locale: "de_DE")
         requireDiaryPortion(total: "bisher 41 kcal")
         tapTab("Essen")
-        buttonStartingWith("Favoriten").tap()
+        tapTab("Favoriten")
         requireFavoriteReference(quantity: "250,5 ml", source: "Meine Lebensmittel")
         capture("Favorites with the German saved serving")
 
