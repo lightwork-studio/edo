@@ -195,6 +195,7 @@ export function BarcodeScreen({
             placeholder={t.enterBarcode}
             placeholderTextColor={colors.muted}
             value={digits}
+            onFocus={closeCamera}
             onChangeText={setDigits}
             editable={!pending}
             inputMode="numeric"
