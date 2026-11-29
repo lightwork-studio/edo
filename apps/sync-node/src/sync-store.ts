@@ -10,6 +10,7 @@ import {
   decodePullRequest,
   decodePushRequest,
   decodePushResponse,
+  decodeSubmissionResult,
   type JsonObject,
   type JsonValue,
   maxSyncEnvelopeBytes,
@@ -366,6 +367,38 @@ function requireStoredText(decoder: TextDecoder, value: unknown, bytes: unknown)
   throw new InvalidSyncSnapshot("A stored sync value has invalid text");
 }
 
+function verifySnapshotReceipts(db: DatabaseSync, decoder: TextDecoder): void {
+  const maxStoredBytes = maxSyncEnvelopeBytes * (decoder.encoding === "utf-8" ? 1 : 2);
+  const receipts = db.prepare(`
+    SELECT
+      CASE WHEN octet_length(submission_id) <= ? THEN CAST(submission_id AS BLOB) END AS id_bytes,
+      CASE WHEN octet_length(result) <= ? THEN CAST(result AS BLOB) END AS result_bytes
+    FROM main.sync_receipts`);
+  for (const { id_bytes, result_bytes } of receipts.iterate(maxStoredBytes, maxStoredBytes)) {
+    try {
+      if (id_bytes instanceof Uint8Array && result_bytes instanceof Uint8Array) {
+        const id = decoder.decode(id_bytes);
+        const json = decoder.decode(result_bytes);
+        if (Buffer.byteLength(json) <= maxSyncEnvelopeBytes) {
+          const result = decodeSubmissionResult(JSON.parse(json));
+          // Retryable, reused-ID, and shortened conflict responses exist only on the wire.
+          if (
+            result.submissionId === id &&
+            result.status !== "retryable" &&
+            !(result.status === "rejected" && result.code === "submission-reused") &&
+            !(result.status === "conflict" && result.current?.state === "unavailable")
+          ) {
+            continue;
+          }
+        }
+      }
+    } catch {
+      // Report decode failures without including the saved contents.
+    }
+    throw new InvalidSyncSnapshot("A stored sync receipt has an invalid terminal outcome");
+  }
+}
+
 /** Inspect a standalone copy and report data-free diagnostics. */
 export function assertSyncSnapshotConsistency(db: DatabaseSync): void {
   try {
@@ -419,6 +452,7 @@ export function assertSyncSnapshotConsistency(db: DatabaseSync): void {
           throw new InvalidSyncSnapshot("An account revision is unreachable by pull");
         }
       }
+      verifySnapshotReceipts(db, decoder);
 
       const owner = db.prepare(`
         SELECT 1 AS found FROM main.sync_meal_item_owners
