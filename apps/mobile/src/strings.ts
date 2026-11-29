@@ -266,6 +266,7 @@ export const strings = {
     nutritionTargets: "Targets",
     profileNutrition: "Calories and macros",
     profileData: "Data",
+    profileExport: "Export data",
     proteinTargetDays: (hits: number, days: number) =>
       `Protein target reached on ${hits} of ${days} days`,
     progressError: "Couldn’t read progress.",
@@ -551,6 +552,7 @@ export const strings = {
     nutritionTargets: "Ziele",
     profileNutrition: "Kalorien und Makros",
     profileData: "Daten",
+    profileExport: "Daten exportieren",
     proteinTargetDays: (hits: number, days: number) =>
       `Eiweißziel an ${hits} von ${days} Tagen erreicht`,
     progressError: "Der Fortschritt konnte nicht geladen werden.",
