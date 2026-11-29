@@ -88,6 +88,16 @@ test("recovers a complete staged goal after the saved file was removed midway", 
   expect(loadFiberGoal()).toBe(45);
 });
 
+test("finishes an interrupted replacement before a later save can fail", async () => {
+  await saveFiberGoal(30);
+  mock.failMove = true;
+  await expect(saveFiberGoal(45)).rejects.toThrow("Interrupted");
+  mock.failMove = false;
+  mock.failWrite = true;
+  await expect(saveFiberGoal(50)).rejects.toThrow("Disk full");
+  expect(loadFiberGoal()).toBe(45);
+});
+
 test("treats a damaged preference as off and refuses to store an invalid goal", async () => {
   mock.files.set(saved, '{"fiberGoalG":');
   expect(loadFiberGoal()).toBeNull();

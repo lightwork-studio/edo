@@ -355,7 +355,11 @@ export function FoodDetail({
                   : targetOverflow(beforeValue, afterValue, goal);
                 const balance = isFiber
                   ? fiberAfterText?.balance
-                    ? { over: false, text: fiberAfterText.balance }
+                    ? {
+                        over: false,
+                        text: fiberAfterText.balance,
+                        spoken: fiberAfterText.spokenBalance,
+                      }
                     : null
                   : targetAmountStatus(afterValue, goal, unit, locale, t);
                 const lowerBound = isFiber && (fiberAfter?.unknown ?? 0) > 0 ? "≥" : "";
@@ -400,7 +404,7 @@ export function FoodDetail({
                             describe(afterValue, isFiber && (fiberAfter?.unknown ?? 0) > 0),
                             describe(goal),
                             originalItem !== undefined,
-                          )}${balance ? ` ${balance.text}.` : ""}`
+                          )}${balance ? ` ${"spoken" in balance ? balance.spoken : balance.text}.` : ""}`
                         : `${t[label]}, ${describe(value)}`
                     }
                     style={[local.metric, compact && local.metricCompact]}

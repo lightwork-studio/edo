@@ -112,6 +112,7 @@ export function describeFiber(
       compact: "—",
       detail: `${t.fibre} · — / ${displayNumber(goal, locale)}`,
       balance: null,
+      spokenBalance: null,
       spoken: `${t.fibre} ${t.unavailable}, ${goalText} ${t.targetLabel}`,
     };
   }
@@ -141,6 +142,7 @@ export function describeFiber(
         : `${progress.state === "at-most-left" ? "≤" : ""}${remaining}`,
     detail: `${t.fibre} · ${incomplete ? "≥" : ""}${eaten} / ${displayNumber(goal, locale)}`,
     balance,
+    spokenBalance: progress.state === "at-most-left" ? t.fibreAtMostLeft(remaining) : balance,
     spoken: [
       `${t.fibre} ${eatenSpoken} ${t.targetEaten}`,
       `${goalText} ${t.targetLabel}`,

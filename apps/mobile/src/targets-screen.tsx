@@ -5,6 +5,7 @@ import { Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } fr
 import { maximumFiberGoalG, minimumFiberGoalG, suggestedFiberGoalG } from "./fiber";
 import type { Language } from "./strings";
 import { previewFiberGoal, previewTarget, type TargetsDraft } from "./targets-form";
+import { targetNeedsRevision } from "./targets-save";
 import {
   colors,
   displayAmount,
@@ -179,7 +180,7 @@ export function TargetsScreen({
   ) => void | Promise<void>;
 }) {
   const t = copy[language];
-  const [draft, setDraft] = useState<TargetsDraft>(() => ({
+  const [initialDraft] = useState<TargetsDraft>(() => ({
     mode: current?.mode ?? "calculated",
     kcal: current ? displayAmount(current.target.kcal, locale) : "",
     savedCalculatedKcal: current?.mode === "calculated" ? current.target.kcal : null,
@@ -196,7 +197,7 @@ export function TargetsScreen({
     fat: current ? displayAmount(current.target.fatG, locale) : "",
   }));
   const [weightEdited, setWeightEdited] = useState(false);
-  const [targetEdited, setTargetEdited] = useState(false);
+  const [draft, setDraft] = useState(initialDraft);
   const [fibre, setFibre] = useState(() => ({
     enabled: fiberGoal !== null,
     goal: displayAmount(fiberGoal ?? suggestedFiberGoalG, locale),
@@ -240,7 +241,6 @@ export function TargetsScreen({
 
   function change<Key extends keyof TargetsDraft>(key: Key, value: TargetsDraft[Key]) {
     setDraft((previous) => ({ ...previous, [key]: value }));
-    setTargetEdited(true);
     if (key === "weight") setWeightEdited(true);
     setError(null);
   }
@@ -256,8 +256,13 @@ export function TargetsScreen({
       setError("invalidFibre");
       return;
     }
-    // An untouched target keeps its saved revision, so a fibre-only change adds no new one.
-    const saveTarget = targetEdited || (current === null && nextFiberGoal === fiberGoal);
+    const saveTarget = targetNeedsRevision({
+      current,
+      initialDraft,
+      draft,
+      target,
+      fiberChanged: nextFiberGoal !== fiberGoal,
+    });
     if (saveTarget && invalid) {
       setError(invalid);
       return;

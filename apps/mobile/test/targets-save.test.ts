@@ -1,6 +1,12 @@
 import type { DailyNutritionTarget } from "@edo/core";
+import type { NutritionTargetRecord } from "@edo/storage";
 import { expect, test } from "vitest";
-import { saveTargetSettings, type TargetSettingsStore } from "../src/targets-save.ts";
+import { previewTarget, type TargetsDraft } from "../src/targets-form.ts";
+import {
+  saveTargetSettings,
+  type TargetSettingsStore,
+  targetNeedsRevision,
+} from "../src/targets-save.ts";
 
 const target: DailyNutritionTarget = {
   kcal: 2000,
@@ -44,7 +50,7 @@ test("a failed fibre write saves no target revision", async () => {
   expect(failing.calls).toEqual(["fiber:25"]);
 });
 
-test("a retry after a failed target write inserts the revision once", async () => {
+test("a retry after a failed target write skips the fibre goal it already applied", async () => {
   const first = store({ target: true });
   await expect(
     saveTargetSettings({ mode: "manual", target, fiberGoal: 30 }, null, first.settings),
@@ -58,4 +64,62 @@ test("a retry after a failed target write inserts the revision once", async () =
     retry.settings,
   );
   expect(retry.calls).toEqual(["target:manual:2000"]);
+});
+
+const emptyDraft: TargetsDraft = {
+  mode: "calculated",
+  kcal: "",
+  savedCalculatedKcal: null,
+  weight: "",
+  height: "",
+  age: "",
+  coefficient: null,
+  activity: "",
+  adjustment: "",
+  protein: "",
+  fat: "",
+};
+
+const saved: NutritionTargetRecord = {
+  id: "saved-target",
+  effectiveDay: "2026-11-20",
+  configuredAt: 0,
+  mode: "manual",
+  target: { kcal: 2000, proteinG: 120, fatG: 70, availableCarbohydratesG: 222.5 },
+};
+const savedDraft: TargetsDraft = {
+  ...emptyDraft,
+  mode: "manual",
+  kcal: "2000",
+  protein: "120",
+  fat: "70",
+};
+
+function needsRevision(
+  current: NutritionTargetRecord | null,
+  initialDraft: TargetsDraft,
+  draft: TargetsDraft,
+  fiberChanged: boolean,
+) {
+  const { target } = previewTarget(draft);
+  return targetNeedsRevision({ current, initialDraft, draft, target, fiberChanged });
+}
+
+test("keeps the saved target revision when only fibre or a reverted field changes", () => {
+  expect(needsRevision(saved, savedDraft, savedDraft, true)).toBe(false);
+  expect(needsRevision(saved, savedDraft, savedDraft, false)).toBe(false);
+  // Switching modes and back, or typing and restoring a value, leaves the target unchanged.
+  expect(needsRevision(saved, savedDraft, { ...savedDraft, protein: "120,0" }, true)).toBe(false);
+  expect(needsRevision(saved, savedDraft, { ...savedDraft, protein: "130" }, true)).toBe(true);
+  expect(needsRevision(saved, savedDraft, { ...savedDraft, mode: "calculated" }, true)).toBe(true);
+  // A broken field is an edit, so the form's validation error shows.
+  expect(needsRevision(saved, savedDraft, { ...savedDraft, kcal: "" }, true)).toBe(true);
+});
+
+test("lets a user without a target save a fibre goal alone", () => {
+  expect(needsRevision(null, emptyDraft, emptyDraft, true)).toBe(false);
+  expect(needsRevision(null, emptyDraft, { ...emptyDraft }, true)).toBe(false);
+  // Without a fibre change, Save still validates the empty target form.
+  expect(needsRevision(null, emptyDraft, emptyDraft, false)).toBe(true);
+  expect(needsRevision(null, emptyDraft, { ...emptyDraft, kcal: "1800" }, true)).toBe(true);
 });

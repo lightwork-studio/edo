@@ -81,6 +81,8 @@ test("counts reported fiber and marks the remainder as an upper bound when foods
   expect(text.amount).toBe("≤ 16 g");
   expect(text.detail).toBe("Ballaststoffe · ≥14 / 30");
   expect(text.compact).toBe("≤16 g");
+  expect(text.balance).toBe("≤ 16 g übrig");
+  expect(text.spokenBalance).toBe("höchstens 16 g übrig");
   expect(text.spoken).toBe(
     "Ballaststoffe mindestens 14 g gegessen, 30 g Ziel, höchstens 16 g übrig, Ballaststoffe für 1 Lebensmittel unbekannt",
   );
