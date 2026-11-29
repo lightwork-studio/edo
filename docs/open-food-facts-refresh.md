@@ -92,6 +92,11 @@ fails the job, so GitHub Actions failure notifications can surface stalled publi
 job runs. If nightly runs stop appearing, check whether GitHub disabled the schedule after
 repository inactivity. Re-enable the workflow and dispatch it on the current `main`.
 
+The nightly run log identifies the source release and time, active manifest digest, and
+artifact digest. A changed run records `activationConfirmedAt` after the conditional R2
+write returns successfully. An unchanged run reports the same source metadata with a null
+confirmation time. A previously recorded confirmation remains the reference for that activation.
+
 Check the published Open Food Facts source independently of GitHub Actions from the repo root.
 The command reads the public manifest and exits nonzero when the source is stale, the timestamp
 is missing or in the future, or the manifest cannot be read.
