@@ -759,9 +759,12 @@ test("replays creation and deletion receipts after a second writer tombstones th
     push(reopened, owner, put(mealId, "new-snack", null, capturedMeal(mealId, "Apple"))).results,
   ).toMatchObject([{ status: "rejected", code: "submission-reused" }]);
   expect(
-    push(reopened, owner, { ...create, submissionId: "stale-edit", baseRevision: 1 }).results,
+    push(reopened, owner, put(mealId, "stale-edit", 1, capturedMeal(mealId, "Banana"))).results,
   ).toMatchObject([
     { status: "conflict", reason: "deleted", current: { state: "deleted", revision: 2 } },
+  ]);
+  expect(push(reopened, owner, remove(mealId, "remove-snack", 2)).results).toMatchObject([
+    { status: "rejected", code: "submission-reused" },
   ]);
   expect(push(reopened, owner, deletion).results).toEqual([
     { status: "accepted", submissionId: "remove-snack", revision: 2 },
