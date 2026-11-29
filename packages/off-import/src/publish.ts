@@ -96,6 +96,7 @@ export interface OpenFoodFactsImport extends OpenFoodFactsRelease {
 
 interface OpenFoodFactsRefresh extends OpenFoodFactsRelease {
   prepareInput(destination: string): Promise<void>;
+  expectedActiveSha256?: string;
   minimumAccepted?: number;
 }
 

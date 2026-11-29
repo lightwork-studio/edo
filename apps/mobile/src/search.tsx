@@ -1,11 +1,15 @@
 import { searchBls } from "@edo/catalog-import/bls-search";
-import { type Food, roundNutritionForDisplay } from "@edo/core";
+import type { Food } from "@edo/core";
 import type { PackagedFoodCache } from "@edo/storage";
 import type { SQLiteDatabase } from "expo-sqlite";
 import { type ComponentRef, type ReactElement, useEffect, useRef, useState } from "react";
 import {
   Image,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
+  ScrollView,
   SectionList,
   StyleSheet,
   Text,
@@ -13,31 +17,44 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { openFoodFactsLicenseUrl } from "./barcode";
 import { BarcodeShortcut } from "./barcode-shortcut";
 import { SourceLink } from "./catalog-source-link";
 import { foodKey } from "./favorite-foods";
-import { matchLibraryName } from "./food-library";
+import {
+  type FoodSearchScope,
+  libraryFoodReferenceDisplay,
+  libraryFoodSource,
+  matchLibraryName,
+} from "./food-library";
 import { searchCachedPackagedFoods } from "./packaged-food-search";
 import type { Language, Strings } from "./strings";
 import { colors, displayNumber, fontFace, IconButton, Notice, styles } from "./ui";
+
+function stackSearchContent(width: number, fontScale: number) {
+  return width < 500 && fontScale >= 1.5;
+}
 
 export function SearchScreen({
   t,
   locale,
   language,
-  date,
+  subtitle,
   catalog,
   query,
   onQuery,
-  recentOnly,
+  scope,
   recentFoods,
   personalFoods,
+  personalRecipes,
   personalFoodError,
+  recipeError,
   onPersonalFoodRetry,
-  onRecentChange,
+  onScopeChange,
   onRecentRetry,
   packagedCache,
+  onPackagedCacheRetry,
   onBarcode,
   onMyFoods,
   onCreateFood,
@@ -50,18 +67,21 @@ export function SearchScreen({
   t: Strings;
   locale: string;
   language: Language;
-  date: string;
+  subtitle: string;
   catalog: SQLiteDatabase | "error" | null;
   query: string;
   onQuery: (query: string) => void;
-  recentOnly: boolean;
+  scope: FoodSearchScope;
   recentFoods: readonly Food[] | null;
   personalFoods: readonly Food[];
+  personalRecipes: readonly Food[];
   personalFoodError: boolean;
+  recipeError: boolean;
   onPersonalFoodRetry: () => void;
-  onRecentChange: (recentOnly: boolean) => void;
+  onScopeChange: (scope: FoodSearchScope) => void;
   onRecentRetry: () => void;
   packagedCache: PackagedFoodCache | null;
+  onPackagedCacheRetry?: () => void;
   onBarcode: () => void;
   onMyFoods: () => void;
   onCreateFood: () => void;
@@ -73,15 +93,89 @@ export function SearchScreen({
 }) {
   const [credit, setCredit] = useState(false);
   const [focused, setFocused] = useState(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
+  useEffect(() => {
+    const show = Keyboard.addListener("keyboardDidShow", () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener("keyboardDidHide", () => setKeyboardVisible(false));
+    setKeyboardVisible(Keyboard.isVisible());
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
   const { width, fontScale } = useWindowDimensions();
+  const { top } = useSafeAreaInsets();
+  const largeText = stackSearchContent(width, fontScale);
+  const compactControls = largeText && keyboardVisible;
   // Leave enough room for the longest localized word alongside the icon.
   const stackFoodActions = width < Math.max(304, 296 * fontScale);
   const actionStyle = [local.createAction, !stackFoodActions && local.sideAction];
   const searchInput = useRef<ComponentRef<typeof TextInput>>(null);
-  const matchRecent = recentOnly ? matchLibraryName(query, locale) : undefined;
+  const scopes: { id: FoodSearchScope; label: string }[] = [
+    { id: "all", label: t.searchAll },
+    { id: "recent", label: t.searchRecent },
+    { id: "custom", label: t.myFoods },
+    { id: "recipes", label: t.recipes },
+  ];
+  const scopeControls = (
+    <View
+      accessibilityRole="tablist"
+      style={[local.scopes, compactControls && local.singleRowControls]}
+    >
+      {scopes.map(({ id, label }) => (
+        <Pressable
+          key={id}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: scope === id }}
+          onPress={() => {
+            setCredit(false);
+            onScopeChange(id);
+          }}
+          style={[local.scope, scope === id && local.selectedScope]}
+        >
+          <Text style={[local.actionLabel, scope === id && local.selectedLabel]}>{label}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+  const sourceActions = (
+    <View style={[local.links, compactControls && local.singleRowControls]}>
+      <Pressable accessibilityRole="button" style={styles.action} onPress={onMyFoods}>
+        <Text style={styles.actionText}>{t.searchManageLibrary}</Text>
+      </Pressable>
+      <Pressable
+        accessibilityLabel={credit ? t.closeSource : t.source}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: credit }}
+        onPress={() => {
+          Keyboard.dismiss();
+          setCredit(!credit);
+        }}
+        style={styles.action}
+      >
+        <Text style={styles.actionText}>{t.source}</Text>
+      </Pressable>
+    </View>
+  );
+  const matchRecent = scope === "recent" ? matchLibraryName(query, locale) : undefined;
+  const saved =
+    scope === "custom"
+      ? {
+          foods: personalFoods,
+          error: personalFoodError ? t.myFoodsError : undefined,
+          heading: t.myFoods,
+          empty: t.noCustomFoods,
+        }
+      : {
+          foods: personalRecipes,
+          error: recipeError ? t.recipeReadError : undefined,
+          heading: t.recipes,
+          empty: t.libraryNoRecipes,
+        };
+  const allPersonalFoods = [...personalFoods, ...personalRecipes];
   const showOpenFoodFactsCredit =
     packagedCache !== null ||
-    (recentOnly && recentFoods?.some(({ id }) => id.provider === "open-food-facts"));
+    (scope === "recent" && recentFoods?.some(({ id }) => id.provider === "open-food-facts"));
   const foodActions = (
     <View style={[local.foodActions, stackFoodActions && local.stackedFoodActions]}>
       <Pressable
@@ -111,19 +205,44 @@ export function SearchScreen({
       </Pressable>
     </View>
   );
-  const standaloneActions = <View style={local.createContainer}>{foodActions}</View>;
+  const allSourceNotices = (
+    <>
+      {(personalFoodError || recipeError) && (
+        <Notice
+          text={t.searchPersonalError}
+          action={{ label: t.retry, onPress: onPersonalFoodRetry }}
+        />
+      )}
+      {onPackagedCacheRetry && (
+        <Notice
+          text={t.favoriteCacheUnavailable}
+          action={{ label: t.retry, onPress: onPackagedCacheRetry }}
+        />
+      )}
+      {catalog === null && <Notice text={t.loading} pending />}
+      {catalog === "error" && (
+        <Notice text={t.catalogError} action={{ label: t.retry, onPress: onCatalogRetry }} />
+      )}
+    </>
+  );
+  const standaloneActions = (
+    <ScrollView contentContainerStyle={local.createContainer} keyboardShouldPersistTaps="handled">
+      {scope === "all" && allSourceNotices}
+      {foodActions}
+    </ScrollView>
+  );
 
-  return (
+  const content = (
     <>
       <View style={styles.header}>
         <IconButton label={t.back} glyph="×" onPress={onBack} />
-        <View style={local.title}>
+        <View style={[local.title, largeText && local.largeTextTitle]}>
           <Text accessibilityRole="header" style={styles.title}>
             {t.addFood}
           </Text>
-          <Text style={styles.meta}>{date}</Text>
+          <Text style={[styles.meta, !largeText && local.centeredSubtitle]}>{subtitle}</Text>
         </View>
-        <View style={local.headerSpacer} />
+        {!largeText && <View style={local.headerSpacer} />}
       </View>
       <View style={local.controls}>
         <View style={local.searchRow}>
@@ -138,7 +257,10 @@ export function SearchScreen({
               placeholder={t.searchPlaceholder}
               placeholderTextColor={colors.muted}
               value={query}
-              onChangeText={onQuery}
+              onChangeText={(value) => {
+                setCredit(false);
+                onQuery(value);
+              }}
               onFocus={() => setFocused(true)}
               onBlur={() => setFocused(false)}
               maxLength={120}
@@ -151,6 +273,7 @@ export function SearchScreen({
                 accessibilityLabel={t.clearSearch}
                 accessibilityRole="button"
                 onPress={() => {
+                  setCredit(false);
                   onQuery("");
                   searchInput.current?.focus();
                 }}
@@ -162,36 +285,25 @@ export function SearchScreen({
           </View>
           <BarcodeShortcut label={t.scanBarcode} onPress={onBarcode} />
         </View>
-        <View style={[styles.row, local.actions]}>
-          <View accessibilityRole="tablist" style={[styles.row, local.scopes]}>
-            {([false, true] as const).map((recent) => (
-              <Pressable
-                key={recent ? "recent" : "database"}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: recentOnly === recent }}
-                onPress={() => onRecentChange(recent)}
-                style={[local.source, recentOnly === recent && local.selectedScope]}
-              >
-                <Text style={[local.actionLabel, recentOnly === recent && local.selectedLabel]}>
-                  {recent ? t.searchRecent : t.searchAll}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-          <Pressable accessibilityRole="button" style={local.source} onPress={onMyFoods}>
-            <Text style={local.actionLabel}>{t.myFoods}</Text>
-          </Pressable>
-          <Pressable
-            accessibilityLabel={credit ? t.closeSource : t.source}
-            accessibilityRole="button"
-            accessibilityState={{ expanded: credit }}
-            onPress={() => setCredit(!credit)}
-            style={local.source}
+        {compactControls ? (
+          <ScrollView
+            horizontal
+            keyboardShouldPersistTaps="handled"
+            style={local.compactControls}
+            contentContainerStyle={local.compactControlContent}
           >
-            <Text style={local.actionLabel}>{t.source}</Text>
-          </Pressable>
-        </View>
-        {credit && (
+            {scopeControls}
+            {sourceActions}
+          </ScrollView>
+        ) : (
+          <>
+            {scopeControls}
+            {sourceActions}
+          </>
+        )}
+      </View>
+      {credit ? (
+        <ScrollView style={styles.stretch} contentContainerStyle={local.results}>
           <View style={styles.card}>
             <Text style={styles.body}>{t.credit}</Text>
             <Text style={styles.meta}>{t.creditChanges}</Text>
@@ -207,9 +319,8 @@ export function SearchScreen({
               </>
             )}
           </View>
-        )}
-      </View>
-      {recentOnly ? (
+        </ScrollView>
+      ) : scope === "recent" ? (
         recentFoods === null ? (
           <>
             <Notice
@@ -220,6 +331,7 @@ export function SearchScreen({
           </>
         ) : (
           <FoodResults
+            key={query.trim()}
             foods={matchRecent ? recentFoods.filter(({ name }) => matchRecent(name)) : recentFoods}
             heading={t.searchRecent}
             empty={matchRecent ? t.noResults : t.searchRecentEmpty}
@@ -229,55 +341,64 @@ export function SearchScreen({
             footer={foodActions}
           />
         )
-      ) : (
+      ) : scope === "custom" || scope === "recipes" ? (
         <>
-          {personalFoodError && (
-            <Notice
-              text={t.searchPersonalError}
-              action={{ label: t.retry, onPress: onPersonalFoodRetry }}
-            />
+          {saved.error && (
+            <Notice text={saved.error} action={{ label: t.retry, onPress: onPersonalFoodRetry }} />
           )}
-          {catalog === null && <Notice text={t.loading} pending />}
-          {catalog === "error" && (
-            <Notice text={t.catalogError} action={{ label: t.retry, onPress: onCatalogRetry }} />
-          )}
-          {(catalog && catalog !== "error") || packagedCache ? (
-            <Results
-              db={catalog === "error" ? null : catalog}
-              packagedCache={packagedCache}
-              t={t}
-              locale={locale}
-              language={language}
-              query={query.trim()}
-              personalFoods={personalFoods}
-              onPick={onPick}
-              footer={foodActions}
-            />
-          ) : personalFoods.length > 0 ? (
-            <FoodResults
-              key={query.trim()}
-              foods={[]}
-              personalFoods={personalFoods}
-              heading={t.databaseFoods}
-              t={t}
-              locale={locale}
-              onPick={onPick}
-              footer={foodActions}
-            />
-          ) : (
-            standaloneActions
-          )}
+          <FoodResults
+            key={`${scope}:${query.trim()}`}
+            foods={saved.foods}
+            heading={saved.heading}
+            empty={saved.error ? undefined : query.trim() !== "" ? t.noResults : saved.empty}
+            t={t}
+            locale={locale}
+            onPick={onPick}
+            footer={foodActions}
+          />
         </>
+      ) : (catalog && catalog !== "error") || packagedCache ? (
+        <Results
+          db={catalog === "error" ? null : catalog}
+          packagedCache={packagedCache}
+          t={t}
+          locale={locale}
+          language={language}
+          query={query.trim()}
+          personalFoods={allPersonalFoods}
+          onPick={onPick}
+          notices={allSourceNotices}
+          footer={foodActions}
+        />
+      ) : allPersonalFoods.length > 0 ? (
+        <FoodResults
+          key={query.trim()}
+          foods={[]}
+          personalFoods={allPersonalFoods}
+          heading={t.databaseFoods}
+          t={t}
+          locale={locale}
+          onPick={onPick}
+          notices={allSourceNotices}
+          footer={foodActions}
+        />
+      ) : (
+        standaloneActions
       )}
     </>
   );
+  return Platform.OS === "android" ? (
+    <KeyboardAvoidingView
+      behavior={largeText ? "padding" : undefined}
+      keyboardVerticalOffset={top}
+      style={styles.stretch}
+    >
+      {content}
+    </KeyboardAvoidingView>
+  ) : (
+    content
+  );
 }
-
-const nutritionBasis = {
-  "per-100-g": "per100g",
-  "per-100-ml": "per100ml",
-  "per-portion": "perPortion",
-} as const;
 
 function Results({
   db,
@@ -288,6 +409,7 @@ function Results({
   query,
   personalFoods,
   onPick,
+  notices,
   footer,
 }: {
   db: SQLiteDatabase | null;
@@ -298,73 +420,103 @@ function Results({
   query: string;
   personalFoods: readonly Food[];
   onPick: (food: Food) => void;
+  notices: ReactElement;
   footer: ReactElement;
 }) {
-  const [result, setResult] = useState<{
+  const [blsResult, setBlsResult] = useState<{
+    db: SQLiteDatabase;
     query: string;
     language: Language;
     attempt: number;
-    foods: Food[];
-    usedCache: PackagedFoodCache | null;
-    usedBls: SQLiteDatabase | null;
-    blsFailure: boolean;
+    foods: Food[] | null;
+  }>();
+  const [cachedResult, setCachedResult] = useState<{
+    cache: PackagedFoodCache;
+    query: string;
+    attempt: number;
+    foods: Food[] | null;
   }>();
   const [attempt, setAttempt] = useState(0);
+  const [cacheAttempt, setCacheAttempt] = useState(0);
+
   useEffect(() => {
-    if (!query) return;
+    if (!query || !packagedCache) return;
+    const timer = setTimeout(() => {
+      const foods = searchCachedPackagedFoods(packagedCache, query);
+      setCachedResult({ cache: packagedCache, query, attempt: cacheAttempt, foods });
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [packagedCache, query, cacheAttempt]);
+
+  useEffect(() => {
+    if (!query || !db) return;
     let current = true;
     const timer = setTimeout(() => {
-      const cached = searchCachedPackagedFoods(packagedCache, query);
-      const bls = db ? searchBls(db, query, language).catch(() => null) : Promise.resolve([]);
-      void bls.then((foods) => {
-        if (!current) return;
-        setResult({
-          query,
-          language,
-          attempt,
-          foods: [...(foods ?? []), ...cached],
-          usedCache: packagedCache,
-          usedBls: db,
-          blsFailure: foods === null,
+      void searchBls(db, query, language)
+        .catch(() => null)
+        .then((foods) => {
+          if (current) setBlsResult({ db, query, language, attempt, foods });
         });
-      });
     }, 150);
     return () => {
       current = false;
       clearTimeout(timer);
     };
-  }, [db, packagedCache, query, language, attempt]);
+  }, [db, query, language, attempt]);
 
-  if (!query) return <View style={local.createContainer}>{footer}</View>;
-  const current =
-    result?.query === query &&
-    result.language === language &&
-    result.attempt === attempt &&
-    result.usedBls === db &&
-    result.usedCache === packagedCache
-      ? result
-      : null;
+  if (!query) {
+    return (
+      <ScrollView contentContainerStyle={local.createContainer} keyboardShouldPersistTaps="handled">
+        {notices}
+        {footer}
+      </ScrollView>
+    );
+  }
+  const bls = !db
+    ? []
+    : blsResult?.db === db &&
+        blsResult.query === query &&
+        blsResult.language === language &&
+        blsResult.attempt === attempt
+      ? blsResult.foods
+      : undefined;
+  const cached = !packagedCache
+    ? []
+    : cachedResult?.cache === packagedCache &&
+        cachedResult.query === query &&
+        cachedResult.attempt === cacheAttempt
+      ? cachedResult.foods
+      : undefined;
   return (
-    <>
-      {!current && <Notice text={t.loading} pending />}
-      {current?.blsFailure && current.foods.length === 0 && (
-        <Notice
-          text={t.searchError}
-          action={{ label: t.retry, onPress: () => setAttempt((attempt) => attempt + 1) }}
-        />
-      )}
-      <FoodResults
-        key={query}
-        foods={current?.foods ?? []}
-        personalFoods={personalFoods}
-        heading={t.databaseFoods}
-        empty={current && !current.blsFailure ? t.noResults : undefined}
-        t={t}
-        locale={locale}
-        onPick={onPick}
-        footer={footer}
-      />
-    </>
+    <FoodResults
+      key={query}
+      foods={[...(bls ?? []), ...(cached ?? [])]}
+      personalFoods={personalFoods}
+      heading={t.databaseFoods}
+      empty={bls && cached ? t.noResults : undefined}
+      t={t}
+      locale={locale}
+      onPick={onPick}
+      notices={
+        <>
+          {notices}
+          {(bls === undefined || cached === undefined) && <Notice text={t.loading} pending />}
+          {bls === null && (cached?.length ?? 0) === 0 && (
+            <Notice
+              text={t.searchError}
+              action={{ label: t.retry, onPress: () => setAttempt((attempt) => attempt + 1) }}
+            />
+          )}
+          {cached === null && (
+            <Notice
+              text={t.packagedCacheSearchError}
+              action={{ label: t.retry, onPress: () => setCacheAttempt((attempt) => attempt + 1) }}
+            />
+          )}
+        </>
+      }
+      footer={footer}
+    />
   );
 }
 
@@ -376,6 +528,7 @@ function FoodResults({
   t,
   locale,
   onPick,
+  notices,
   footer,
 }: {
   foods: readonly Food[];
@@ -385,26 +538,25 @@ function FoodResults({
   t: Strings;
   locale: string;
   onPick: (food: Food) => void;
+  notices?: ReactElement;
   footer: ReactElement;
 }) {
-  const sources = {
-    bls: t.bls,
-    "open-food-facts": t.openFoodFactsCredit,
-    local: t.myFoods,
-    usda: "USDA",
-  };
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = stackSearchContent(width, fontScale);
   const sections = [
     { key: "personal", title: t.searchPersonalFoods, data: personalFoods },
     { key: "catalog", title: heading, data: foods },
   ].filter(({ data }) => data.length > 0);
   return (
     <SectionList
+      testID="edo-add-food-results"
       sections={sections}
       keyExtractor={(food) => foodKey(food.id)}
       keyboardShouldPersistTaps="handled"
-      keyboardDismissMode="on-drag"
+      keyboardDismissMode={stacked ? "none" : "on-drag"}
       stickySectionHeadersEnabled={false}
       contentContainerStyle={local.results}
+      ListHeaderComponent={notices}
       ListFooterComponent={<View style={local.resultsFooter}>{footer}</View>}
       renderSectionHeader={({ section }) => (
         <View
@@ -420,34 +572,35 @@ function FoodResults({
       )}
       ListEmptyComponent={empty ? <Notice text={empty} /> : undefined}
       renderItem={({ item, index, section }) => {
-        const kcal = roundNutritionForDisplay(item.nutrition.nutrients).kcal;
+        const { kcal, quantity } = libraryFoodReferenceDisplay(item.nutrition, locale, t);
         const energy = kcal === null ? null : displayNumber(kcal, locale, 0);
-        const source =
-          section.key === "personal" &&
-          item.id.provider === "local" &&
-          item.id.sourceId.startsWith("recipe:")
-            ? t.searchRecipe
-            : sources[item.id.provider];
-        const basis = t[nutritionBasis[item.nutrition.basis]];
+        const source = libraryFoodSource(item, t);
         return (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`${item.name}, ${source}, ${energy === null ? t.unavailable : `${energy} kcal`}, ${basis}`}
+            accessibilityLabel={`${item.name}, ${source}, ${energy === null ? t.unavailable : `${energy} kcal`}, ${quantity}`}
             onPress={() => onPick(item)}
             style={({ pressed }) => [
               styles.row,
               local.result,
+              stacked && local.stackedResult,
               index === section.data.length - 1 && local.finalResult,
               pressed && styles.pressed,
             ]}
           >
-            <View style={styles.stretch}>
+            <View style={stacked ? local.fullResultName : styles.stretch}>
               <Text style={local.name}>{item.name}</Text>
               <Text style={styles.meta}>
-                {source} · {basis}
+                {source} · {quantity}
               </Text>
             </View>
-            <Text style={[energy === null ? styles.meta : styles.body, local.energy]}>
+            <Text
+              style={[
+                energy === null ? styles.meta : styles.body,
+                local.energy,
+                stacked && local.stackedEnergy,
+              ]}
+            >
               {energy === null ? (
                 t.unavailable
               ) : (
@@ -473,6 +626,8 @@ function FoodResults({
 
 const local = StyleSheet.create({
   title: { flex: 1, alignItems: "center", gap: 3 },
+  centeredSubtitle: { textAlign: "center" },
+  largeTextTitle: { alignItems: "flex-start" },
   headerSpacer: { width: 44 },
   controls: { paddingHorizontal: 16, paddingTop: 12, gap: 12 },
   searchRow: { flexDirection: "row", alignItems: "center", gap: 8 },
@@ -511,21 +666,25 @@ const local = StyleSheet.create({
   },
   clear: { width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
   clearText: { color: colors.muted, fontSize: 22, lineHeight: 26 },
-  actions: { flexWrap: "wrap", gap: 8 },
-  source: {
+  scope: {
     minHeight: 44,
     alignSelf: "flex-start",
     justifyContent: "center",
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
+    maxWidth: "100%",
     borderRadius: 22,
     borderWidth: 1,
     borderColor: colors.border,
   },
-  scopes: { flexWrap: "wrap", gap: 6 },
-  selectedScope: { backgroundColor: colors.accentSoft, borderColor: colors.accent },
-  selectedLabel: { color: colors.accent },
+  scopes: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  compactControls: { flexGrow: 0, flexShrink: 0 },
+  compactControlContent: { alignItems: "center", gap: 8 },
+  singleRowControls: { flexWrap: "nowrap" },
+  selectedScope: { backgroundColor: colors.text, borderColor: colors.text },
+  selectedLabel: { color: colors.background },
   actionLabel: { ...fontFace("600"), color: colors.text, fontSize: 14 },
   createContainer: { paddingHorizontal: 16, paddingTop: 16 },
+  links: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   foodActions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   stackedFoodActions: { flexDirection: "column", flexWrap: "nowrap" },
   sideAction: { flexGrow: 1, flexBasis: 0, minWidth: 132 },
@@ -566,9 +725,12 @@ const local = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.field,
   },
+  stackedResult: { flexWrap: "wrap", justifyContent: "space-between" },
+  fullResultName: { width: "100%" },
   finalResult: { borderBottomLeftRadius: 20, borderBottomRightRadius: 20 },
   name: { ...fontFace("600"), color: colors.text, fontSize: 16, marginBottom: 3 },
   energy: { flexShrink: 1, maxWidth: "32%", textAlign: "right" },
+  stackedEnergy: { maxWidth: "80%", textAlign: "left" },
   pick: {
     width: 34,
     height: 34,
