@@ -807,6 +807,7 @@ function DiaryApp({
         today={today}
         diary={diary}
         cache={cachedProducts}
+        onCacheRetry={packagedCache.value === "error" ? packagedCache.retry : undefined}
         initial={state}
         openCameraInitially={openCameraInitially}
         onBack={goBack}
@@ -865,6 +866,7 @@ function DiaryApp({
           ) : favorites.length ? (
             <FavoriteFoodList
               t={t}
+              locale={locale}
               ids={favorites}
               localFoods={foods}
               recipeFoods={recipeFoods}
