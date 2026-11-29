@@ -12,6 +12,7 @@ import {
   View,
 } from "react-native";
 import { calendarDate, nutritionTargetProgress } from "./diary-view";
+import type { FiberIntake } from "./fiber";
 import { type ProgressRange, progressSummary, type WeightPoint } from "./progress-data";
 import type { Strings } from "./strings";
 import {
@@ -137,6 +138,7 @@ export function ProgressScreen({
   locale,
   t,
   range,
+  fiberGoal,
   savedDay,
   syncNotice,
   onRange,
@@ -150,6 +152,7 @@ export function ProgressScreen({
   locale: string;
   t: Strings;
   range: ProgressRange;
+  fiberGoal: number | null;
   savedDay: string | null;
   syncNotice: ReactNode;
   onRange: (range: ProgressRange) => void;
@@ -300,7 +303,7 @@ export function ProgressScreen({
               ]}
               style={local.weekScroller}
             >
-              {summary.days.map(({ day, nutrition, target }) => {
+              {summary.days.map(({ day, nutrition, target, overTargetKcal }) => {
                 const rawKcal = nutrition?.kcal ?? null;
                 const kcal = rawKcal === null ? null : roundEnergyKcal(rawKcal);
                 const targetKcal = target?.target.kcal ?? null;
@@ -308,9 +311,7 @@ export function ProgressScreen({
                 const dayDate = calendarDate(day);
                 const current = day === today;
                 const progress = nutritionTargetProgress(rawKcal, targetKcal);
-                const deviation =
-                  kcal !== null && roundedTarget !== null && !current ? kcal - roundedTarget : 0;
-                const difference = deviation > 0 ? displayNumber(deviation, locale, 0) : null;
+                const difference = overTargetKcal ? displayNumber(overTargetKcal, locale, 0) : null;
                 const accessibility = [`${weekday.format(dayDate)}, ${dateText(day)}`];
                 if (current) accessibility.push(t.today);
                 accessibility.push(
@@ -365,6 +366,11 @@ export function ProgressScreen({
                   displayNumber(summary.completedDays, locale, 0),
                   summary.completedDays,
                 )}
+                {summary.calorieOverTargetDays !== null &&
+                  ` · ${t.progressDaysOverTarget(
+                    displayNumber(summary.calorieOverTargetDays, locale, 0),
+                    summary.calorieOverTargetDays,
+                  )}`}
               </Text>
             )}
           </View>
@@ -404,7 +410,9 @@ export function ProgressScreen({
                         {value === null ? "—" : displayNumber(value, locale, 1)}
                       </Text>
                     </TargetRing>
-                    <Text style={local.macroLabel}>{t[label]}</Text>
+                    <Text style={local.macroLabel} numberOfLines={1} adjustsFontSizeToFit>
+                      {t[label]}
+                    </Text>
                     {(goal !== null || value !== null) && (
                       <Text style={styles.meta}>
                         {goal === null ? "g" : t.progressMacroGoal(displayNumber(goal, locale, 1))}
@@ -413,6 +421,14 @@ export function ProgressScreen({
                   </View>
                 );
               })}
+              {fiberGoal !== null && (
+                <FiberAverage
+                  average={summary.averageFiber}
+                  goal={fiberGoal}
+                  locale={locale}
+                  t={t}
+                />
+              )}
             </View>
             {summary.proteinTargetDays > 0 && (
               <Text style={styles.meta}>
@@ -515,3 +531,53 @@ const local = StyleSheet.create({
   stacked: { flexDirection: "column", alignItems: "flex-start", gap: 4 },
   syncNotice: { marginHorizontal: 16 },
 });
+
+function FiberAverage({
+  average,
+  goal,
+  locale,
+  t,
+}: {
+  average: FiberIntake | null;
+  goal: number;
+  locale: string;
+  t: Strings;
+}) {
+  const incomplete = (average?.unknown ?? 0) > 0;
+  const value =
+    average === null ? null : `${incomplete ? "≥" : ""}${displayNumber(average.grams, locale, 1)}`;
+  const description = [
+    t.fibre,
+    average === null
+      ? t.unavailable
+      : incomplete
+        ? t.fibreAtLeast(nutrientValue(average.grams, locale, "g"))
+        : nutrientValue(average.grams, locale, "g"),
+    `${t.targetLabel} ${nutrientValue(goal, locale, "g")}`,
+  ];
+  return (
+    <View
+      accessible
+      accessibilityLabel={description.join(", ")}
+      style={[local.day, styles.stretch]}
+    >
+      <TargetRing
+        size={60}
+        color={colors.fibre}
+        fraction={average === null ? undefined : Math.min(average.grams / goal, 1)}
+      >
+        <Text
+          style={[styles.body, styles.numbers, { color: colors.fibre }]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+        >
+          {value ?? "—"}
+        </Text>
+      </TargetRing>
+      <Text style={local.macroLabel} numberOfLines={1} adjustsFontSizeToFit>
+        {t.fibre}
+      </Text>
+      <Text style={styles.meta}>{t.progressMacroGoal(displayNumber(goal, locale, 1))}</Text>
+    </View>
+  );
+}
