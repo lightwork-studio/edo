@@ -5,23 +5,50 @@ import { beforeAll, expect, test, vi } from "vitest";
 import { SearchScreen } from "../src/search";
 import { strings } from "../src/strings";
 
-const device = vi.hoisted(() => ({ width: 320, fontScale: 2, keyboardVisible: true }));
+const device = vi.hoisted(() => ({
+  width: 320,
+  fontScale: 2,
+  keyboardVisible: true,
+  keyboardListeners: new Map<string, () => void>(),
+}));
+const component = vi.hoisted(() => ({
+  state: [] as unknown[],
+  nextState: 0,
+  effects: [] as Array<() => undefined | (() => void)>,
+}));
 
 vi.mock("expo", () => ({ isRunningInExpoGo: () => false }));
 
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
-  useEffect: vi.fn(),
+  useEffect(effect: () => undefined | (() => void)) {
+    component.effects.push(effect);
+  },
   useRef: () => ({ current: null }),
-  useState<T>(initial: T | (() => T)): [T, () => void] {
-    return [typeof initial === "function" ? (initial as () => T)() : initial, vi.fn()];
+  useState<T>(initial: T | (() => T)): [T, (value: T) => void] {
+    const slot = component.nextState++;
+    if (slot === component.state.length) {
+      component.state.push(typeof initial === "function" ? (initial as () => T)() : initial);
+    }
+    return [
+      component.state[slot] as T,
+      (value) => {
+        component.state[slot] = value;
+      },
+    ];
   },
 }));
 
 vi.mock("react-native", () => ({
   ActivityIndicator: "ActivityIndicator",
   Image: "Image",
-  Keyboard: { isVisible: () => device.keyboardVisible },
+  Keyboard: {
+    isVisible: () => device.keyboardVisible,
+    addListener(event: string, listener: () => void) {
+      device.keyboardListeners.set(event, listener);
+      return { remove: () => device.keyboardListeners.delete(event) };
+    },
+  },
   KeyboardAvoidingView: "KeyboardAvoidingView",
   Platform: { OS: "android" },
   Pressable: "Pressable",
@@ -52,10 +79,15 @@ beforeAll(() => {
 type NodeProps = {
   accessibilityRole?: string;
   accessibilityState?: { selected?: boolean };
+  behavior?: string;
   children?: ReactNode;
-  foods?: readonly Food[];
+  heading?: string;
   horizontal?: boolean;
+  keyboardDismissMode?: string;
   keyboardShouldPersistTaps?: string;
+  sections?: unknown;
+  style?: unknown;
+  testID?: string;
   value?: string;
 };
 
@@ -73,70 +105,130 @@ function find(
 
 const recipes: readonly Food[] = [
   {
-    id: { provider: "local", sourceId: "apfelkuchen" },
+    id: { provider: "local", sourceId: "recipe:apfelkuchen" },
     name: "Apfelkuchen",
     preparation: "prepared",
     release: null,
     nutrition: {
-      basis: "per-100-g",
+      basis: "per-portion",
       nutrients: { kcal: 230, proteinG: 5, availableCarbohydratesG: 37, fatG: 7, fiberG: 2 },
     },
   },
 ];
 
+function renderSearch() {
+  component.nextState = 0;
+  component.effects.length = 0;
+  return SearchScreen({
+    t: strings.de,
+    locale: "de-DE",
+    language: "de",
+    subtitle: "",
+    catalog: null,
+    query: "Apfel",
+    onQuery: vi.fn(),
+    scope: "recipes",
+    recentFoods: [],
+    personalFoods: [],
+    personalRecipes: recipes,
+    personalFoodError: false,
+    recipeError: false,
+    onPersonalFoodRetry: vi.fn(),
+    onScopeChange: vi.fn(),
+    onRecentRetry: vi.fn(),
+    packagedCache: null,
+    onBarcode: vi.fn(),
+    onMyFoods: vi.fn(),
+    onCreateFood: vi.fn(),
+    onQuickKcal: vi.fn(),
+    onCatalogRetry: vi.fn(),
+    onPick: vi.fn(),
+    onPickRecent: vi.fn(),
+    onBack: vi.fn(),
+  });
+}
+
+function expectSearchControls(screen: ReactNode, compact: boolean, dismissMode: string) {
+  const isRecipeResults = (node: ReactElement<NodeProps>) =>
+    node.props.heading === strings.de.recipes;
+  const horizontal = find(screen, (node) => node.props.horizontal === true);
+  if (compact) {
+    expect(horizontal?.props.keyboardShouldPersistTaps).toBe("handled");
+    expect(horizontal?.props.style).toMatchObject({ flexShrink: 0 });
+    const scopes = find(horizontal, (node) => node.props.accessibilityRole === "tablist");
+    expect(scopes?.props.style).toContainEqual({ flexWrap: "nowrap" });
+    const sources = find(
+      horizontal,
+      (node) =>
+        node.type === "View" &&
+        Boolean(
+          find(
+            node.props.children,
+            (child) => child.props.children === strings.de.searchManageLibrary,
+          ),
+        ),
+    );
+    expect(sources?.props.style).toContainEqual({ flexWrap: "nowrap" });
+    expect(find(horizontal, isRecipeResults)).toBeUndefined();
+  } else {
+    expect(horizontal).toBeUndefined();
+  }
+  const selected = find(
+    screen,
+    (node) =>
+      node.props.accessibilityRole === "tab" && node.props.accessibilityState?.selected === true,
+  );
+  expect(find(selected, (node) => node.props.children === strings.de.recipes)).toBeDefined();
+  expect(find(screen, (node) => node.type === "TextInput")?.props.value).toBe("Apfel");
+  const results = find(screen, isRecipeResults);
+  if (!results || typeof results.type !== "function") throw new Error("Missing recipe results");
+  const renderResults = results.type as (props: NodeProps) => ReactNode;
+  const list = find(
+    renderResults(results.props),
+    (node) => node.type === "SectionList" && node.props.testID === "edo-add-food-results",
+  );
+  expect(list?.props.keyboardShouldPersistTaps).toBe("handled");
+  expect(list?.props.keyboardDismissMode).toBe(dismissMode);
+  expect(list?.props.sections).toEqual([
+    { key: "catalog", title: strings.de.recipes, data: recipes },
+  ]);
+}
+
 test.each([
-  { width: 320, fontScale: 2, keyboardVisible: true, compact: true },
-  { width: 320, fontScale: 2, keyboardVisible: false, compact: false },
-  { width: 320, fontScale: 1, keyboardVisible: true, compact: false },
-  { width: 500, fontScale: 2, keyboardVisible: true, compact: false },
+  { width: 320, fontScale: 2, keyboardVisible: true, compact: true, padding: "padding" },
+  { width: 320, fontScale: 2, keyboardVisible: false, compact: false, padding: "padding" },
+  { width: 320, fontScale: 1, keyboardVisible: true, compact: false, padding: undefined },
+  { width: 500, fontScale: 2, keyboardVisible: true, compact: false, padding: undefined },
 ])(
   "keeps results outside compact controls (width $width, text $fontScale, keyboard $keyboardVisible)",
   (layout) => {
     device.width = layout.width;
     device.fontScale = layout.fontScale;
     device.keyboardVisible = layout.keyboardVisible;
-    const screen = SearchScreen({
-      t: strings.de,
-      locale: "de-DE",
-      language: "de",
-      subtitle: "",
-      catalog: null,
-      query: "Apfel",
-      onQuery: vi.fn(),
-      scope: "recipes",
-      recentFoods: [],
-      personalFoods: [],
-      personalRecipes: recipes,
-      personalFoodError: false,
-      recipeError: false,
-      onPersonalFoodRetry: vi.fn(),
-      onScopeChange: vi.fn(),
-      onRecentRetry: vi.fn(),
-      packagedCache: null,
-      onBarcode: vi.fn(),
-      onMyFoods: vi.fn(),
-      onCreateFood: vi.fn(),
-      onQuickKcal: vi.fn(),
-      onCatalogRetry: vi.fn(),
-      onPick: vi.fn(),
-      onPickRecent: vi.fn(),
-      onBack: vi.fn(),
-    });
-    const horizontal = find(screen, (node) => node.props.horizontal === true);
-    if (layout.compact) {
-      expect(horizontal?.props.keyboardShouldPersistTaps).toBe("handled");
-      expect(find(horizontal, (node) => node.props.accessibilityRole === "tablist")).toBeDefined();
-      expect(find(horizontal, (node) => node.props.foods === recipes)).toBeUndefined();
-    } else {
-      expect(horizontal).toBeUndefined();
-    }
-    const selected = find(
-      screen,
-      (node) =>
-        node.props.accessibilityRole === "tab" && node.props.accessibilityState?.selected === true,
-    );
-    expect(find(selected, (node) => node.props.children === strings.de.recipes)).toBeDefined();
-    expect(find(screen, (node) => node.type === "TextInput")?.props.value).toBe("Apfel");
-    expect(find(screen, (node) => node.props.foods === recipes)).toBeDefined();
+    component.state.length = 0;
+    const screen = renderSearch();
+    const viewport = find(screen, (node) => node.type === "KeyboardAvoidingView");
+    expect(viewport).toBeDefined();
+    expect(viewport?.props.behavior).toBe(layout.padding);
+    expectSearchControls(screen, layout.compact, layout.padding ? "none" : "on-drag");
   },
 );
+
+test("updates controls when the keyboard opens and closes after mounting", () => {
+  device.width = 320;
+  device.fontScale = 2;
+  device.keyboardVisible = false;
+  component.state.length = 0;
+  expectSearchControls(renderSearch(), false, "none");
+  const cleanup = component.effects[0]?.();
+  try {
+    expect(device.keyboardListeners.size).toBe(2);
+    device.keyboardListeners.get("keyboardDidShow")?.();
+    expectSearchControls(renderSearch(), true, "none");
+    device.keyboardListeners.get("keyboardDidHide")?.();
+    expectSearchControls(renderSearch(), false, "none");
+  } finally {
+    cleanup?.();
+  }
+  expect(device.keyboardListeners.size).toBe(0);
+});
