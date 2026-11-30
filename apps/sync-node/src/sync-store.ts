@@ -293,6 +293,19 @@ function storedChange(row: SqlRow): Change {
   );
 }
 
+function storedWeighIn({ id, revision, content }: Extract<Change, { state: "live" }>) {
+  const { id: contentId, localDay, occurredAt, kg } = content;
+  if (
+    contentId !== id ||
+    !isLocalDay(localDay) ||
+    !isOccurredAt(occurredAt) ||
+    !isPositiveNumber(kg)
+  ) {
+    return null;
+  }
+  return { id, revision, localDay, occurredAt, kg };
+}
+
 function storedJson(value: SQLOutputValue | undefined): unknown {
   if (typeof value !== "string") throw new Error("Invalid JSON column in the sync database");
   return JSON.parse(value);
@@ -480,7 +493,11 @@ export function assertSyncSnapshotConsistency(db: DatabaseSync): void {
         if (!fitsPullPage(record)) {
           throw new InvalidSyncSnapshot("A stored record exceeds the pull page limit");
         }
-        if (record.kind !== "meal" || record.state !== "live") continue;
+        if (record.state !== "live") continue;
+        if (record.kind === "weigh-in" && !storedWeighIn(record)) {
+          throw new InvalidSyncSnapshot("A stored weigh-in is invalid");
+        }
+        if (record.kind !== "meal") continue;
         const accountBinding = row.account_binding;
         if (typeof accountBinding !== "string") {
           throw new InvalidSyncSnapshot("A meal has an invalid account binding");
@@ -901,16 +918,9 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
         storedContentBytes,
       );
       if (!change) return null;
-      const { id: contentId, localDay, occurredAt, kg } = change.content;
-      if (
-        contentId !== id ||
-        !isLocalDay(localDay) ||
-        !isOccurredAt(occurredAt) ||
-        !isPositiveNumber(kg)
-      ) {
-        throw new Error("Invalid stored weigh-in");
-      }
-      return { id, revision: change.revision, localDay, occurredAt, kg };
+      const weighIn = storedWeighIn(change);
+      if (!weighIn) throw new Error("Invalid stored weigh-in");
+      return weighIn;
     }
 
     function readPrivateRecordPage<Reading extends { readonly localDay: string }>(

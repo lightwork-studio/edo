@@ -120,6 +120,35 @@ test.each(["DELETE", "WAL"])("exports a consistent backup during a real %s write
   expect(writer.history("account")?.revision).toBe(3);
 });
 
+test.each([
+  ["weight", "$.kg", -1],
+  ["identity", "$.id", "different"],
+  ["captured day", "$.localDay", "2026-02-30"],
+  ["capture time", "$.occurredAt", 1.5],
+])("rejects a SQLite-valid snapshot with an invalid weigh-in %s", async (_field, key, value) => {
+  const source = join(directory, "live.sqlite");
+  const target = join(directory, "saved");
+  {
+    using writer = openSyncStore(source, { applyContent: applyRecordContent });
+    writer.createAccount("account", "lineage");
+    expect(push(writer, weighIn("first", "submit-first")).results).toMatchObject([
+      { status: "accepted", revision: 1 },
+    ]);
+  }
+  await verifySyncSnapshot(source);
+  {
+    using db = new DatabaseSync(source);
+    db.prepare("UPDATE sync_records SET content = json_set(content, ?, ?)").run(key, value);
+    expect(db.prepare("PRAGMA integrity_check").get()?.integrity_check).toBe("ok");
+  }
+
+  const before = await readFile(source);
+  await expect(verifySyncSnapshot(source)).rejects.toThrow("A stored weigh-in is invalid");
+  await expect(createSyncBackup(source, target)).rejects.toThrow("A stored weigh-in is invalid");
+  expect(await readFile(source)).toEqual(before);
+  expect(await readdir(directory)).toEqual(["live.sqlite"]);
+});
+
 test("reserves one destination across simultaneous backups and leaves the winner usable", async () => {
   const live = join(directory, "live.sqlite");
   const target = join(directory, "saved");
