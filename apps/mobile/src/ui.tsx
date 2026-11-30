@@ -225,6 +225,7 @@ export function TargetRing({
   fraction,
   baseline,
   overflow,
+  fitContentInsideRim,
   children,
 }: {
   size: number;
@@ -232,6 +233,7 @@ export function TargetRing({
   fraction: number | undefined;
   baseline?: number;
   overflow?: { fraction: number; baseline: number };
+  fitContentInsideRim?: boolean;
   children: ReactNode;
 }) {
   const segmented = baseline !== undefined;
@@ -239,6 +241,8 @@ export function TargetRing({
   const circle = { width: size, height: size, borderRadius: size / 2, borderWidth: rim };
   const overflowInset = rim + 1;
   const overflowSize = size - overflowInset * 2;
+  // A square inside the circular opening keeps even the text box corners off the rim.
+  const contentSize = Math.floor((size - 2 * rim) * Math.SQRT1_2);
   return (
     <View style={[ringStyles.shell, { width: size, height: size }]}>
       <View
@@ -274,7 +278,13 @@ export function TargetRing({
           </View>
         )}
       </View>
-      {children}
+      {fitContentInsideRim ? (
+        <View style={[ringStyles.content, { width: contentSize, height: contentSize }]}>
+          {children}
+        </View>
+      ) : (
+        children
+      )}
     </View>
   );
 }
@@ -380,6 +390,7 @@ function TargetArc({
 
 const ringStyles = StyleSheet.create({
   shell: { alignItems: "center", justifyContent: "center", padding: 3 },
+  content: { justifyContent: "center" },
   paint: { position: "absolute", top: 0, left: 0, borderColor: "transparent" },
   clip: { position: "absolute", top: 0, overflow: "hidden" },
   cap: { position: "absolute", top: 0 },

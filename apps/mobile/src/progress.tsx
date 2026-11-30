@@ -11,6 +11,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { calendarDate, nutritionTargetProgress } from "./diary-view";
 import { describeFiberAverage, type FiberIntake } from "./fiber";
 import {
@@ -19,6 +20,7 @@ import {
   progressSummary,
   type WeightPoint,
 } from "./progress-data";
+import { progressMacroLayout } from "./progress-layout";
 import type { Strings } from "./strings";
 import {
   colors,
@@ -168,10 +170,31 @@ export function ProgressScreen({
 }) {
   const [, retry] = useState(0);
   const { width, fontScale } = useWindowDimensions();
+  const { left, right } = useSafeAreaInsets();
   const compact = width < 390 && fontScale > 1.2;
+  const macroLayout = progressMacroLayout({
+    width,
+    fontScale,
+    horizontalInset: left + right,
+    locale,
+    macroCount: macros.length,
+    fiberEnabled: fiberGoal !== null,
+  });
+  const rowLabelWidth = macroLayout.stacked ? macroLayout.labelWidth : undefined;
+  const fiberRow = macroLayout.stacked || macroLayout.separateFiber;
   const dayWidth = Math.ceil(42 * Math.max(1, fontScale));
   const dayRing = Math.ceil(34 * Math.max(1, fontScale));
   const summary = loadProgress(diary, today, range);
+  const fiberAverage = summary && fiberGoal !== null && (
+    <FiberAverage
+      average={summary.averageFiber}
+      goal={fiberGoal}
+      locale={locale}
+      t={t}
+      rowLabelWidth={fiberRow ? macroLayout.labelWidth : undefined}
+      ringSize={macroLayout.ringSize}
+    />
+  );
   const ranges = [
     { days: 7, label: t.week },
     { days: 30, label: t.month },
@@ -207,6 +230,11 @@ export function ProgressScreen({
         )
       : trendEnd &&
         t.weightTrendLast(dateText(trendEnd.day), displayNumber(trendEnd.kg, locale, 1));
+  const diaryFiles = (
+    <Pressable accessibilityRole="button" style={styles.action} onPress={onArchive}>
+      <Text style={styles.actionText}>{t.diaryFiles}</Text>
+    </Pressable>
+  );
   return (
     <>
       <View style={styles.header}>
@@ -399,7 +427,7 @@ export function ProgressScreen({
                 action={{ label: t.retry, onPress: () => retry((value) => value + 1) }}
               />
             )}
-            <View style={local.days}>
+            <View style={macroLayout.stacked ? local.macroList : local.days}>
               {macros.map(({ label, nutrient, color }) => {
                 const value = summary.averageMacros[nutrient];
                 const goal = summary.averageTargets[nutrient];
@@ -411,59 +439,45 @@ export function ProgressScreen({
                 if (goal !== null)
                   description.push(`${t.targetLabel} ${nutrientValue(goal, locale, "g")}`);
                 return (
-                  <View
+                  <MacroReading
                     key={nutrient}
-                    accessible
-                    accessibilityLabel={description.join(", ")}
-                    style={[local.day, styles.stretch]}
-                  >
-                    <TargetRing size={60} color={color} fraction={progress?.fraction}>
-                      <Text
-                        style={[styles.body, styles.numbers, { color }]}
-                        numberOfLines={1}
-                        adjustsFontSizeToFit
-                      >
-                        {value === null ? "—" : displayNumber(value, locale, 1)}
-                      </Text>
-                    </TargetRing>
-                    <Text style={local.macroLabel} numberOfLines={1} adjustsFontSizeToFit>
-                      {t[label]}
-                    </Text>
-                    {(goal !== null || value !== null) && (
-                      <Text style={styles.meta}>
-                        {goal === null ? "g" : t.progressMacroGoal(displayNumber(goal, locale, 1))}
-                      </Text>
-                    )}
-                  </View>
+                    label={t[label]}
+                    detail={
+                      goal === null
+                        ? value === null
+                          ? null
+                          : "g"
+                        : t.progressMacroGoal(displayNumber(goal, locale, 1))
+                    }
+                    amount={value === null ? null : displayNumber(value, locale, 1)}
+                    description={description.join(", ")}
+                    color={color}
+                    fraction={progress?.fraction}
+                    rowLabelWidth={rowLabelWidth}
+                    ringSize={macroLayout.ringSize}
+                  />
                 );
               })}
-              {fiberGoal !== null && (
-                <FiberAverage
-                  average={summary.averageFiber}
-                  goal={fiberGoal}
-                  locale={locale}
-                  t={t}
-                />
-              )}
+              {!macroLayout.separateFiber && fiberAverage}
             </View>
+            {macroLayout.separateFiber && fiberAverage}
             {summary.proteinTargetDays > 0 && (
               <Text style={styles.meta}>
                 {t.proteinTargetDays(summary.proteinHits, summary.proteinTargetDays)}
               </Text>
             )}
           </View>
+          {diaryFiles}
         </ScrollView>
       ) : (
-        <Notice
-          text={t.progressError}
-          action={{ label: t.retry, onPress: () => retry((value) => value + 1) }}
-        />
+        <ScrollView contentContainerStyle={styles.content}>
+          <Notice
+            text={t.progressError}
+            action={{ label: t.retry, onPress: () => retry((value) => value + 1) }}
+          />
+          {diaryFiles}
+        </ScrollView>
       )}
-      <View style={styles.footer}>
-        <Pressable accessibilityRole="button" style={styles.action} onPress={onArchive}>
-          <Text style={styles.actionText}>{t.diaryFiles}</Text>
-        </Pressable>
-      </View>
     </>
   );
 }
@@ -539,7 +553,11 @@ const local = StyleSheet.create({
   },
   large: { fontSize: 34 },
   line: { position: "absolute", borderRadius: 1, backgroundColor: colors.accent, height: 2 },
-  macroLabel: { ...styles.body, textAlign: "center" },
+  centered: { textAlign: "center" },
+  macroList: { gap: 12 },
+  macroRow: { ...styles.row, flexWrap: "wrap" },
+  macroDetails: { alignItems: "center", gap: 6, maxWidth: "100%" },
+  macroRowDetails: { alignItems: "flex-start", flexGrow: 1, flexShrink: 1 },
   rangeRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   selected: { backgroundColor: colors.text },
   selectedText: { ...fontFace("700"), color: colors.background },
@@ -553,37 +571,78 @@ function FiberAverage({
   goal,
   locale,
   t,
+  rowLabelWidth,
+  ringSize,
 }: {
   average: FiberIntake | null;
   goal: number;
   locale: string;
   t: Strings;
+  rowLabelWidth: number | undefined;
+  ringSize: number;
 }) {
   const { amount, spoken } = describeFiberAverage(average, locale, t);
   const description = [t.fibre, spoken, `${t.targetLabel} ${nutrientValue(goal, locale, "g")}`];
   return (
+    <MacroReading
+      label={t.fibre}
+      detail={t.progressMacroGoal(displayNumber(goal, locale, 1))}
+      amount={amount}
+      description={description.join(", ")}
+      color={colors.fibre}
+      fraction={average === null ? undefined : Math.min(average.grams / goal, 1)}
+      rowLabelWidth={rowLabelWidth}
+      ringSize={ringSize}
+    />
+  );
+}
+
+function MacroReading({
+  label,
+  detail,
+  amount,
+  description,
+  color,
+  fraction,
+  rowLabelWidth,
+  ringSize,
+}: {
+  label: string;
+  detail: string | null;
+  amount: string | null;
+  description: string;
+  color: string;
+  fraction: number | undefined;
+  rowLabelWidth: number | undefined;
+  ringSize: number;
+}) {
+  const row = rowLabelWidth !== undefined;
+  return (
     <View
       accessible
-      accessibilityLabel={description.join(", ")}
-      style={[local.day, styles.stretch]}
+      accessibilityLabel={description}
+      style={row ? local.macroRow : [local.day, styles.stretch]}
     >
       <TargetRing
-        size={60}
-        color={colors.fibre}
-        fraction={average === null ? undefined : Math.min(average.grams / goal, 1)}
+        size={ringSize}
+        color={color}
+        fraction={fraction}
+        fitContentInsideRim={ringSize >= 100}
       >
         <Text
-          style={[styles.body, styles.numbers, { color: colors.fibre }]}
+          style={[styles.body, styles.numbers, local.centered, { color }]}
           numberOfLines={1}
           adjustsFontSizeToFit
         >
           {amount ?? "—"}
         </Text>
       </TargetRing>
-      <Text style={local.macroLabel} numberOfLines={1} adjustsFontSizeToFit>
-        {t.fibre}
-      </Text>
-      <Text style={styles.meta}>{t.progressMacroGoal(displayNumber(goal, locale, 1))}</Text>
+      <View
+        style={[local.macroDetails, row && [local.macroRowDetails, { flexBasis: rowLabelWidth }]]}
+      >
+        <Text style={[styles.body, !row && local.centered]}>{label}</Text>
+        {detail !== null && <Text style={[styles.meta, !row && local.centered]}>{detail}</Text>}
+      </View>
     </View>
   );
 }

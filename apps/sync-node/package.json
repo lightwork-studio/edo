@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node src/index.ts",
+    "create-backup": "node --disable-warning=ExperimentalWarning src/create-backup.ts",
     "verify-snapshot": "node --disable-warning=ExperimentalWarning src/verify-snapshot.ts",
     "typecheck": "tsc -p ."
   },

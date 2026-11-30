@@ -135,6 +135,8 @@ export const strings = {
     editCustomFoodName: (name: string) => `Edit ${name}`,
     bls: "BLS 4.0",
     source: "Data sources",
+    usdaFallback: "USDA fallback",
+    usdaCatalogs: "Foundation Foods and SR Legacy",
     credit: "Max Rubner-Institut (2025), Bundeslebensmittelschlüssel (BLS), Version 4.0.",
     creditChanges:
       "Edo uses the German and English names, five nutrients per 100 g of edible food and preparation states mentioned in the names. Missing or unquantified values are shown as unavailable.",
@@ -420,6 +422,8 @@ export const strings = {
     editCustomFoodName: (name: string) => `${name} bearbeiten`,
     bls: "BLS 4.0",
     source: "Datenquellen",
+    usdaFallback: "USDA-Ersatzquelle",
+    usdaCatalogs: "Foundation Foods und SR Legacy",
     credit: "Max Rubner-Institut (2025), Bundeslebensmittelschlüssel (BLS), Version 4.0.",
     creditChanges:
       "Edo verwendet die deutschen und englischen Namen, fünf Nährwerte je 100 g essbarem Anteil und die in den Namen genannten Zubereitungszustände. Fehlende oder nicht quantifizierte Werte werden als nicht verfügbar angezeigt.",

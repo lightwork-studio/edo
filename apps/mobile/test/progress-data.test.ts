@@ -10,8 +10,51 @@ import {
   weightPoints,
   weightWindowStart,
 } from "../src/progress-data.ts";
+import { progressMacroLayout } from "../src/progress-layout.ts";
 
 const today = "2026-11-27";
+
+it("keeps fitting macro columns and scales stacked readings inside the safe area", () => {
+  const regular = {
+    width: 390,
+    fontScale: 1,
+    horizontalInset: 0,
+    locale: "en-GB",
+    macroCount: 3,
+    fiberEnabled: true,
+  };
+  expect(progressMacroLayout(regular)).toMatchObject({ stacked: false, separateFiber: false });
+  expect(progressMacroLayout({ ...regular, width: 370 })).toMatchObject({
+    stacked: false,
+    separateFiber: true,
+  });
+  expect(progressMacroLayout({ ...regular, width: 370, fiberEnabled: false })).toMatchObject({
+    stacked: false,
+    separateFiber: false,
+  });
+  expect(progressMacroLayout({ ...regular, fontScale: 1.2, fiberEnabled: false }).stacked).toBe(
+    false,
+  );
+  expect(progressMacroLayout({ ...regular, width: 375, fontScale: 1.353 })).toMatchObject({
+    stacked: false,
+    separateFiber: true,
+    ringSize: 82,
+  });
+  expect(progressMacroLayout({ ...regular, horizontalInset: 88 }).stacked).toBe(true);
+  expect(
+    progressMacroLayout({ ...regular, width: 320, fontScale: 2, locale: "de-DE" }),
+  ).toMatchObject({
+    stacked: true,
+    separateFiber: false,
+    ringSize: 120,
+  });
+  expect(progressMacroLayout({ ...regular, width: 768, fontScale: 2 })).toMatchObject({
+    stacked: false,
+    separateFiber: false,
+    ringSize: 120,
+  });
+});
+
 const calculatedEarlier = "2026-11-25";
 const changedDay = "2026-11-26";
 const food: Food = {
