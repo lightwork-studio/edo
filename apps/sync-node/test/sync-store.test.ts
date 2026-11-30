@@ -393,7 +393,8 @@ test.each([
   ],
   [
     "unencodable current record",
-    `UPDATE sync_records SET content = json_object('items', json_array(), 'large', hex(zeroblob(525000)))
+    // The content fits the stored byte limit but exceeds the available pull-page space.
+    `UPDATE sync_records SET content = json_object('items', json_array(), 'large', hex(zeroblob(520000)))
       WHERE account_binding = 'alpha' AND revision = 3`,
     "A stored record exceeds the pull page limit",
   ],

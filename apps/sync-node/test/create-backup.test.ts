@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import {
   link,
   mkdir,
@@ -13,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { decodeSubmission, negotiateHello, type Submission, syncScope } from "@edo/contract";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createSyncBackup } from "../src/create-backup.ts";
@@ -119,6 +121,44 @@ test.each(["DELETE", "WAL"])("exports a consistent backup during a real %s write
   expect(push(reopened, first)).toEqual(firstReceipt);
   expect(writer.history("account")?.revision).toBe(3);
 });
+
+test("rejects oversized raw records before either CLI fills the Node heap", async () => {
+  const live = join(directory, "live.sqlite");
+  const target = join(directory, "saved");
+  {
+    using writer = openSyncStore(live, { applyContent: applyRecordContent });
+    writer.createAccount("account", "lineage");
+    expect(push(writer, weighIn("first", "submit-first")).results).toMatchObject([
+      { status: "accepted", revision: 1 },
+    ]);
+  }
+  {
+    using db = new DatabaseSync(live);
+    // Whitespace keeps the JSON valid and leaves its compact form unchanged.
+    db.prepare("UPDATE sync_records SET content = content || printf('%*s', ?, '')").run(
+      40 * 1024 * 1024,
+    );
+    expect(db.prepare("PRAGMA integrity_check").get()?.integrity_check).toBe("ok");
+  }
+  const before = await readFile(live);
+  for (const [command, ...args] of [
+    ["verify-snapshot", live],
+    ["create-backup", live, target],
+  ]) {
+    const entry = fileURLToPath(new URL(`../src/${command}.ts`, import.meta.url));
+    const result = spawnSync(
+      process.execPath,
+      ["--max-old-space-size=32", "--disable-warning=ExperimentalWarning", entry, ...args],
+      { cwd: directory, encoding: "utf8", timeout: 10_000 },
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.signal).toBeNull();
+    expect(result.status).toBe(1);
+    expect(result.stderr.trim()).toBe("A stored record exceeds the pull page limit");
+  }
+  expect((await readFile(live)).equals(before)).toBe(true);
+  expect(await readdir(directory)).toEqual(["live.sqlite"]);
+}, 25_000);
 
 test("reserves one destination across simultaneous backups and leaves the winner usable", async () => {
   const live = join(directory, "live.sqlite");
