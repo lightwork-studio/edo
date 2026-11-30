@@ -274,12 +274,24 @@ export async function publishCatalogToR2(
   };
   // Reactivating the same release must still change the state object's ETag.
   const stateText = JSON.stringify({ ...state, nonce: randomUUID() });
-  if (Buffer.byteLength(stateText) > maxStateBytes)
-    throw new Error("Catalog publication state is oversized");
+  const stateBytes = Buffer.byteLength(stateText);
+  if (stateBytes > maxStateBytes) throw new Error("Catalog publication state is oversized");
   const statePath = join(scratch, "next-state.json");
   await writeFile(statePath, stateText);
   const condition = current ? ["--if-match", current.etag] : ["--if-none-match", "*"];
-  await r2("put-object", `${provider}/state.json`, ...condition, "--body", statePath);
+  const stateKey = `${provider}/state.json`;
+  try {
+    await r2("put-object", stateKey, ...condition, "--body", statePath);
+  } catch (error) {
+    // A transport failure can occur after R2 committed this exact activation.
+    const confirmedPath = join(scratch, "confirmed-state.json");
+    try {
+      await r2("get-object", stateKey, confirmedPath);
+      await verifyFile(confirmedPath, { sha256: digest(stateText), bytes: stateBytes });
+    } catch {
+      throw error;
+    }
+  }
   return releaseHash;
 }
 
@@ -308,6 +320,12 @@ export async function refreshPublishedOpenFoodFacts(r2: R2, scratch: string, fet
   if (result.status === "published") {
     release = await publishCatalogToR2(r2, localRoot, off, current, scratch);
     activationConfirmedAt = new Date().toISOString();
+  } else {
+    const { ETag } = await r2("head-object", `${off}/state.json`);
+    if (ETag !== current.etag)
+      throw new Error(
+        "Catalog activation changed during the refresh; retry from the active release",
+      );
   }
   return {
     status: result.status,
