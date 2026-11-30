@@ -118,6 +118,16 @@ test("rejects a stale R2 publication after two restores reactivate the original 
     expect((await serve(request(), env)).status).toBe(404);
     expect(await publish(pending.root, current())).toBe(pending.sha);
     expect((await serve(request(), env)).status).toBe(200);
+
+    const alreadyActive = current();
+    const refused: typeof r2 = (operation, key, ...args) => {
+      if (operation === "put-object" && key === active) throw precondition();
+      return r2(operation, key, ...args);
+    };
+    await expect(publish(pending.root, alreadyActive, refused)).rejects.toThrow(
+      "PreconditionFailed",
+    );
+    expect(current()).toEqual(alreadyActive);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -333,6 +343,8 @@ test("reports a nightly activation only after its conditional R2 write", async (
     const objects = new Map<string, Buffer>();
     let latestStateWrite: number | null = null;
     let rejectUpdate = false;
+    let loseActivationReply = false;
+    let activationAttempts = 0;
     const etag = (value: Buffer | undefined) =>
       value ? `"${createHash("sha256").update(value).digest("hex")}"` : undefined;
     const fakeR2: Parameters<typeof refreshPublishedOpenFoodFacts>[0] = async (
@@ -352,6 +364,7 @@ test("reports a nightly activation only after its conditional R2 write", async (
         return { ETag: etag(saved) };
       }
       expect(operation).toBe("put-object");
+      if (key === activeKey) activationAttempts += 1;
       const [condition, expected, bodyFlag, path] = args;
       expect(bodyFlag).toBe("--body");
       if (!path) throw new Error("Test upload body is missing");
@@ -361,7 +374,15 @@ test("reports a nightly activation only after its conditional R2 write", async (
       }
       const value = await readFile(path);
       objects.set(key, value);
-      if (key === activeKey) latestStateWrite = Date.now();
+      if (key === activeKey) {
+        latestStateWrite = Date.now();
+        if (loseActivationReply) {
+          loseActivationReply = false;
+          throw Object.assign(new Error("The activation acknowledgement was lost"), {
+            stderr: "(PreconditionFailed)",
+          });
+        }
+      }
       return { ETag: etag(value) };
     };
 
@@ -403,7 +424,11 @@ test("reports a nightly activation only after its conditional R2 write", async (
     expect(latestStateWrite).toBeNull();
 
     rejectUpdate = false;
+    loseActivationReply = true;
+    const beforeActivation = activationAttempts;
     const published = await checkNightly();
+    expect(loseActivationReply).toBe(false);
+    expect(activationAttempts).toBe(beforeActivation + 1);
     const state = JSON.parse(objects.get(activeKey)?.toString("utf8") ?? "");
     expect(published).toMatchObject({
       status: "published",
