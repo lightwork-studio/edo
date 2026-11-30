@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -272,7 +272,8 @@ export async function publishCatalogToR2(
       barcodeIndexes: { ...current?.state.barcodeIndexes, [releaseHash]: barcodeIndex },
     }),
   };
-  const stateText = JSON.stringify(state);
+  // Reactivating the same release must still change the state object's ETag.
+  const stateText = JSON.stringify({ ...state, nonce: randomUUID() });
   if (Buffer.byteLength(stateText) > maxStateBytes)
     throw new Error("Catalog publication state is oversized");
   const statePath = join(scratch, "next-state.json");
