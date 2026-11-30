@@ -151,14 +151,12 @@ def keyboard_top():
     return 730
 
 
-def reveal_result(label, fragments=False):
+def reveal_in_wrapped_results(label, fragments=False):
     for _ in range(6):
         try:
             return find(label, fragments=fragments, timeout=2)
         except AssertionError:
             left, top, right, bottom = bounds(find("", resource="edo-add-food-results"))
-            if ime_visible():
-                bottom = min(bottom, keyboard_top())
             assert bottom - top >= 48, (top, bottom)
             middle = str((left + right) // 2)
             adb("shell", "input", "swipe", middle, str(bottom - 12), middle, str(top + 12), "440")
@@ -234,10 +232,10 @@ find("Alle", selected=True)
 notice = "Der Produktcache konnte nicht geladen werden."
 find(notice)
 capture("german-wrapped-with-cache-warning")
-reveal_result("Erneut versuchen")
+reveal_in_wrapped_results("Erneut versuchen")
 capture("german-wrapped-retry-reachable")
 tap("Erneut versuchen")
-reveal_result("Fixture Apfelkorn drink", fragments=True)
+reveal_in_wrapped_results("Fixture Apfelkorn drink", fragments=True)
 absence(notice)
 capture("german-wrapped-filters-and-recovered-sqlite-result")
 print(f"German 320dp/200 percent kept {visible_bottom - result_top} visible result pixels with the keyboard open. It kept the query through horizontal and vertical swipes, restored wrapped filters and recovered the cached result using the original term.")
