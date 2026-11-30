@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { expect, test } from "vitest";
+import { refreshOpenFoodFactsDeltas } from "../../packages/off-import/src/delta.ts";
 import { publishOpenFoodFactsCatalog } from "../../packages/off-import/src/index.ts";
-import { publishCatalogToR2 } from "./publish.ts";
+import { openFoodFactsCatalog } from "../../packages/off-import/src/manifest.ts";
+import { publishCatalogToR2, refreshPublishedOpenFoodFacts } from "./publish.ts";
 import { type CatalogEnvironment, createCatalogWorker } from "./worker.ts";
 
 // Each request runs in a cold isolate without an edge cache, so it reads R2 again.
@@ -180,3 +182,136 @@ test("publishes and verifies catalog objects before the conditional active write
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("reports a nightly activation only after its conditional R2 write", async () => {
+  const root = await mkdtemp(join(tmpdir(), "edo-r2-nightly-test-"));
+  try {
+    const begin = Math.floor(Date.now() / 1_000) - 10_800;
+    const initial = begin + 3_600;
+    const next = initial + 3_600;
+    const firstWindow = `openfoodfacts_products_${begin}_${initial}.json.gz`;
+    const nextWindow = `openfoodfacts_products_${initial}_${next}.json.gz`;
+    const activeKey = "open-food-facts/state.json";
+    const product = (name: string, modified: number) => {
+      const record = {
+        _id: "10000000",
+        code: "10000000",
+        product_name: name,
+        countries_tags: ["en:germany"],
+        last_modified_t: modified,
+        rev: 1,
+      };
+      return gzipSync(`${JSON.stringify(record)}\n`);
+    };
+
+    const inputPath = join(root, "source.jsonl.gz");
+    await writeFile(inputPath, product("Initial fixture", begin + 10));
+    await publishOpenFoodFactsCatalog({
+      root,
+      inputPath,
+      release: "full-fixture",
+      lastModified: new Date((begin + 60) * 1_000).toISOString(),
+    });
+    await refreshOpenFoodFactsDeltas(root, {
+      bootstrapFrom: begin,
+      async fetcher(input) {
+        if (input === openFoodFactsCatalog.deltaIndexUrl) return new Response(firstWindow);
+        expect(new URL(String(input)).pathname.endsWith(`/${firstWindow}`)).toBe(true);
+        return new Response(new Uint8Array(product("Initial fixture", begin + 30)));
+      },
+    });
+
+    const objects = new Map<string, Buffer>();
+    let latestStateWrite: number | null = null;
+    let rejectUpdate = false;
+    const etag = (value: Buffer | undefined) =>
+      value ? `"${createHash("sha256").update(value).digest("hex")}"` : undefined;
+    const fakeR2: Parameters<typeof refreshPublishedOpenFoodFacts>[0] = async (
+      operation,
+      key,
+      ...args
+    ) => {
+      const saved = objects.get(key);
+      if (operation === "get-object") {
+        if (!saved || !args[0]) throw new Error("Test object is missing");
+        await writeFile(args[0], saved);
+        return { ETag: etag(saved) };
+      }
+      expect(operation).toBe("put-object");
+      const [condition, expected, bodyFlag, path] = args;
+      expect(bodyFlag).toBe("--body");
+      if (!path) throw new Error("Test upload body is missing");
+      const matches = condition === "--if-match" ? expected === etag(saved) : !saved;
+      if (!matches || (rejectUpdate && key === activeKey)) {
+        throw Object.assign(new Error("PreconditionFailed"), { stderr: "(PreconditionFailed)" });
+      }
+      const value = await readFile(path);
+      objects.set(key, value);
+      if (key === activeKey) latestStateWrite = Date.now();
+      return { ETag: etag(value) };
+    };
+
+    const initialRelease = await publishCatalogToR2(
+      fakeR2,
+      root,
+      "open-food-facts",
+      undefined,
+      root,
+    );
+    const initialState = objects.get(activeKey);
+    latestStateWrite = null;
+    let index = firstWindow;
+    const checkNightly = async () => {
+      const scratch = await mkdtemp(join(root, "nightly-"));
+      return refreshPublishedOpenFoodFacts(fakeR2, scratch, async (input) => {
+        if (input === openFoodFactsCatalog.deltaIndexUrl) return new Response(index);
+        expect(new URL(String(input)).pathname.endsWith(`/${nextWindow}`)).toBe(true);
+        return new Response(new Uint8Array(product("Updated fixture", initial + 30)));
+      });
+    };
+    expect(await checkNightly()).toMatchObject({
+      status: "unchanged",
+      release: initialRelease,
+      cursor: initial,
+      rows: 1,
+      sourceLastModified: new Date(initial * 1_000).toISOString(),
+      activationConfirmedAt: null,
+    });
+    expect(latestStateWrite).toBeNull();
+
+    index = `${firstWindow}\n${nextWindow}`;
+    rejectUpdate = true;
+    await expect(checkNightly()).rejects.toThrow("PreconditionFailed");
+    expect(objects.get(activeKey)).toEqual(initialState);
+    expect(latestStateWrite).toBeNull();
+
+    rejectUpdate = false;
+    const published = await checkNightly();
+    const state = JSON.parse(objects.get(activeKey)?.toString("utf8") ?? "");
+    expect(published).toMatchObject({
+      status: "published",
+      release: state.active,
+      artifactSha256: state.releases[state.active],
+      cursor: next,
+      rows: 1,
+      sourceLastModified: new Date(next * 1_000).toISOString(),
+    });
+    expect(published.release).not.toBe(initialRelease);
+    expect(published.sourceRelease).toContain(String(next));
+    expect(latestStateWrite).not.toBeNull();
+    expect(Date.parse(published.activationConfirmedAt ?? "")).toBeGreaterThanOrEqual(
+      latestStateWrite ?? Number.NaN,
+    );
+    expect(Date.parse(published.activationConfirmedAt ?? "")).toBeLessThanOrEqual(Date.now());
+
+    latestStateWrite = null;
+    expect(await checkNightly()).toEqual({
+      ...published,
+      status: "unchanged",
+      activationConfirmedAt: null,
+    });
+    expect(latestStateWrite).toBeNull();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 20_000);
