@@ -34,7 +34,7 @@ export interface SyncRelease {
   readonly writableKinds: readonly string[];
 }
 
-/** Local candidate. No released client or server depends on this definition. */
+/** Release 0.1, frozen in packages/contract/frozen/0.1. It has not shipped yet. */
 export const syncCandidate: SyncRelease = Object.freeze({
   release: "0.1",
   features: Object.freeze([writeFeature]),
