@@ -9,6 +9,7 @@ import {
   readSyncBlocker,
   reviewItemPage,
   reviewQuantityFormatter,
+  type SavedMealReviewSide,
   type syncBlockerNotice,
   type WeighInReviewSide,
 } from "./sync-blockers";
@@ -53,6 +54,7 @@ const copy = {
       unknownWeight: "Cooked weight unknown",
       ingredients: "Ingredients",
     },
+    savedMealUnavailable: "Saved meal contents unavailable",
     items: {
       previousPage: "Previous items",
       nextPage: "Next items",
@@ -114,6 +116,7 @@ const copy = {
       unknownWeight: "Gewicht nach dem Kochen unbekannt",
       ingredients: "Zutaten",
     },
+    savedMealUnavailable: "Gespeicherte Mahlzeit nicht verfügbar",
     items: {
       previousPage: "Vorherige Einträge",
       nextPage: "Nächste Einträge",
@@ -252,6 +255,23 @@ export function SyncBlockerScreen({
                   key={`${generation}-${position}-account`}
                   title={words.weighIn.account}
                   side={issue.recipe.account}
+                  locale={locale}
+                  language={language}
+                />
+              </>
+            ) : issue.savedMeal ? (
+              <>
+                <SavedMealSide
+                  key={`${generation}-${position}-phone`}
+                  title={words.weighIn.phone}
+                  side={issue.savedMeal.phone}
+                  locale={locale}
+                  language={language}
+                />
+                <SavedMealSide
+                  key={`${generation}-${position}-account`}
+                  title={words.weighIn.account}
+                  side={issue.savedMeal.account}
                   locale={locale}
                   language={language}
                 />
@@ -454,6 +474,42 @@ function RecipeSide({
         locale={locale}
         language={language}
       />
+    </View>
+  );
+}
+
+function SavedMealSide({
+  title,
+  side,
+  locale,
+  language,
+}: {
+  title: string;
+  side: SavedMealReviewSide;
+  locale: string;
+  language: Language;
+}) {
+  const words = copy[language];
+  return (
+    <View>
+      <Text accessibilityRole="header" style={styles.title}>
+        {title}
+      </Text>
+      {side.state === "live" ? (
+        <>
+          <Text style={styles.body}>{side.template.name}</Text>
+          <CapturedItems
+            title={title}
+            entries={side.template.items}
+            locale={locale}
+            language={language}
+          />
+        </>
+      ) : (
+        <Text style={styles.meta}>
+          {side.state === "unavailable" ? words.savedMealUnavailable : words.weighIn[side.state]}
+        </Text>
+      )}
     </View>
   );
 }
