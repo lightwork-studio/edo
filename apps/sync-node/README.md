@@ -49,7 +49,8 @@ Use a closed, standalone copy stored in a private directory.
 pnpm --silent --filter @edo/sync-node verify-snapshot /path/to/snapshot.sqlite
 ```
 
-The command checks the current sync schema, SQLite integrity, account revisions and
-meal item ownership. An account revision must be reachable by pull, and every ownership
-claim must point to a live meal containing that item. The command opens the snapshot read-only
-and prints a status or a diagnostic for the failed check.
+The command checks the current sync schema, SQLite integrity, account revisions, meal item
+ownership and terminal receipts. An account revision must be reachable by pull, and every
+ownership claim must point to a live meal containing that item. Receipt bodies must name
+their stored submission ID and contain an outcome the store can persist. The command opens
+the snapshot read-only and prints a status or a diagnostic for the failed check.

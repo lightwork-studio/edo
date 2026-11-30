@@ -1,6 +1,14 @@
-import { type DailyNutritionTarget, manualNutritionTarget, type WeighIn } from "@edo/core";
+import {
+  type DailyNutritionTarget,
+  type KnownNutrientTotal,
+  manualNutritionTarget,
+  type Nutrients,
+  sumKnownNutrient,
+  sumNutrition,
+  type WeighIn,
+} from "@edo/core";
 import { inCurrentDiary } from "./migrations.ts";
-import { diaryId, readDay, readInstant } from "./snapshot.ts";
+import { decodeCapturedNutrients, diaryId, readDay, readInstant } from "./snapshot.ts";
 import type { DiarySqliteConnection, SqlRow } from "./sqlite.ts";
 
 export interface NutritionTargetRecord {
@@ -16,9 +24,23 @@ export interface DiaryProgressStore {
   /** Replace the current local reading by ID. Delayed writes need a revision check first. */
   saveWeighIn(entry: WeighIn): void;
   listWeighIns(from: string, through: string): WeighIn[];
+  /** Captured nutrient totals for logged days in an inclusive local date range. */
+  listDailyNutrition(
+    from: string,
+    through: string,
+  ): { day: string; nutrition: Nutrients | null; fiber: KnownNutrientTotal | null }[];
   /** Save a new revision. An exact retry preserves the existing save order. */
   saveNutritionTarget(entry: NutritionTargetRecord): void;
   nutritionTargetAt(day: string): NutritionTargetRecord | null;
+}
+
+function finiteTotal<T>(calculate: () => T): T | null {
+  try {
+    return calculate();
+  } catch (error) {
+    if (error instanceof RangeError) return null;
+    throw error;
+  }
 }
 
 function positive(value: unknown, field: string): number {
@@ -157,6 +179,35 @@ export function diaryProgress(db: DiarySqliteConnection): DiaryProgressStore {
           )
           .map(readWeighIn),
       );
+    },
+    listDailyNutrition(from, through) {
+      const first = readDay(from);
+      const last = readDay(through);
+      if (first > last) throw new RangeError("The nutrition range ends before it starts");
+      return inCurrentDiary(db, "BEGIN", () => {
+        const rows = db.all(
+          `SELECT meal.local_day, item.snapshot -> '$.nutrients' AS nutrients
+           FROM main.diary_meals AS meal
+           JOIN main.diary_items AS item ON item.meal_id = meal.id
+           WHERE meal.local_day BETWEEN ? AND ?
+           ORDER BY meal.local_day, meal.occurred_at, meal.id, item.position`,
+          first,
+          last,
+        );
+        const byDay = new Map<string, Nutrients[]>();
+        for (const row of rows) {
+          const day = readDay(row.local_day);
+          const item = decodeCapturedNutrients(row.nutrients);
+          const values = byDay.get(day);
+          if (values) values.push(item);
+          else byDay.set(day, [item]);
+        }
+        return Array.from(byDay, ([day, values]) => ({
+          day,
+          nutrition: finiteTotal(() => sumNutrition(values)),
+          fiber: finiteTotal(() => sumKnownNutrient(values, "fiberG")),
+        }));
+      });
     },
     saveNutritionTarget(entry) {
       const record = readNutritionTarget({
