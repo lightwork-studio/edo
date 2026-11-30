@@ -1,16 +1,24 @@
-import { chmod, mkdir, mkdtemp, rename, rm, rmdir } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { chmod, lstat, mkdir, mkdtemp, open, realpath, rename, rm } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import { InvalidSyncSnapshot } from "./sync-store.ts";
 import { verifySyncSnapshot } from "./verify-snapshot.ts";
 
+async function syncPath(path: string): Promise<void> {
+  await using file = await open(path, "r");
+  await file.sync();
+}
+
 export async function createSyncBackup(source: string, destination: string): Promise<void> {
-  const target = resolve(destination);
-  const staging = await mkdtemp(join(dirname(target), ".edo-sync-backup-"));
+  const livePath = await realpath(source);
+  const parent = await realpath(dirname(destination));
+  const target = join(parent, basename(destination));
+  const staging = await mkdtemp(join(parent, ".edo-sync-backup-"));
+  let published = false;
   try {
     const snapshot = join(staging, "snapshot.sqlite");
     {
-      using live = new DatabaseSync(resolve(source), { readOnly: true });
+      using live = new DatabaseSync(livePath, { readOnly: true });
       live.exec("PRAGMA query_only = ON; PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 1000");
       await backup(live, snapshot);
     }
@@ -19,19 +27,28 @@ export async function createSyncBackup(source: string, destination: string): Pro
       copy.exec("PRAGMA journal_mode = DELETE");
     }
     await chmod(snapshot, 0o600);
+    const verified = await lstat(snapshot, { bigint: true });
     await verifySyncSnapshot(snapshot);
+    await syncPath(snapshot);
+    await syncPath(staging);
 
-    // Reserving a directory lets concurrent calls fail without replacing a backup.
+    // Rename the directory so a nonempty reservation or a symlink cannot redirect the snapshot.
     await mkdir(target, { mode: 0o700 });
-    try {
-      await rename(snapshot, join(target, "snapshot.sqlite"));
-    } catch (error) {
-      // Remove the reservation only if it is still empty.
-      await rmdir(target).catch(() => undefined);
-      throw error;
+    const current = await lstat(snapshot, { bigint: true });
+    if (
+      current.dev !== verified.dev ||
+      current.ino !== verified.ino ||
+      current.size !== verified.size ||
+      current.mtimeNs !== verified.mtimeNs ||
+      current.ctimeNs !== verified.ctimeNs
+    ) {
+      throw new InvalidSyncSnapshot("The staged sync backup changed before publication");
     }
+    await rename(staging, target);
+    published = true;
+    await syncPath(parent);
   } finally {
-    await rm(staging, { recursive: true, force: true });
+    if (!published) await rm(staging, { recursive: true, force: true });
   }
 }
 

@@ -1,13 +1,33 @@
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  rmdir,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { backup, DatabaseSync } from "node:sqlite";
 import { decodeSubmission, negotiateHello, type Submission, syncScope } from "@edo/contract";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createSyncBackup } from "../src/create-backup.ts";
 import { applyRecordContent } from "../src/record-projection.ts";
 import { openSyncStore, type SyncStore } from "../src/sync-store.ts";
 import { verifySyncSnapshot } from "../src/verify-snapshot.ts";
+
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof import("node:fs/promises")>();
+  return { ...fs, mkdir: vi.fn(fs.mkdir) };
+});
+
+vi.mock("node:sqlite", async (original) => {
+  const sqlite = await original<typeof import("node:sqlite")>();
+  return { ...sqlite, backup: vi.fn(sqlite.backup) };
+});
 
 let directory: string;
 
@@ -16,6 +36,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.clearAllMocks();
   await rm(directory, { recursive: true, force: true });
 });
 
@@ -41,25 +62,33 @@ function push(store: SyncStore, submission: Submission) {
   });
 }
 
-test("exports a verified standalone backup while the WAL source stays writable", async () => {
+test.each(["DELETE", "WAL"])("exports a consistent backup during a real %s write", async (mode) => {
   const live = join(directory, "live.sqlite");
   const target = join(directory, "saved");
   const filename = join(target, "snapshot.sqlite");
   using writer = openSyncStore(live, { applyContent: applyRecordContent });
   {
     using connection = new DatabaseSync(live);
-    connection.exec("PRAGMA journal_mode = WAL");
+    connection.exec(`PRAGMA journal_mode = ${mode}`);
   }
   writer.createAccount("account", "lineage");
   const first = weighIn("first", "submit-first");
   const firstReceipt = push(writer, first);
 
-  const saving = createSyncBackup(live, target);
-  await new Promise<void>((done) => setImmediate(done));
-  expect(push(writer, weighIn("during", "submit-during")).results).toMatchObject([
-    { status: "accepted", revision: 2 },
-  ]);
-  await saving;
+  const realBackup = (await vi.importActual<typeof import("node:sqlite")>("node:sqlite")).backup;
+  let during: ReturnType<typeof push> | undefined;
+  vi.mocked(backup).mockImplementationOnce((source, destination) =>
+    realBackup(source, destination, {
+      rate: 1,
+      progress({ remainingPages }) {
+        if (remainingPages > 0 && !during) {
+          during = push(writer, weighIn("during", "submit-during"));
+        }
+      },
+    }),
+  );
+  await createSyncBackup(live, target);
+  expect(during?.results).toMatchObject([{ status: "accepted", revision: 2 }]);
   expect(push(writer, weighIn("after", "submit-after")).results).toMatchObject([
     { status: "accepted", revision: 3 },
   ]);
@@ -77,10 +106,11 @@ test("exports a verified standalone backup while the WAL source stays writable",
     const revision = snapshot
       .prepare("SELECT revision FROM sync_accounts WHERE account_binding = 'account'")
       .get()?.revision;
-    expect([1, 2]).toContain(revision);
-    expect(snapshot.prepare("SELECT record_id FROM sync_records ORDER BY revision").all()).toEqual(
-      revision === 1 ? [{ record_id: "first" }] : [{ record_id: "first" }, { record_id: "during" }],
-    );
+    expect(revision).toBe(2);
+    expect(snapshot.prepare("SELECT record_id FROM sync_records ORDER BY revision").all()).toEqual([
+      { record_id: "first" },
+      { record_id: "during" },
+    ]);
   }
   using reopened = openSyncStore(filename, { applyContent: applyRecordContent });
   expect(reopened.history("account")?.lineage).toBe("lineage");
@@ -124,4 +154,77 @@ test("cleans up a failed copy before reserving the destination", async () => {
     code: "EEXIST",
   });
   expect(await readFile(target, "utf8")).toBe("existing file");
+});
+
+test("follows filesystem paths before resolving a parent traversal", async () => {
+  const logical = join(directory, "logical");
+  const physical = join(directory, "physical");
+  const child = join(physical, "child");
+  await mkdir(logical);
+  await mkdir(child, { recursive: true });
+  const link = join(logical, "current");
+  await symlink(child, link, "dir");
+  for (const [root, lineage] of [
+    [logical, "other"],
+    [physical, "wanted"],
+  ] as const) {
+    using writer = openSyncStore(join(root, "live.sqlite"), { applyContent: applyRecordContent });
+    writer.createAccount("account", lineage);
+  }
+
+  await createSyncBackup(`${link}/../live.sqlite`, `${link}/../saved`);
+  using snapshot = openSyncStore(join(physical, "saved", "snapshot.sqlite"), {
+    applyContent: applyRecordContent,
+  });
+  expect(snapshot.history("account")?.lineage).toBe("wanted");
+  expect(await readdir(logical)).toEqual(["current", "live.sqlite"]);
+});
+
+test("preserves a previous backup when a symlink replaces the reserved path", async () => {
+  const realMkdir = (await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises"))
+    .mkdir;
+  const live = join(directory, "live.sqlite");
+  const previous = join(directory, "previous");
+  const target = join(directory, "target");
+  using writer = openSyncStore(live, { applyContent: applyRecordContent });
+  writer.createAccount("account", "current");
+  const oldLive = join(directory, "old.sqlite");
+  {
+    using oldWriter = openSyncStore(oldLive, { applyContent: applyRecordContent });
+    oldWriter.createAccount("account", "previous");
+  }
+  await createSyncBackup(oldLive, previous);
+  const snapshot = join(previous, "snapshot.sqlite");
+  const before = await readFile(snapshot);
+
+  vi.mocked(mkdir).mockImplementationOnce(async () => {
+    await realMkdir(target);
+    await rmdir(target);
+    await symlink(previous, target, "dir");
+  });
+  await expect(createSyncBackup(live, target)).rejects.toThrow();
+  expect((await readFile(snapshot)).equals(before)).toBe(true);
+  await verifySyncSnapshot(snapshot);
+});
+
+test("refuses to publish a replacement for the staged file after verification", async () => {
+  const realMkdir = (await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises"))
+    .mkdir;
+  const live = join(directory, "live.sqlite");
+  const target = join(directory, "target");
+  using writer = openSyncStore(live, { applyContent: applyRecordContent });
+  writer.createAccount("account", "lineage");
+  vi.mocked(mkdir).mockImplementationOnce(async () => {
+    await realMkdir(target);
+    const name = (await readdir(directory)).find((entry) => entry.startsWith(".edo-sync-backup-"));
+    if (!name) throw new Error("Backup staging directory was missing");
+    const snapshot = join(directory, name, "snapshot.sqlite");
+    await rm(snapshot);
+    await writeFile(snapshot, "unverified replacement");
+  });
+
+  await expect(createSyncBackup(live, target)).rejects.toThrow(
+    "The staged sync backup changed before publication",
+  );
+  expect(await readdir(target)).toEqual([]);
 });
