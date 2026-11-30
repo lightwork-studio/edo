@@ -40,6 +40,7 @@ export interface MyFoodsStore {
   listRecipes(ids?: readonly string[]): Recipe[];
   listRecipeNames(): SavedFoodName[];
   saveMealTemplate(template: SavedMealTemplate): void;
+  hasMealTemplates(): boolean;
   listMealTemplates(): SavedMealTemplate[];
   setFavorite(id: FoodId, enabled: boolean): void;
   listFavorites(): FoodId[];
@@ -262,6 +263,10 @@ export function myFoods(db: DiarySqliteConnection): MyFoodsStore {
       const template = readTemplate(value);
       saveRecord(db, "diary_meal_templates", template.id, template);
     },
+    hasMealTemplates: () =>
+      inCurrentDiary(db, "BEGIN", () =>
+        Boolean(db.get("SELECT 1 AS present FROM diary_meal_templates LIMIT 1")),
+      ),
     listMealTemplates: () => inCurrentDiary(db, "BEGIN", () => templates(db)),
     setFavorite(value, enabled) {
       const { provider, sourceId } = readFavoriteId(value);

@@ -45,8 +45,16 @@
       ],
       ["expo-asset", { "assets": ["./assets/fonts/inter_license.json"] }]
     ],
+    "locales": {
+      "de": {
+        "ios": {
+          "NSCameraUsageDescription": "Edo verwendet die Kamera, um Barcodes auf Lebensmitteln zu scannen."
+        }
+      }
+    },
     "ios": {
-      "bundleIdentifier": "studio.lightwork.edo"
+      "bundleIdentifier": "studio.lightwork.edo",
+      "infoPlist": { "CFBundleAllowMixedLocalizations": true }
     },
     "android": {
       "package": "studio.lightwork.edo",
