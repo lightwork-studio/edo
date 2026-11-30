@@ -16,6 +16,7 @@ import { DatabaseSync } from "node:sqlite";
 import {
   type AuthenticatedHistory,
   decodePullResponse,
+  decodeSubmissionResult,
   favoriteRecordId,
   type JsonObject,
   maxSyncEnvelopeBytes,
@@ -152,6 +153,198 @@ test("verifies a real standalone snapshot with scoped item IDs, gaps and a newes
   }
   await expect(verifySyncSnapshot(path)).resolves.toBeUndefined();
 });
+
+test.each([
+  ["retryable", { status: "retryable", submissionId: "first", reason: "temporarily-unavailable" }],
+  [
+    "reused ID",
+    { status: "rejected", submissionId: "first", code: "submission-reused", message: "Fixture" },
+  ],
+  [
+    "compacted conflict",
+    {
+      status: "conflict",
+      submissionId: "first",
+      reason: "stale",
+      current: { kind: "meal", id: "lunch", state: "unavailable", revision: 1 },
+    },
+  ],
+  ["mismatched ID", { status: "accepted", submissionId: "other", revision: 1 }],
+])("rejects a wire-valid %s as a standalone snapshot receipt", async (_name, outcome) => {
+  writeSnapshotFixture(filename);
+  expect(decodeSubmissionResult(outcome)).toEqual(outcome);
+  {
+    using db = new DatabaseSync(filename);
+    const update = db.prepare(
+      "UPDATE sync_receipts SET result = ? WHERE account_binding = 'alpha' AND submission_id = 'first'",
+    );
+    expect(update.run(JSON.stringify(outcome)).changes).toBe(1);
+    expect(db.prepare("PRAGMA integrity_check(1)").get()?.integrity_check).toBe("ok");
+    expect(db.prepare("PRAGMA foreign_key_check").get()).toBeUndefined();
+  }
+
+  const before = readFileSync(filename);
+  await expect(verifySyncSnapshot(filename)).rejects.toThrow(
+    /^A stored sync receipt has an invalid terminal outcome$/,
+  );
+  expect(readFileSync(filename)).toEqual(before);
+  expect(readdirSync(directory)).toEqual(["account-sync.sqlite"]);
+});
+
+test("rejects invalid UTF-8 in a stored receipt without reading a substituted character", async () => {
+  writeSnapshotFixture(filename);
+  const raw = Buffer.concat([
+    Buffer.from('{"status":"rejected","submissionId":"first","code":"invalid-content","message":"'),
+    Buffer.from([0xff]),
+    Buffer.from('"}'),
+  ]);
+  {
+    using db = new DatabaseSync(filename);
+    expect(
+      db
+        .prepare(
+          "UPDATE sync_receipts SET result = CAST(? AS TEXT) WHERE account_binding = 'alpha' AND submission_id = 'first'",
+        )
+        .run(raw).changes,
+    ).toBe(1);
+    expect(db.prepare("PRAGMA integrity_check(1)").get()?.integrity_check).toBe("ok");
+  }
+  const before = readFileSync(filename);
+  await expect(verifySyncSnapshot(filename)).rejects.toThrow(
+    /^A stored sync receipt has an invalid terminal outcome$/,
+  );
+  expect(readFileSync(filename)).toEqual(before);
+});
+
+test("rejects a stale reason substituted for a stored deleted conflict", async () => {
+  writeSnapshotFixture(filename);
+  {
+    using store = openSyncStore(filename);
+    const session = sessionFor(store.history("alpha"));
+    expect(
+      push(store, session, put("dinner", "deleted-conflict", 2, mealContent("new-item"))).results,
+    ).toMatchObject([
+      { status: "conflict", reason: "deleted", current: { state: "deleted", revision: 3 } },
+    ]);
+    expect(
+      push(store, session, put("absent", "missing-base", 2, mealContent("new-item"))).results,
+    ).toMatchObject([{ status: "conflict", reason: "stale", current: null }]);
+  }
+  await expect(verifySyncSnapshot(filename)).resolves.toBeUndefined();
+  {
+    using db = new DatabaseSync(filename);
+    expect(
+      db
+        .prepare(`
+        UPDATE sync_receipts SET result = json_set(result, '$.reason', 'stale')
+        WHERE account_binding = 'alpha' AND submission_id = 'deleted-conflict'`)
+        .run().changes,
+    ).toBe(1);
+    expect(db.prepare("PRAGMA integrity_check(1)").get()?.integrity_check).toBe("ok");
+  }
+  const before = readFileSync(filename);
+  await expect(verifySyncSnapshot(filename)).rejects.toThrow(
+    /^A stored sync receipt has an invalid terminal outcome$/,
+  );
+  expect(readFileSync(filename)).toEqual(before);
+});
+
+test("rejects an oversized persisted receipt even when its JSON decodes", async () => {
+  writeSnapshotFixture(filename);
+  const outcome = { status: "accepted", submissionId: "first", revision: 1 };
+  const largeJson = JSON.stringify(outcome) + " ".repeat(maxSyncEnvelopeBytes);
+  expect(decodeSubmissionResult(JSON.parse(largeJson))).toEqual(outcome);
+  {
+    using db = new DatabaseSync(filename);
+    db.prepare(
+      "UPDATE sync_receipts SET result = ? WHERE account_binding = 'alpha' AND submission_id = 'first'",
+    ).run(largeJson);
+  }
+  const before = readFileSync(filename);
+  await expect(verifySyncSnapshot(filename)).rejects.toThrow(
+    /^A stored sync receipt has an invalid terminal outcome$/,
+  );
+  expect(readFileSync(filename)).toEqual(before);
+});
+
+test("charges a UTF-16 receipt by decoded UTF-8 bytes as well as stored bytes", async () => {
+  writeFileSync(filename, "", { mode: 0o600, flag: "wx" });
+  {
+    using db = new DatabaseSync(filename);
+    db.exec("PRAGMA encoding = 'UTF-16be'; CREATE TABLE marker (value); DROP TABLE marker;");
+  }
+  writeSnapshotFixture(filename);
+  const outcome = {
+    status: "conflict",
+    submissionId: "first",
+    reason: "exists",
+    current: {
+      kind: "meal",
+      id: "lunch",
+      revision: 1,
+      state: "live",
+      content: { note: "漢".repeat(360_000) },
+    },
+  };
+  const json = JSON.stringify(outcome);
+  expect(Buffer.byteLength(json)).toBeGreaterThan(maxSyncEnvelopeBytes);
+  expect(Buffer.byteLength(json, "utf16le")).toBeLessThan(2 * maxSyncEnvelopeBytes);
+  {
+    using db = new DatabaseSync(filename);
+    db.prepare(
+      "UPDATE sync_receipts SET result = ? WHERE account_binding = 'alpha' AND submission_id = 'first'",
+    ).run(json);
+  }
+  await expect(verifySyncSnapshot(filename)).rejects.toThrow(
+    /^A stored sync receipt has an invalid terminal outcome$/,
+  );
+}, 20_000);
+
+test.each(["UTF-16le", "UTF-16be"])(
+  "keeps a full historical conflict receipt in a %s snapshot after deletion",
+  async (encoding) => {
+    writeFileSync(filename, "", { mode: 0o600, flag: "wx" });
+    {
+      using db = new DatabaseSync(filename);
+      db.exec(`PRAGMA encoding = '${encoding}'; CREATE TABLE marker (value); DROP TABLE marker;`);
+    }
+    const conflictId = "\u0001".repeat(1024);
+    {
+      using store = openSyncStore(filename);
+      const session = sessionFor(store.createAccount("alpha", "history-alpha"));
+      const content = { ...mealContent("captured-item"), note: "x".repeat(1_033_900) };
+      expect(push(store, session, put("meal", "first", null, content)).results).toMatchObject([
+        { status: "accepted", revision: 1 },
+      ]);
+      expect(push(store, session, put("meal", conflictId, null, {})).results).toMatchObject([
+        { status: "conflict", reason: "exists", current: { revision: 1 } },
+      ]);
+      expect(push(store, session, remove("meal", "delete", 1)).results).toMatchObject([
+        { status: "accepted", revision: 2 },
+      ]);
+    }
+    {
+      using db = new DatabaseSync(filename);
+      const receipt = db
+        .prepare(
+          "SELECT result, octet_length(result) AS bytes FROM sync_receipts WHERE submission_id = ?",
+        )
+        .get(conflictId);
+      if (typeof receipt?.bytes !== "number" || typeof receipt.result !== "string") {
+        throw new Error("Expected the historical conflict");
+      }
+      expect(receipt.bytes).toBeGreaterThan(maxSyncEnvelopeBytes);
+      expect(Buffer.byteLength(receipt.result)).toBeLessThanOrEqual(maxSyncEnvelopeBytes);
+      db.exec(`
+        UPDATE sync_accounts SET restored_lineage = lineage, restored_revision = revision,
+          lineage = 'restored-history' WHERE account_binding = 'alpha'`);
+    }
+    const before = readFileSync(filename);
+    await expect(verifySyncSnapshot(filename)).resolves.toBeUndefined();
+    expect(readFileSync(filename)).toEqual(before);
+  },
+  20_000,
+);
 
 test.each([
   [
@@ -728,6 +921,54 @@ test("requires a record projector before creating sync storage", () => {
   expect(() => openValidatedSyncStore(filename, {} as SyncStoreOptions)).toThrow(
     /needs record validation/,
   );
+});
+
+test("replays creation and deletion receipts after a second writer tombstones the meal", () => {
+  const account = "alpha";
+  const mealId = "snack";
+  const create = put(mealId, "new-snack", null, capturedMeal(mealId, "Pear"));
+  const deletion = remove(mealId, "remove-snack", 1);
+  const options = { applyContent: applyRecordContent };
+
+  {
+    using first = openSyncStore(filename, options);
+    using second = openSyncStore(filename, options);
+    const owner = sessionFor(first.createAccount(account, "history-alpha"));
+    expect(push(first, owner, create).results).toEqual([
+      { status: "accepted", submissionId: "new-snack", revision: 1 },
+    ]);
+    const otherDevice = sessionFor(second.history(account));
+    expect(push(second, otherDevice, deletion).results).toEqual([
+      { status: "accepted", submissionId: "remove-snack", revision: 2 },
+    ]);
+  }
+
+  using reopened = openSyncStore(filename, options);
+  const owner = sessionFor(reopened.history(account));
+  expect(push(reopened, owner, create).results).toEqual([
+    { status: "accepted", submissionId: "new-snack", revision: 1 },
+  ]);
+  expect(
+    push(reopened, owner, put(mealId, "new-snack", null, capturedMeal(mealId, "Apple"))).results,
+  ).toMatchObject([{ status: "rejected", code: "submission-reused" }]);
+  expect(
+    push(reopened, owner, put(mealId, "stale-edit", 1, capturedMeal(mealId, "Banana"))).results,
+  ).toMatchObject([
+    { status: "conflict", reason: "deleted", current: { state: "deleted", revision: 2 } },
+  ]);
+  expect(push(reopened, owner, remove(mealId, "remove-snack", 2)).results).toMatchObject([
+    { status: "rejected", code: "submission-reused" },
+  ]);
+  expect(push(reopened, owner, deletion).results).toEqual([
+    { status: "accepted", submissionId: "remove-snack", revision: 2 },
+  ]);
+  expect(reopened.history(account)?.revision).toBe(2);
+  expect(reopened.readMeal(account, mealId)).toBeNull();
+  expect(pull(reopened, owner, 1)).toMatchObject({
+    cursor: 2,
+    hasMore: false,
+    changes: [{ kind: "meal", id: mealId, state: "deleted", revision: 2 }],
+  });
 });
 
 test("rejects impossible base revisions for missing records before processing a batch", () => {
@@ -1949,7 +2190,7 @@ test("reads a supported UTF-16 store even when the captured text uses more physi
     revision: 2,
     next: null,
   });
-  expect(readFileSync(filename)).toEqual(before);
+  expect(readFileSync(filename).equals(before)).toBe(true);
 });
 
 test("refuses a current record when an incompatible store coerces its account binding", () => {

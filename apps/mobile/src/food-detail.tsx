@@ -7,7 +7,7 @@ import {
   type Portion,
   roundNutritionForDisplay,
 } from "@edo/core";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   Keyboard,
   Platform,
@@ -20,6 +20,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { SourceLink } from "./catalog-source-link";
 import {
   defaultFoodPortion,
   foodDetailActionLabel,
@@ -27,7 +28,9 @@ import {
   nutritionTargetProgress,
   readAmount,
 } from "./diary-view";
+import { describeFiber, fiberIntake, fiberProgress } from "./fiber";
 import { targetAmountStatus, targetOverflow } from "./food-detail-impact";
+import { foodPortionShortcuts } from "./food-portion-shortcuts";
 import type { Strings } from "./strings";
 import {
   colors,
@@ -43,6 +46,7 @@ import {
   styles,
   TargetRing,
 } from "./ui";
+import { usdaReleaseInfo } from "./usda-fallback";
 
 const reference = {
   "per-100-g": "per100g",
@@ -69,6 +73,7 @@ export function FoodDetail({
   date,
   food,
   day,
+  fiberGoal = null,
   originalItem,
   favorite,
   repeatBarcode,
@@ -80,6 +85,7 @@ export function FoodDetail({
   date: string;
   food: Food;
   day?: { items: readonly Nutrients[]; index: number; target: DailyNutritionTarget };
+  fiberGoal?: number | null;
   originalItem?: DiaryItem;
   favorite?: { selected: boolean; toggle: () => void } | { retry: () => void };
   repeatBarcode?: boolean;
@@ -116,13 +122,23 @@ export function FoodDetail({
   const energyBalance =
     dailyDisplay?.kcal == null || goals?.kcal == null ? null : goals.kcal - dailyDisplay.kcal;
   const values = [{ label: "energy", nutrient: "kcal", color: colors.accent } as const, ...macros];
+  const fiberBefore = day ? fiberIntake(day.items) : null;
+  const fiberAfter =
+    proposed && day && fiberBefore
+      ? fiberIntake([...day.items.slice(0, day.index), proposed, ...day.items.slice(day.index)])
+      : null;
+  const ringValues =
+    fiberGoal === null
+      ? values
+      : [...values, { label: "fibre", nutrient: "fiberG", color: colors.fibre } as const];
   const base = roundNutritionForDisplay(food.nutrition.nutrients);
   const source = {
     bls: t.bls,
     "open-food-facts": t.openFoodFactsCredit,
     local: t.myFoods,
-    usda: null,
+    usda: t.usdaFallback,
   }[food.id.provider];
+  const usdaRelease = food.id.provider === "usda" ? usdaReleaseInfo(food.release) : undefined;
   const noPackagedNutrition =
     food.id.provider === "open-food-facts" &&
     Object.values(food.nutrition.nutrients).every((value) => value === null);
@@ -133,7 +149,11 @@ export function FoodDetail({
   const measuredAmount =
     measured &&
     new Intl.NumberFormat(locale, { maximumSignificantDigits: 4 }).format(measured.amount);
-  const sideBySide = !compact && units.length > 1;
+  const sideBySide = width >= 390 && fontScale <= 1.1 && units.length === 2;
+  const shortcuts = useMemo(
+    () => foodPortionShortcuts(food.nutrition, unit, locale, t),
+    [food.nutrition, unit, locale, t],
+  );
   const portion = amount !== null && preview ? { amount, unit } : null;
   const submitLabel = foodDetailActionLabel(
     portion,
@@ -223,6 +243,12 @@ export function FoodDetail({
               )}
             </View>
           )}
+          {usdaRelease && (
+            <SourceLink
+              uri={usdaRelease.url}
+              title={`${usdaRelease.dataset} · ${usdaRelease.release} · ${usdaRelease.license}`}
+            />
+          )}
         </View>
         <View style={styles.card}>
           <View style={sideBySide ? local.amountControls : local.stackedAmount}>
@@ -273,19 +299,18 @@ export function FoodDetail({
               </View>
             )}
           </View>
-          {unit !== "portion" && (
+          {shortcuts.length > 0 && (
             <View style={local.presets}>
-              {[50, 100, 150, 250].map((preset) => (
+              {shortcuts.map(({ amount: preset, input, label, spoken }) => (
                 <Pressable
                   key={preset}
+                  accessibilityLabel={spoken}
                   accessibilityRole="button"
                   accessibilityState={{ selected: amount === preset }}
-                  onPress={() => change(String(preset))}
+                  onPress={() => change(input)}
                   style={[local.preset, amount === preset && local.selected]}
                 >
-                  <Text style={amount === preset ? styles.actionText : styles.body}>
-                    {preset} {unitLabel}
-                  </Text>
+                  <Text style={amount === preset ? styles.actionText : styles.body}>{label}</Text>
                 </Pressable>
               ))}
             </View>
@@ -312,23 +337,51 @@ export function FoodDetail({
               )}
             </View>
             <View style={local.rings}>
-              {values.map(({ label, nutrient, color }) => {
+              {ringValues.map(({ label, nutrient, color }) => {
                 const value = preview[nutrient];
                 const isKcal = nutrient === "kcal";
+                const isFiber = nutrient === "fiberG";
                 const unit = isKcal ? "kcal" : "g";
-                const beforeValue = beforeDisplay?.[nutrient] ?? null;
-                const afterValue = dailyDisplay?.[nutrient] ?? null;
-                const goal = goals?.[nutrient] ?? null;
+                const fiberAfterText =
+                  isFiber && fiberGoal !== null && daily
+                    ? describeFiber(fiberAfter, fiberGoal, locale, t)
+                    : null;
+                const beforeValue = isFiber
+                  ? fiberBefore && fiberGoal !== null
+                    ? fiberProgress(fiberBefore, fiberGoal).grams
+                    : null
+                  : (beforeDisplay?.[nutrient] ?? null);
+                const afterValue = isFiber
+                  ? fiberAfter && fiberGoal !== null
+                    ? fiberProgress(fiberAfter, fiberGoal).grams
+                    : null
+                  : (dailyDisplay?.[nutrient] ?? null);
+                const goal = isFiber ? fiberGoal : (goals?.[nutrient] ?? null);
                 const prior = nutritionTargetProgress(beforeValue, goal);
                 const after = nutritionTargetProgress(afterValue, goal);
-                const overflow = targetOverflow(beforeValue, afterValue, goal);
-                const balance = targetAmountStatus(afterValue, goal, unit, locale, t);
+                const overflow = isFiber
+                  ? undefined
+                  : targetOverflow(beforeValue, afterValue, goal);
+                const balance = isFiber
+                  ? fiberAfterText?.balance
+                    ? {
+                        over: false,
+                        text: fiberAfterText.balance,
+                        spoken: fiberAfterText.spokenBalance,
+                      }
+                    : null
+                  : targetAmountStatus(afterValue, goal, unit, locale, t);
+                const lowerBound = isFiber && (fiberAfter?.unknown ?? 0) > 0 ? "≥" : "";
                 const comparison =
                   daily && goal !== null
-                    ? `${afterValue === null ? t.unavailable : displayNumber(afterValue, locale, isKcal ? 0 : 1)} / ${displayNumber(goal, locale, isKcal ? 0 : 1)}${isKcal ? "" : " g"}`
+                    ? `${afterValue === null ? t.unavailable : `${lowerBound}${displayNumber(afterValue, locale, isKcal ? 0 : 1)}`} / ${displayNumber(goal, locale, isKcal ? 0 : 1)}${isKcal ? "" : " g"}`
                     : null;
-                const describe = (amount: number | null | undefined) =>
-                  amount == null ? t.unavailable : nutrientValue(amount, locale, unit);
+                const describe = (amount: number | null | undefined, atLeast = false) =>
+                  amount == null
+                    ? t.unavailable
+                    : atLeast
+                      ? t.fibreAtLeast(nutrientValue(amount, locale, unit))
+                      : nutrientValue(amount, locale, unit);
                 const numeric = (
                   <Text
                     style={[
@@ -355,12 +408,12 @@ export function FoodDetail({
                       comparison
                         ? `${t.dayImpactValue(
                             t[label],
-                            describe(beforeValue),
+                            describe(beforeValue, isFiber && (fiberBefore?.unknown ?? 0) > 0),
                             describe(value),
-                            describe(afterValue),
+                            describe(afterValue, isFiber && (fiberAfter?.unknown ?? 0) > 0),
                             describe(goal),
                             originalItem !== undefined,
-                          )}${balance ? ` ${balance.text}.` : ""}`
+                          )}${balance ? ` ${"spoken" in balance ? balance.spoken : balance.text}.` : ""}`
                         : `${t[label]}, ${describe(value)}`
                     }
                     style={[local.metric, compact && local.metricCompact]}
@@ -504,9 +557,10 @@ const local = StyleSheet.create({
     color: colors.text,
     fontSize: 28,
     fontVariant: ["tabular-nums"],
+    paddingHorizontal: 0,
     paddingVertical: 8,
   },
-  amountColumn: { flexGrow: 1, flexBasis: "38%" },
+  amountColumn: { flexGrow: 1, flexBasis: "48%" },
   measure: { ...fontFace("700") },
   units: {
     minWidth: 0,
@@ -517,7 +571,7 @@ const local = StyleSheet.create({
     padding: 4,
     backgroundColor: colors.field,
   },
-  unitsColumn: { flexGrow: 1.5, flexBasis: "50%" },
+  unitsColumn: { flexGrow: 1, flexBasis: "48%" },
   unit: {
     flex: 1,
     minWidth: 44,
