@@ -177,10 +177,15 @@ filters = scroll_area(350, "Alle")
 filter_left, filter_top, filter_right, filter_bottom = bounds(filters)
 assert filter_right - filter_left > 400 and filter_bottom <= 700, filters.attrib["bounds"]
 filter_y = str((filter_top + filter_bottom) // 2)
-left = str(filter_left + 24)
-right = str(filter_right - 24)
-for _ in range(2):
-    adb("shell", "input", "swipe", right, filter_y, left, filter_y, "320")
+width = filter_right - filter_left
+left = str(filter_left + round(width * 0.45))
+right = str(filter_left + round(width * 0.82))
+for _ in range(7):
+    try:
+        find("Rezepte", timeout=2)
+        break
+    except AssertionError:
+        adb("shell", "input", "swipe", right, filter_y, left, filter_y, "460")
 find("Rezepte")
 assert ime_visible(), "Horizontal filter gestures should keep the keyboard open."
 tap("Rezepte")
@@ -189,9 +194,10 @@ assert ime_visible(), "Selecting a scope should keep the keyboard open."
 find("apfelkorn", widget="android.widget.EditText")
 
 # Use the visible area above Gboard, rather than the unoccluded accessibility frame.
-results = scroll_area(filter_bottom)
+results = find("", resource="edo-add-food-results")
 result_left, result_top, result_right, result_bottom = bounds(results)
 visible_bottom = min(result_bottom, keyboard_top())
+assert result_top >= filter_bottom - 2, (results.attrib["bounds"], filters.attrib["bounds"])
 assert visible_bottom - result_top >= 54, (results.attrib["bounds"], filters.attrib["bounds"])
 capture("german-320dp-200-filter-strip-and-visible-results")
 middle = str((result_left + result_right) // 2)
@@ -223,7 +229,8 @@ print(f"German 320dp/200 percent kept {visible_bottom - result_top} visible resu
 tap("apfelkorn", widget="android.widget.EditText")
 assert ime_visible(), "Expected Gboard to reopen on the existing query."
 filter_bottom = bounds(scroll_area(350, "Alle"))[3]
-list_left, list_top, list_right, list_bottom = bounds(scroll_area(filter_bottom))
+list_left, list_top, list_right, list_bottom = bounds(find("", resource="edo-add-food-results"))
+assert list_top >= filter_bottom - 2
 uncovered_bottom = min(list_bottom, keyboard_top())
 assert uncovered_bottom - list_top >= 54
 food_label = "Apfelkorn, BLS 4.0,"
