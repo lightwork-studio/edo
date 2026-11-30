@@ -16,13 +16,13 @@ import { barcodeRows, readProduct } from "../../packages/off-import/src/catalog-
 import { validateCatalogSnapshot } from "../../packages/off-import/src/catalog-snapshot.ts";
 import { refreshOpenFoodFactsDeltas } from "../../packages/off-import/src/delta.ts";
 import { compatibleOpenFoodFactsManifest } from "../../packages/off-import/src/publish.ts";
+import { inspectOffSource } from "./off-source-status.ts";
 import {
   type CatalogState,
   checksum,
   maxBlsArtifactBytes,
   maxBlsManifestBytes,
   maxManifestBytes,
-  maxOffSourceAgeMilliseconds,
   maxStateBytes,
   readCatalogState,
 } from "./state.ts";
@@ -282,41 +282,51 @@ export async function publishCatalogToR2(
   return releaseHash;
 }
 
+export async function refreshPublishedOpenFoodFacts(r2: R2, scratch: string, fetcher = fetch) {
+  const current = await downloadActive(r2, off, scratch);
+  if (!current) throw new Error("Seed Open Food Facts in R2 before enabling refresh");
+  const localRoot = join(scratch, "catalogs");
+  const base = join(localRoot, off);
+  await Promise.all(
+    ["artifacts", "releases"].map((dir) => mkdir(join(base, dir), { recursive: true })),
+  );
+  const artifactKey = `artifacts/${current.manifest.artifact.sha256}.sqlite`;
+  const releaseKey = `releases/${current.hash}.json`;
+  await Promise.all(
+    [artifactKey, releaseKey].map((key) => r2("get-object", `${off}/${key}`, join(base, key))),
+  );
+  await writeFile(join(base, "active.json"), current.raw);
+
+  const result = await refreshOpenFoodFactsDeltas(localRoot, { fetcher });
+  const source = inspectOffSource(result.manifest, Date.now());
+  if (source.status !== "fresh") {
+    throw new Error(`Open Food Facts catalog source cannot be published: ${source.status}`);
+  }
+  let release = current.hash;
+  let activationConfirmedAt: string | null = null;
+  if (result.status === "published") {
+    release = await publishCatalogToR2(r2, localRoot, off, current, scratch);
+    activationConfirmedAt = new Date().toISOString();
+  }
+  return {
+    status: result.status,
+    release,
+    cursor: result.cursor,
+    rows: source.acceptedRows,
+    sourceRelease: source.release,
+    sourceLastModified: source.sourceLastModified,
+    artifactSha256: source.artifactSha256,
+    activationConfirmedAt,
+  };
+}
+
 async function run() {
   const r2 = profile(process.env.EDO_R2_ACCOUNT_ID);
   const scratch = await mkdtemp(join(tmpdir(), "edo-r2-"));
   try {
     const [mode, provider, root, expected, reviewedArtifact, ...extra] = process.argv.slice(2);
     if (mode === "nightly" && provider === undefined) {
-      const current = await downloadActive(r2, off, scratch);
-      if (!current) throw new Error("Seed Open Food Facts in R2 before enabling refresh");
-      const localRoot = join(scratch, "catalogs");
-      const base = join(localRoot, off);
-      await Promise.all(
-        ["artifacts", "releases"].map((dir) => mkdir(join(base, dir), { recursive: true })),
-      );
-      const artifactKey = `artifacts/${current.manifest.artifact.sha256}.sqlite`;
-      const releaseKey = `releases/${current.hash}.json`;
-      await Promise.all(
-        [artifactKey, releaseKey].map((key) => r2("get-object", `${off}/${key}`, join(base, key))),
-      );
-      await writeFile(join(base, "active.json"), current.raw);
-      const result = await refreshOpenFoodFactsDeltas(localRoot);
-      const time = Date.parse(result.manifest.source.lastModified ?? "");
-      if (!(Date.now() - time < maxOffSourceAgeMilliseconds))
-        throw new Error("Open Food Facts catalog source is more than 72 hours old");
-      const release =
-        result.status === "published"
-          ? await publishCatalogToR2(r2, localRoot, off, current, scratch)
-          : current.hash;
-      console.log(
-        JSON.stringify({
-          status: result.status,
-          release,
-          cursor: result.cursor,
-          rows: result.manifest.counts.accepted,
-        }),
-      );
+      console.log(JSON.stringify(await refreshPublishedOpenFoodFacts(r2, scratch)));
     } else if (
       mode === "publish" &&
       (provider === "bls" || provider === off) &&
