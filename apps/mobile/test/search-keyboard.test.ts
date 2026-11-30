@@ -103,6 +103,11 @@ function find(
   }
 }
 
+function composedStyle(style: unknown): object {
+  if (Array.isArray(style)) return Object.assign({}, ...style.map(composedStyle));
+  return style && typeof style === "object" ? style : {};
+}
+
 const recipes: readonly Food[] = [
   {
     id: { provider: "local", sourceId: "recipe:apfelkuchen" },
@@ -115,6 +120,8 @@ const recipes: readonly Food[] = [
     },
   },
 ];
+const onQuery = vi.fn();
+const onScopeChange = vi.fn();
 
 function renderSearch() {
   component.nextState = 0;
@@ -126,7 +133,7 @@ function renderSearch() {
     subtitle: "",
     catalog: null,
     query: "Apfel",
-    onQuery: vi.fn(),
+    onQuery,
     scope: "recipes",
     recentFoods: [],
     personalFoods: [],
@@ -134,7 +141,7 @@ function renderSearch() {
     personalFoodError: false,
     recipeError: false,
     onPersonalFoodRetry: vi.fn(),
-    onScopeChange: vi.fn(),
+    onScopeChange,
     onRecentRetry: vi.fn(),
     packagedCache: null,
     onBarcode: vi.fn(),
@@ -154,9 +161,9 @@ function expectSearchControls(screen: ReactNode, compact: boolean, dismissMode: 
   const horizontal = find(screen, (node) => node.props.horizontal === true);
   if (compact) {
     expect(horizontal?.props.keyboardShouldPersistTaps).toBe("handled");
-    expect(horizontal?.props.style).toMatchObject({ flexShrink: 0 });
+    expect(composedStyle(horizontal?.props.style)).toMatchObject({ flexGrow: 0, flexShrink: 0 });
     const scopes = find(horizontal, (node) => node.props.accessibilityRole === "tablist");
-    expect(scopes?.props.style).toContainEqual({ flexWrap: "nowrap" });
+    expect(composedStyle(scopes?.props.style)).toMatchObject({ flexWrap: "nowrap" });
     const sources = find(
       horizontal,
       (node) =>
@@ -168,7 +175,7 @@ function expectSearchControls(screen: ReactNode, compact: boolean, dismissMode: 
           ),
         ),
     );
-    expect(sources?.props.style).toContainEqual({ flexWrap: "nowrap" });
+    expect(composedStyle(sources?.props.style)).toMatchObject({ flexWrap: "nowrap" });
     expect(find(horizontal, isRecipeResults)).toBeUndefined();
   } else {
     expect(horizontal).toBeUndefined();
@@ -219,16 +226,22 @@ test("updates controls when the keyboard opens and closes after mounting", () =>
   device.fontScale = 2;
   device.keyboardVisible = false;
   component.state.length = 0;
+  onQuery.mockClear();
+  onScopeChange.mockClear();
   expectSearchControls(renderSearch(), false, "none");
-  const cleanup = component.effects[0]?.();
+  const cleanups = component.effects.map((effect) => effect());
   try {
     expect(device.keyboardListeners.size).toBe(2);
+    device.keyboardVisible = true;
     device.keyboardListeners.get("keyboardDidShow")?.();
     expectSearchControls(renderSearch(), true, "none");
+    device.keyboardVisible = false;
     device.keyboardListeners.get("keyboardDidHide")?.();
     expectSearchControls(renderSearch(), false, "none");
   } finally {
-    cleanup?.();
+    for (const cleanup of cleanups) cleanup?.();
   }
+  expect(onQuery).not.toHaveBeenCalled();
+  expect(onScopeChange).not.toHaveBeenCalled();
   expect(device.keyboardListeners.size).toBe(0);
 });
