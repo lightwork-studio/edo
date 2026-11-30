@@ -58,7 +58,8 @@ the snapshot read-only and prints a status or a diagnostic for the failed check.
 ## Create a sync backup
 
 On a Linux sync host, choose a new directory under a private backup location on the local
-filesystem. The server can continue accepting writes while SQLite copies its database.
+filesystem. Pass the server's database path so SQLite finds its live journal. The server
+can continue accepting writes while SQLite copies its database.
 
 ```sh
 pnpm --silent --filter @edo/sync-node create-backup /path/to/live.sqlite /private/backups/edo-01

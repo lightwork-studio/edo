@@ -1,4 +1,5 @@
 import {
+  link,
   mkdir,
   mkdtemp,
   readdir,
@@ -70,6 +71,7 @@ test.each(["DELETE", "WAL"])("exports a consistent backup during a real %s write
   {
     using connection = new DatabaseSync(live);
     connection.exec(`PRAGMA journal_mode = ${mode}`);
+    expect(connection.prepare("PRAGMA journal_mode").get()?.journal_mode).toBe(mode.toLowerCase());
   }
   writer.createAccount("account", "lineage");
   const first = weighIn("first", "submit-first");
@@ -178,6 +180,47 @@ test("follows filesystem paths before resolving a parent traversal", async () =>
   });
   expect(snapshot.history("account")?.lineage).toBe("wanted");
   expect(await readdir(logical)).toEqual(["current", "live.sqlite"]);
+});
+
+test("rejects a hard link that would hide committed WAL data", async () => {
+  const live = join(directory, "live.sqlite");
+  const alias = join(directory, "alias.sqlite");
+  const target = join(directory, "saved");
+  using writer = openSyncStore(live, { applyContent: applyRecordContent });
+  writer.createAccount("first", "first-lineage");
+  {
+    using connection = new DatabaseSync(live);
+    connection.exec("PRAGMA journal_mode = WAL");
+  }
+  writer.createAccount("second", "second-lineage");
+  await link(live, alias);
+
+  await expect(createSyncBackup(alias, target)).rejects.toThrow(
+    "Use the regular sync database file with a single link",
+  );
+  await expect(stat(target)).rejects.toMatchObject({ code: "ENOENT" });
+  await rm(alias);
+  await createSyncBackup(live, target);
+  using snapshot = openSyncStore(join(target, "snapshot.sqlite"), {
+    applyContent: applyRecordContent,
+  });
+  expect(snapshot.history("second")?.lineage).toBe("second-lineage");
+});
+
+test("keeps SQLite's live sidecar names available for the running store", async () => {
+  const live = join(directory, "live.sqlite");
+  using writer = openSyncStore(live, { applyContent: applyRecordContent });
+  writer.createAccount("account", "lineage");
+  for (const suffix of ["-journal", "-wal", "-shm"]) {
+    const target = live + suffix;
+    await expect(createSyncBackup(live, target)).rejects.toThrow(
+      "Choose a backup directory outside the live database sidecar paths",
+    );
+    await expect(stat(target)).rejects.toMatchObject({ code: "ENOENT" });
+  }
+  expect(push(writer, weighIn("after", "submit-after")).results).toMatchObject([
+    { status: "accepted", revision: 1 },
+  ]);
 });
 
 test("preserves a previous backup when a symlink replaces the reserved path", async () => {

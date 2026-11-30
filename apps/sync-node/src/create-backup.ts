@@ -11,8 +11,17 @@ async function syncPath(path: string): Promise<void> {
 
 export async function createSyncBackup(source: string, destination: string): Promise<void> {
   const livePath = await realpath(source);
+  const selected = await lstat(livePath, { bigint: true });
+  if (!selected.isFile() || selected.nlink !== 1n) {
+    throw new InvalidSyncSnapshot("Use the regular sync database file with a single link");
+  }
   const parent = await realpath(dirname(destination));
   const target = join(parent, basename(destination));
+  if (["-journal", "-wal", "-shm"].some((suffix) => target === livePath + suffix)) {
+    throw new InvalidSyncSnapshot(
+      "Choose a backup directory outside the live database sidecar paths",
+    );
+  }
   const staging = await mkdtemp(join(parent, ".edo-sync-backup-"));
   let published = false;
   try {
@@ -21,6 +30,10 @@ export async function createSyncBackup(source: string, destination: string): Pro
       using live = new DatabaseSync(livePath, { readOnly: true });
       live.exec("PRAGMA query_only = ON; PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 1000");
       await backup(live, snapshot);
+    }
+    const live = await lstat(livePath, { bigint: true });
+    if (live.dev !== selected.dev || live.ino !== selected.ino || live.nlink !== 1n) {
+      throw new InvalidSyncSnapshot("The live sync database path changed during the backup");
     }
     {
       using copy = new DatabaseSync(snapshot);
