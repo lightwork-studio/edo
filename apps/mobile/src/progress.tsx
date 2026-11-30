@@ -623,9 +623,14 @@ function MacroReading({
       accessibilityLabel={description}
       style={row ? local.macroRow : [local.day, styles.stretch]}
     >
-      <TargetRing size={ringSize} color={color} fraction={fraction}>
+      <TargetRing
+        size={ringSize}
+        color={color}
+        fraction={fraction}
+        fitContentInsideRim={ringSize >= 100}
+      >
         <Text
-          style={[styles.body, styles.numbers, { color }]}
+          style={[styles.body, styles.numbers, local.centered, { color }]}
           numberOfLines={1}
           adjustsFontSizeToFit
         >

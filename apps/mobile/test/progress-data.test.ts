@@ -35,6 +35,11 @@ it("keeps fitting macro columns and scales stacked readings inside the safe area
   expect(progressMacroLayout({ ...regular, fontScale: 1.2, fiberEnabled: false }).stacked).toBe(
     false,
   );
+  expect(progressMacroLayout({ ...regular, width: 375, fontScale: 1.353 })).toMatchObject({
+    stacked: false,
+    separateFiber: true,
+    ringSize: 82,
+  });
   expect(progressMacroLayout({ ...regular, horizontalInset: 88 }).stacked).toBe(true);
   expect(
     progressMacroLayout({ ...regular, width: 320, fontScale: 2, locale: "de-DE" }),

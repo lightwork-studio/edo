@@ -19,8 +19,9 @@ export function progressMacroLayout({
 }) {
   const contentWidth = width - horizontalInset - cardPadding;
   const scale = Math.max(1, fontScale);
-  // German labels and target units need more room than the English Inter text.
-  const labelWidth = Math.ceil((locale.toLowerCase().startsWith("de") ? 106 : 78) * scale);
+  const german = locale.toLowerCase().startsWith("de");
+  // Keep the English column minimum at standard type. German copy needs more room as it scales.
+  const labelWidth = Math.ceil(german ? 106 * scale : Math.max(78, 72 * scale));
   const columns = Math.floor((contentWidth + columnGap) / (labelWidth + columnGap));
   return {
     labelWidth,
