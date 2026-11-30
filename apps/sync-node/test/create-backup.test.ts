@@ -162,6 +162,7 @@ test.each(["UTF-8", "UTF-16be"] as const)(
   async (encoding) => {
     const source = join(directory, "live.sqlite");
     const target = join(directory, "saved");
+    await writeFile(source, "", { flag: "wx", mode: 0o600 });
     {
       using db = new DatabaseSync(source);
       db.exec(`PRAGMA encoding = '${encoding}'; CREATE TABLE marker (value); DROP TABLE marker;`);
