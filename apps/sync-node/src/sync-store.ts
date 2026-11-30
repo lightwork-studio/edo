@@ -351,6 +351,10 @@ function databaseTextDecoder(db: DatabaseSync): TextDecoder {
   return new TextDecoder(encoding, { fatal: true, ignoreBOM: true });
 }
 
+function maxStoredEnvelopeBytes(decoder: TextDecoder): number {
+  return maxSyncEnvelopeBytes * (decoder.encoding === "utf-8" ? 1 : 2);
+}
+
 function requireStoredText(decoder: TextDecoder, value: unknown, bytes: unknown) {
   if (value === null && bytes === null) return;
   try {
@@ -384,7 +388,7 @@ function isTerminalReceiptOutcome(result: SubmissionResult): boolean {
 }
 
 function verifySnapshotReceipts(db: DatabaseSync, decoder: TextDecoder): void {
-  const maxStoredBytes = maxSyncEnvelopeBytes * (decoder.encoding === "utf-8" ? 1 : 2);
+  const maxStoredBytes = maxStoredEnvelopeBytes(decoder);
   const receipts = db.prepare(`
     SELECT
       CASE WHEN octet_length(submission_id) <= ? THEN CAST(submission_id AS BLOB) END AS id_bytes,
@@ -435,6 +439,14 @@ export function assertSyncSnapshotConsistency(db: DatabaseSync): void {
       ) {
         throw new InvalidSyncSnapshot("Unexpected sync snapshot schema");
       }
+      const decoder = databaseTextDecoder(db);
+      // Check the stored length in SQLite before retrieving content as text and bytes.
+      const oversizedRecord = db.prepare(
+        "SELECT 1 FROM main.sync_records WHERE octet_length(content) > ? LIMIT 1",
+      );
+      if (oversizedRecord.get(maxStoredEnvelopeBytes(decoder))) {
+        throw new InvalidSyncSnapshot("A stored record exceeds the pull page limit");
+      }
       if (
         db.prepare("PRAGMA main.integrity_check(1)").get()?.integrity_check !== "ok" ||
         db.prepare("PRAGMA main.foreign_key_check").get()
@@ -442,7 +454,6 @@ export function assertSyncSnapshotConsistency(db: DatabaseSync): void {
         throw new InvalidSyncSnapshot("SQLite integrity verification failed");
       }
 
-      const decoder = databaseTextDecoder(db);
       const accounts = db.prepare(`
         SELECT account.*,
           CAST(account_binding AS BLOB) AS account_bytes,
@@ -708,7 +719,7 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
       WHERE account_binding = ? AND kind = ? AND record_id = ?
     `);
     const textDecoder = databaseTextDecoder(db);
-    const maxStoredReadBytes = maxSyncEnvelopeBytes * (textDecoder.encoding === "utf-8" ? 1 : 2);
+    const maxStoredReadBytes = maxStoredEnvelopeBytes(textDecoder);
     const currentPrivateRecord = db.prepare(`
       WITH matches AS (
         SELECT record.revision, record.kind, record.record_id, record.content,
