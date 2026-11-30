@@ -13,8 +13,9 @@ import {
   roundEnergyKcal,
 } from "@edo/core";
 import { openDiary } from "@edo/storage";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import {
+  currentDayEntryTime,
   describeNutritionGoal,
   diaryDayLimit,
   entryTime,
@@ -32,8 +33,15 @@ import {
   totalNutrition,
 } from "../src/diary-view";
 import { foodKey, resolveFavoriteFoods } from "../src/favorite-foods";
+import {
+  type FoodSearchScope,
+  libraryFoodSource,
+  readSavedFoodSearchNames,
+  searchSavedFoods,
+} from "../src/food-library";
 import { editQuickKcal, isQuickKcalItem, quickKcalFood, quickKcalPortion } from "../src/quick-kcal";
 import { appLocale, strings } from "../src/strings";
+import { usdaAfterConfirmedMiss } from "../src/usda-fallback";
 
 test("uses the same goal balance in the expanded and pinned day summaries", () => {
   expect(nutritionBalance(960, 800)).toEqual({ amount: 160, remaining: -160 });
@@ -75,6 +83,15 @@ test("captures primary Foods logging at selection and preserves an existing hist
     utcOffsetMinutes: -after.getTimezoneOffset() || 0,
   });
   expect(foodLibraryEntryTime(historical, false, after)).toEqual(historical);
+});
+
+test("captures the live date for a Today shortcut and ignores a stale screen after midnight", () => {
+  const before = new Date(2026, 10, 28, 23, 59);
+  const after = new Date(2026, 10, 29, 0, 1);
+  const opened = currentDayEntryTime("2026-11-28", before);
+  expect(opened).toEqual(entryTime(null, before));
+  expect(currentDayEntryTime("2026-11-28", after)).toBeNull();
+  expect(currentDayEntryTime("2026-11-29", after)).toEqual(entryTime(null, after));
 });
 
 test("keeps goal progress bounded and formats the original ratio without double rounding", () => {
@@ -146,6 +163,60 @@ function diaryConnection(db: DatabaseSync) {
     },
   });
 }
+
+test("filters saved custom foods and recipes independently and retries a failed collection", async () => {
+  using db = new DatabaseSync(":memory:");
+  const diary = await diaryConnection(db);
+  const apple: Food = {
+    id: { provider: "local", sourceId: "apple-yogurt" },
+    name: "Äpfel mit Joghurt",
+    release: null,
+    preparation: "prepared",
+    nutrition: {
+      basis: "per-100-g",
+      nutrients: { kcal: 60, proteinG: 4, availableCarbohydratesG: 8, fatG: 1, fiberG: 1 },
+    },
+  };
+  diary.saveCustomFood(apple);
+  diary.saveRecipe({
+    id: "apple-bowl",
+    name: "Äpfel Bowl",
+    servings: 2,
+    ingredients: [createDiaryItem("ingredient", apple, { amount: 200, unit: "g" })],
+  });
+  const reopened = await diaryConnection(db);
+  const search = (scope: FoodSearchScope, query: string) => {
+    const names = readSavedFoodSearchNames(reopened, scope, query.trim() !== "");
+    return searchSavedFoods(reopened, names, query, "de-DE");
+  };
+
+  const all = search("all", "apfel");
+  expect(all.foods).toEqual([apple]);
+  expect(
+    all.recipes.map(({ id, name, nutrition }) => [id.sourceId, name, nutrition.nutrients.kcal]),
+  ).toEqual([["recipe:apple-bowl", "Äpfel Bowl", 60]]);
+  expect(search("custom", " ").foods).toEqual([apple]);
+  expect(search("custom", "apfel").recipes).toEqual([]);
+  expect(search("recipes", "apfel").recipes).toEqual(all.recipes);
+  expect(search("recipes", "apfel").foods).toEqual([]);
+  expect(search("recipes", "birne").recipes).toEqual([]);
+  expect(search("recent", "apfel").foods).toEqual([]);
+  expect(search("all", " ").recipes).toEqual([]);
+  expect([...all.foods, ...all.recipes].map((food) => libraryFoodSource(food, strings.de))).toEqual(
+    ["Meine Lebensmittel", "Rezept"],
+  );
+
+  vi.spyOn(reopened, "listRecipeNames").mockImplementationOnce(() => {
+    throw new Error("Recipe read was interrupted");
+  });
+  expect(search("all", "apfel")).toEqual({
+    foods: [apple],
+    recipes: [],
+    customError: false,
+    recipeError: true,
+  });
+  expect(search("all", "apfel")).toEqual(all);
+});
 
 test("keeps a quick calorie entry on its captured diary day with unreported macros", async () => {
   using db = new DatabaseSync(":memory:");
@@ -366,6 +437,30 @@ test("distinguishes lookup failures from a missing favorite in an available cata
   expect(resolved.failedProviders).toEqual(new Set(["open-food-facts"]));
 });
 
+test("resolves a saved USDA favorite without any primary catalog connection", async () => {
+  const [selected] = usdaAfterConfirmedMiss("tomatillo roh", "de", {
+    bls: [],
+    packaged: [],
+    personal: [],
+  });
+  if (!selected) throw new Error("Expected the USDA pilot label to resolve.");
+  const unknown = { provider: "usda", sourceId: "constructor" } as const;
+  using db = new DatabaseSync(":memory:");
+  const diary = await diaryConnection(db);
+  diary.setFavorite(selected.id, true);
+  diary.setFavorite(unknown, true);
+  const resolved = await resolveFavoriteFoods({
+    ids: diary.listFavorites(),
+    localFoods: [],
+    catalog: null,
+    cache: null,
+    language: "en",
+    accessedAt: 1,
+  });
+  expect(resolved.byId.get(foodKey(selected.id))).toEqual(selected);
+  expect(resolved.byId.has(foodKey(unknown))).toBe(false);
+});
+
 test("keeps a saved day reachable when the device calendar moves back a week boundary", async () => {
   using database = new DatabaseSync(":memory:");
   const diary = await diaryConnection(database);
@@ -503,6 +598,49 @@ test("accepts English and German decimal portions and rejects invalid quantities
   expect(readAmount(String(Number.MAX_SAFE_INTEGER + 1))).toBeNull();
   for (const invalid of ["", "0", "-5", "Infinity", "1,2,3", "100 g"]) {
     expect(readAmount(invalid)).toBeNull();
+  }
+});
+
+test("logs an attributed USDA fallback portion offline and reopens its captured nutrients", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "edo-usda-diary-"));
+  const filename = join(directory, "diary.db");
+  const primary = { bls: [], packaged: [], personal: [] };
+  const selected = usdaAfterConfirmedMiss("TOMATILLO ROH", "de", primary)[0];
+  const cooked = usdaAfterConfirmedMiss("bison ground cooked", "en", primary)[0];
+  if (!selected || !cooked) throw new Error("The checked raw and cooked USDA rows are required.");
+  const capture = entryTime(null, new Date(2026, 10, 29, 12));
+  try {
+    {
+      using db = new DatabaseSync(filename);
+      const diary = await diaryConnection(db);
+      saveFood(
+        diary,
+        { kind: "add", ...capture, mealId: "usda-meal", food: selected },
+        { amount: 125, unit: "g" },
+        () => "usda-item",
+      );
+      saveFood(
+        diary,
+        { kind: "add", ...capture, mealId: "usda-cooked-meal", food: cooked },
+        { amount: 100, unit: "g" },
+        () => "usda-cooked-item",
+      );
+    }
+    using db = new DatabaseSync(filename);
+    const reopened = await diaryConnection(db);
+    const item = reopened.getMeal("usda-meal")?.items[0];
+    expect(item?.food).toEqual(selected);
+    expect(item?.food.id).toEqual({ provider: "usda", sourceId: "168566" });
+    expect(item?.food.release).toBe("2018-04");
+    expect(item?.food.preparation).toBe("raw");
+    expect(item?.portion).toEqual({ amount: 125, unit: "g" });
+    expect(item?.nutrients).toMatchObject({ kcal: 40, availableCarbohydratesG: null });
+    expect(reopened.getMeal("usda-cooked-meal")?.items[0]?.food).toMatchObject({
+      id: { provider: "usda", sourceId: "174422" },
+      preparation: "cooked",
+    });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
   }
 });
 

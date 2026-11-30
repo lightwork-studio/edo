@@ -30,7 +30,20 @@ The preview retains the FDC ID, original NDB number and source publication date.
 joins nutrient units and derivation codes from the release's supporting tables.
 The shared nutrient mapping keeps available carbohydrate unset in both previews.
 
-German regional equivalents and app selection remain open. USDA publishes the data
-under [CC0 1.0](https://fdc.nal.usda.gov/api-guide/). See the
-[USDA data documentation](https://fdc.nal.usda.gov/data-documentation/) for the
-datasets' definitions.
+## Offline search pilot
+
+The mobile app's `usda-fallback-pilot.json` contains 27 selected SR Legacy and
+Foundation Foods records with their FDC IDs, source releases, and release
+checksums. USDA publishes the data under CC0 1.0. [FoodData Central licensing](https://fdc.nal.usda.gov/api-guide/#licensing)
+
+Add Food shows a USDA result after BLS, the packaged-food cache and the personal
+library all return a confirmed miss. Each language has curated aliases. An
+exact alias takes priority. A reordered match must use the same words and map
+to one unambiguous candidate list. The app preserves explicitly raw and cooked
+preparation from the source descriptions. Food details show the source release.
+
+A synthetic evaluation used 60 English and German searches outside the initial
+alias comparison. Of 44 intended fallback searches that missed the primary
+catalogs, exact aliases resolved 10 and the reordered matcher resolved 14.
+All six primary-search controls stayed ahead of fallback. All ten exclusion
+cases returned no USDA result. This sample measures the selected pilot foods.

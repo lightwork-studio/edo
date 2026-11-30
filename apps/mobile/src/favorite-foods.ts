@@ -3,6 +3,7 @@ import type { Food, FoodId } from "@edo/core";
 import type { DiaryStore, PackagedFoodCache } from "@edo/storage";
 import { foodForPackagedProduct, recentPackagedDays } from "./barcode";
 import type { Language } from "./strings";
+import { findPilotUsdaFood } from "./usda-fallback";
 
 export function foodKey(id: FoodId): string {
   return `${id.provider}:${id.sourceId}`;
@@ -67,6 +68,11 @@ export async function resolveFavoriteFoods({
   failedProviders: ReadonlySet<FoodId["provider"]>;
 }> {
   const byId = new Map(localFoods.map((food) => [foodKey(food.id), food]));
+  for (const id of ids) {
+    if (id.provider !== "usda") continue;
+    const food = findPilotUsdaFood(id.sourceId);
+    if (food) byId.set(foodKey(id), food);
+  }
   const fromDiary = new Set<string>();
   const failedProviders = new Set<FoodId["provider"]>();
   let packagedCacheFailed = false;
