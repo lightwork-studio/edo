@@ -280,5 +280,5 @@ else:
     adb("shell", "input", "tap", str((x1 + x2) // 2), str(y))
     print("Dragging from the uncovered result area exposed the actual BLS row for selection.")
 find("Menge (g)", widget="android.widget.EditText")
-find("g eintragen", fragments=True)
+find("100 g · 127 kcal eintragen")
 capture("german-bls-portion-after-keyboard-search")
