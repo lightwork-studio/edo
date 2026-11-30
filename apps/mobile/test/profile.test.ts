@@ -1,4 +1,4 @@
-import { Children, isValidElement, type ReactNode } from "react";
+import { Children, createElement, isValidElement, type ReactNode } from "react";
 import { expect, test, vi } from "vitest";
 import { ProfileScreen } from "../src/profile";
 import { strings } from "../src/strings";
@@ -32,11 +32,13 @@ function findAction(root: ReactNode, label: string): (() => void) | undefined {
 test("offers direct FDDB import only when the file picker is available", () => {
   const importFddb = vi.fn();
   const exportData = vi.fn();
+  const openSyncReview = vi.fn();
   const props = {
     t: strings.en,
     locale: "en-GB",
     target: null,
     fiberGoal: null,
+    syncNotice: null,
     onTargets: vi.fn(),
     onDiaryFiles: exportData,
   };
@@ -45,7 +47,15 @@ test("offers direct FDDB import only when the file picker is available", () => {
   expect(findAction(unsupported, strings.en.fddbImport)).toBeUndefined();
   expect(findAction(unsupported, strings.en.profileExport)).toBe(exportData);
 
-  const supported = ProfileScreen({ ...props, onFddbImport: importFddb });
+  const supported = ProfileScreen({
+    ...props,
+    syncNotice: createElement((_props: ActionProps) => null, {
+      label: "Open sync review",
+      onPress: openSyncReview,
+    }),
+    onFddbImport: importFddb,
+  });
+  expect(findAction(supported, "Open sync review")).toBe(openSyncReview);
   expect(findAction(supported, strings.en.fddbImport)).toBe(importFddb);
   expect(findAction(supported, strings.en.profileExport)).toBe(exportData);
 });

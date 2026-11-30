@@ -45,6 +45,7 @@ export function ProfileScreen({
   locale,
   target,
   fiberGoal,
+  syncNotice,
   onTargets,
   onFddbImport,
   onDiaryFiles,
@@ -53,6 +54,7 @@ export function ProfileScreen({
   locale: string;
   target: DailyNutritionTarget | null;
   fiberGoal: number | null;
+  syncNotice: ReactNode;
   onTargets: () => void;
   onFddbImport?: () => void;
   onDiaryFiles: () => void;
@@ -123,6 +125,7 @@ export function ProfileScreen({
         <Text accessibilityRole="header" style={local.section}>
           {t.profileData}
         </Text>
+        {syncNotice}
         {onFddbImport && (
           <ProfileRow
             label={t.fddbImport}

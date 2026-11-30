@@ -116,11 +116,14 @@ type BarcodeCapture = { state: BarcodeState; fromToday?: true; scanNext?: true }
 type DeviceContext = { today: string; language: Language; locale: string };
 type SettingsParent = "progress" | "profile";
 type ArchiveRoute = { kind: "archive"; returnTo: SettingsParent };
-type Route =
+type SyncReviewParent =
   | { kind: "diary" }
-  | { kind: "sync-blockers"; returnTo: "diary" | "progress" }
   | { kind: "progress" }
   | { kind: "profile" }
+  | ({ kind: "my-foods" } & SearchContext);
+type Route =
+  | SyncReviewParent
+  | { kind: "sync-blockers"; returnTo: SyncReviewParent }
   | { kind: "weigh-in" }
   | { kind: "targets"; returnTo: SettingsParent }
   | { kind: "save-meal-template"; day: string; templateId: string; options: MealTemplateOption[] }
@@ -130,7 +133,6 @@ type Route =
   | ({ kind: "search" } & SearchContext)
   | ({ kind: "quick-kcal"; mealId: string } & SearchContext)
   | ({ kind: "barcode"; openCameraInitially?: true } & SearchContext & BarcodeCapture)
-  | ({ kind: "my-foods" } & SearchContext)
   | ({
       kind: "custom-food";
       current: Food | null;
@@ -246,15 +248,19 @@ function DiaryApp({
   const t = strings[language];
   const { diary } = connection;
   const cachedProducts = packagedCache.value === "error" ? null : packagedCache.value?.cache;
-  const reviewFrom =
-    route.kind === "progress" || route.kind === "weigh-in"
-      ? "progress"
-      : route.kind === "diary"
-        ? "diary"
+  const reviewFrom: SyncReviewParent | null =
+    route.kind === "weigh-in"
+      ? { kind: "progress" }
+      : route.kind === "diary" ||
+          route.kind === "progress" ||
+          route.kind === "profile" ||
+          (route.kind === "my-foods" && route.fromFoodsTab)
+        ? route
         : null;
+  const reviewTab = reviewFrom?.kind;
   const syncNoticeState = useMemo(
-    () => (reviewFrom ? syncBlockerNotice(diary.sync.journal) : "clear"),
-    [diary, reviewFrom],
+    () => (reviewTab ? syncBlockerNotice(diary.sync.journal) : "clear"),
+    [diary, reviewTab],
   );
   const syncNotice =
     reviewFrom && syncNoticeState !== "clear" ? (
@@ -521,7 +527,7 @@ function DiaryApp({
     } else if (route.kind === "fddb-import") {
       setRoute(route.returnTo);
     } else if (route.kind === "sync-blockers") {
-      setRoute({ kind: route.returnTo });
+      setRoute(route.returnTo);
     } else if (route.kind === "targets" || route.kind === "archive") {
       setRoute({ kind: route.returnTo });
     } else if (route.kind === "weigh-in") {
@@ -767,6 +773,7 @@ function DiaryApp({
         locale={locale}
         target={readTarget(diary, today)?.target ?? null}
         fiberGoal={fiberGoal}
+        syncNotice={syncNotice}
         onTargets={() => setRoute({ kind: "targets", returnTo: "profile" })}
         onFddbImport={
           fddbPickerAvailable
@@ -934,6 +941,7 @@ function DiaryApp({
         locale={locale}
         date={date}
         foods={foods}
+        syncNotice={syncNotice}
         browse={browse}
         match={match}
         favorites={
