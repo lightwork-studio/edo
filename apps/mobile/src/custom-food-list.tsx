@@ -10,12 +10,11 @@ import {
   View,
 } from "react-native";
 import { foodKey } from "./favorite-foods";
-import { libraryFoodReference, orderLibraryFoods } from "./food-library";
+import { libraryFoodBasis, libraryFoodReferenceDisplay, orderLibraryFoods } from "./food-library";
 import type { Strings } from "./strings";
 import {
   colors,
   DetailHeader,
-  displayAmount,
   displayNumber,
   fontFace,
   IconButton,
@@ -27,12 +26,6 @@ import {
 
 export type FoodLibrarySection = "custom" | "favorites" | "recipes" | "savedMeals";
 export type FoodLibrarySort = "usage" | "name";
-
-const bases = {
-  "per-100-g": "per100g",
-  "per-100-ml": "per100ml",
-  "per-portion": "perPortion",
-} as const;
 
 function LibraryFoodCard({
   food,
@@ -53,7 +46,7 @@ function LibraryFoodCard({
   onEdit: () => void;
   onFavorite: () => void;
 }) {
-  const { kcal, measure } = libraryFoodReference(food.nutrition);
+  const { kcal, quantity } = libraryFoodReferenceDisplay(food.nutrition, locale, t);
   const count = uses === null ? null : displayNumber(uses, locale);
   return (
     <View style={[styles.card, local.libraryCard]}>
@@ -81,11 +74,7 @@ function LibraryFoodCard({
           <Text style={[styles.body, styles.numbers]}>
             {kcal === null ? t.unavailable : nutrientValue(kcal, locale, "kcal")}
           </Text>
-          <Text style={styles.meta}>
-            {measure
-              ? `${displayAmount(measure.amount, locale)} ${measure.unit}`
-              : t[bases[food.nutrition.basis]]}
-          </Text>
+          <Text style={styles.meta}>{quantity}</Text>
         </View>
       </Pressable>
       <View style={[styles.row, local.libraryActions]}>
@@ -276,7 +265,7 @@ export function CustomFoodList({
               <Text style={styles.title}>{food.name}</Text>
               <Text style={styles.meta}>
                 {nutrientValue(food.nutrition.nutrients.kcal, locale, "kcal")} ·{" "}
-                {t[bases[food.nutrition.basis]]}
+                {libraryFoodBasis(food.nutrition.basis, t)}
               </Text>
             </Pressable>
             <Pressable

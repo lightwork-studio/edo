@@ -16,6 +16,7 @@ import { DatabaseSync } from "node:sqlite";
 import {
   type AuthenticatedHistory,
   decodePullResponse,
+  decodeSubmissionResult,
   favoriteRecordId,
   type JsonObject,
   maxSyncEnvelopeBytes,
@@ -152,6 +153,198 @@ test("verifies a real standalone snapshot with scoped item IDs, gaps and a newes
   }
   await expect(verifySyncSnapshot(path)).resolves.toBeUndefined();
 });
+
+test.each([
+  ["retryable", { status: "retryable", submissionId: "first", reason: "temporarily-unavailable" }],
+  [
+    "reused ID",
+    { status: "rejected", submissionId: "first", code: "submission-reused", message: "Fixture" },
+  ],
+  [
+    "compacted conflict",
+    {
+      status: "conflict",
+      submissionId: "first",
+      reason: "stale",
+      current: { kind: "meal", id: "lunch", state: "unavailable", revision: 1 },
+    },
+  ],
+  ["mismatched ID", { status: "accepted", submissionId: "other", revision: 1 }],
+])("rejects a wire-valid %s as a standalone snapshot receipt", async (_name, outcome) => {
+  writeSnapshotFixture(filename);
+  expect(decodeSubmissionResult(outcome)).toEqual(outcome);
+  {
+    using db = new DatabaseSync(filename);
+    const update = db.prepare(
+      "UPDATE sync_receipts SET result = ? WHERE account_binding = 'alpha' AND submission_id = 'first'",
+    );
+    expect(update.run(JSON.stringify(outcome)).changes).toBe(1);
+    expect(db.prepare("PRAGMA integrity_check(1)").get()?.integrity_check).toBe("ok");
+    expect(db.prepare("PRAGMA foreign_key_check").get()).toBeUndefined();
+  }
+
+  const before = readFileSync(filename);
+  await expect(verifySyncSnapshot(filename)).rejects.toThrow(
+    /^A stored sync receipt has an invalid terminal outcome$/,
+  );
+  expect(readFileSync(filename)).toEqual(before);
+  expect(readdirSync(directory)).toEqual(["account-sync.sqlite"]);
+});
+
+test("rejects invalid UTF-8 in a stored receipt without reading a substituted character", async () => {
+  writeSnapshotFixture(filename);
+  const raw = Buffer.concat([
+    Buffer.from('{"status":"rejected","submissionId":"first","code":"invalid-content","message":"'),
+    Buffer.from([0xff]),
+    Buffer.from('"}'),
+  ]);
+  {
+    using db = new DatabaseSync(filename);
+    expect(
+      db
+        .prepare(
+          "UPDATE sync_receipts SET result = CAST(? AS TEXT) WHERE account_binding = 'alpha' AND submission_id = 'first'",
+        )
+        .run(raw).changes,
+    ).toBe(1);
+    expect(db.prepare("PRAGMA integrity_check(1)").get()?.integrity_check).toBe("ok");
+  }
+  const before = readFileSync(filename);
+  await expect(verifySyncSnapshot(filename)).rejects.toThrow(
+    /^A stored sync receipt has an invalid terminal outcome$/,
+  );
+  expect(readFileSync(filename)).toEqual(before);
+});
+
+test("rejects a stale reason substituted for a stored deleted conflict", async () => {
+  writeSnapshotFixture(filename);
+  {
+    using store = openSyncStore(filename);
+    const session = sessionFor(store.history("alpha"));
+    expect(
+      push(store, session, put("dinner", "deleted-conflict", 2, mealContent("new-item"))).results,
+    ).toMatchObject([
+      { status: "conflict", reason: "deleted", current: { state: "deleted", revision: 3 } },
+    ]);
+    expect(
+      push(store, session, put("absent", "missing-base", 2, mealContent("new-item"))).results,
+    ).toMatchObject([{ status: "conflict", reason: "stale", current: null }]);
+  }
+  await expect(verifySyncSnapshot(filename)).resolves.toBeUndefined();
+  {
+    using db = new DatabaseSync(filename);
+    expect(
+      db
+        .prepare(`
+        UPDATE sync_receipts SET result = json_set(result, '$.reason', 'stale')
+        WHERE account_binding = 'alpha' AND submission_id = 'deleted-conflict'`)
+        .run().changes,
+    ).toBe(1);
+    expect(db.prepare("PRAGMA integrity_check(1)").get()?.integrity_check).toBe("ok");
+  }
+  const before = readFileSync(filename);
+  await expect(verifySyncSnapshot(filename)).rejects.toThrow(
+    /^A stored sync receipt has an invalid terminal outcome$/,
+  );
+  expect(readFileSync(filename)).toEqual(before);
+});
+
+test("rejects an oversized persisted receipt even when its JSON decodes", async () => {
+  writeSnapshotFixture(filename);
+  const outcome = { status: "accepted", submissionId: "first", revision: 1 };
+  const largeJson = JSON.stringify(outcome) + " ".repeat(maxSyncEnvelopeBytes);
+  expect(decodeSubmissionResult(JSON.parse(largeJson))).toEqual(outcome);
+  {
+    using db = new DatabaseSync(filename);
+    db.prepare(
+      "UPDATE sync_receipts SET result = ? WHERE account_binding = 'alpha' AND submission_id = 'first'",
+    ).run(largeJson);
+  }
+  const before = readFileSync(filename);
+  await expect(verifySyncSnapshot(filename)).rejects.toThrow(
+    /^A stored sync receipt has an invalid terminal outcome$/,
+  );
+  expect(readFileSync(filename)).toEqual(before);
+});
+
+test("charges a UTF-16 receipt by decoded UTF-8 bytes as well as stored bytes", async () => {
+  writeFileSync(filename, "", { mode: 0o600, flag: "wx" });
+  {
+    using db = new DatabaseSync(filename);
+    db.exec("PRAGMA encoding = 'UTF-16be'; CREATE TABLE marker (value); DROP TABLE marker;");
+  }
+  writeSnapshotFixture(filename);
+  const outcome = {
+    status: "conflict",
+    submissionId: "first",
+    reason: "exists",
+    current: {
+      kind: "meal",
+      id: "lunch",
+      revision: 1,
+      state: "live",
+      content: { note: "漢".repeat(360_000) },
+    },
+  };
+  const json = JSON.stringify(outcome);
+  expect(Buffer.byteLength(json)).toBeGreaterThan(maxSyncEnvelopeBytes);
+  expect(Buffer.byteLength(json, "utf16le")).toBeLessThan(2 * maxSyncEnvelopeBytes);
+  {
+    using db = new DatabaseSync(filename);
+    db.prepare(
+      "UPDATE sync_receipts SET result = ? WHERE account_binding = 'alpha' AND submission_id = 'first'",
+    ).run(json);
+  }
+  await expect(verifySyncSnapshot(filename)).rejects.toThrow(
+    /^A stored sync receipt has an invalid terminal outcome$/,
+  );
+}, 20_000);
+
+test.each(["UTF-16le", "UTF-16be"])(
+  "keeps a full historical conflict receipt in a %s snapshot after deletion",
+  async (encoding) => {
+    writeFileSync(filename, "", { mode: 0o600, flag: "wx" });
+    {
+      using db = new DatabaseSync(filename);
+      db.exec(`PRAGMA encoding = '${encoding}'; CREATE TABLE marker (value); DROP TABLE marker;`);
+    }
+    const conflictId = "\u0001".repeat(1024);
+    {
+      using store = openSyncStore(filename);
+      const session = sessionFor(store.createAccount("alpha", "history-alpha"));
+      const content = { ...mealContent("captured-item"), note: "x".repeat(1_033_900) };
+      expect(push(store, session, put("meal", "first", null, content)).results).toMatchObject([
+        { status: "accepted", revision: 1 },
+      ]);
+      expect(push(store, session, put("meal", conflictId, null, {})).results).toMatchObject([
+        { status: "conflict", reason: "exists", current: { revision: 1 } },
+      ]);
+      expect(push(store, session, remove("meal", "delete", 1)).results).toMatchObject([
+        { status: "accepted", revision: 2 },
+      ]);
+    }
+    {
+      using db = new DatabaseSync(filename);
+      const receipt = db
+        .prepare(
+          "SELECT result, octet_length(result) AS bytes FROM sync_receipts WHERE submission_id = ?",
+        )
+        .get(conflictId);
+      if (typeof receipt?.bytes !== "number" || typeof receipt.result !== "string") {
+        throw new Error("Expected the historical conflict");
+      }
+      expect(receipt.bytes).toBeGreaterThan(maxSyncEnvelopeBytes);
+      expect(Buffer.byteLength(receipt.result)).toBeLessThanOrEqual(maxSyncEnvelopeBytes);
+      db.exec(`
+        UPDATE sync_accounts SET restored_lineage = lineage, restored_revision = revision,
+          lineage = 'restored-history' WHERE account_binding = 'alpha'`);
+    }
+    const before = readFileSync(filename);
+    await expect(verifySyncSnapshot(filename)).resolves.toBeUndefined();
+    expect(readFileSync(filename)).toEqual(before);
+  },
+  20_000,
+);
 
 test.each([
   [
@@ -730,6 +923,54 @@ test("requires a record projector before creating sync storage", () => {
   );
 });
 
+test("replays creation and deletion receipts after a second writer tombstones the meal", () => {
+  const account = "alpha";
+  const mealId = "snack";
+  const create = put(mealId, "new-snack", null, capturedMeal(mealId, "Pear"));
+  const deletion = remove(mealId, "remove-snack", 1);
+  const options = { applyContent: applyRecordContent };
+
+  {
+    using first = openSyncStore(filename, options);
+    using second = openSyncStore(filename, options);
+    const owner = sessionFor(first.createAccount(account, "history-alpha"));
+    expect(push(first, owner, create).results).toEqual([
+      { status: "accepted", submissionId: "new-snack", revision: 1 },
+    ]);
+    const otherDevice = sessionFor(second.history(account));
+    expect(push(second, otherDevice, deletion).results).toEqual([
+      { status: "accepted", submissionId: "remove-snack", revision: 2 },
+    ]);
+  }
+
+  using reopened = openSyncStore(filename, options);
+  const owner = sessionFor(reopened.history(account));
+  expect(push(reopened, owner, create).results).toEqual([
+    { status: "accepted", submissionId: "new-snack", revision: 1 },
+  ]);
+  expect(
+    push(reopened, owner, put(mealId, "new-snack", null, capturedMeal(mealId, "Apple"))).results,
+  ).toMatchObject([{ status: "rejected", code: "submission-reused" }]);
+  expect(
+    push(reopened, owner, put(mealId, "stale-edit", 1, capturedMeal(mealId, "Banana"))).results,
+  ).toMatchObject([
+    { status: "conflict", reason: "deleted", current: { state: "deleted", revision: 2 } },
+  ]);
+  expect(push(reopened, owner, remove(mealId, "remove-snack", 2)).results).toMatchObject([
+    { status: "rejected", code: "submission-reused" },
+  ]);
+  expect(push(reopened, owner, deletion).results).toEqual([
+    { status: "accepted", submissionId: "remove-snack", revision: 2 },
+  ]);
+  expect(reopened.history(account)?.revision).toBe(2);
+  expect(reopened.readMeal(account, mealId)).toBeNull();
+  expect(pull(reopened, owner, 1)).toMatchObject({
+    cursor: 2,
+    hasMore: false,
+    changes: [{ kind: "meal", id: mealId, state: "deleted", revision: 2 }],
+  });
+});
+
 test("rejects impossible base revisions for missing records before processing a batch", () => {
   using store = openSyncStore(filename);
   const session = sessionFor(store.createAccount("alpha", "history-alpha"));
@@ -1287,6 +1528,132 @@ test("pages only live meals for the captured day and keeps the exact account sco
   expect(readFileSync(filename)).toEqual(before);
 });
 
+test("pages current meals across captured days with a range-specific account revision", () => {
+  using store = openSyncStore(filename);
+  const account = "alpha";
+  const lineage = "shared-lineage";
+  const alpha = sessionFor(store.createAccount(account, lineage));
+  const upper = sessionFor(store.createAccount("ALPHA", lineage));
+  const firstDay = "2026-11-04";
+  const lastDay = "2026-11-07";
+  const outside = Array.from({ length: 38 }, (_, index) => {
+    const id = `outside-${index}`;
+    return put(id, id, null, capturedMealForDay(id, "2026-11-03"));
+  });
+  expect(push(store, alpha, ...outside.slice(0, 33)).results).toHaveLength(33);
+
+  const early = capturedMeal("first-day-meal", "Legacy oats");
+  const first = {
+    ...early,
+    items: early.items.map((item) => ({ ...item, nutrients: { ...item.nutrients, kcal: 0 } })),
+  };
+  const last = capturedMealForDay("last-day-meal", lastDay);
+  const moved = capturedMealForDay("moved", "2026-11-05");
+  const removed = capturedMealForDay("removed", "2026-11-06");
+  expect(
+    push(
+      store,
+      alpha,
+      ...[first, last, moved, removed].map((meal) => put(meal.id, meal.id, null, meal)),
+    ).results,
+  ).toMatchObject([
+    { status: "accepted", revision: 34 },
+    { status: "accepted", revision: 35 },
+    { status: "accepted", revision: 36 },
+    { status: "accepted", revision: 37 },
+  ]);
+  expect(
+    push(
+      store,
+      alpha,
+      put(moved.id, "move-away", 36, capturedMealForDay(moved.id, "2026-11-08")),
+      remove(removed.id, "delete", 37),
+    ).results,
+  ).toMatchObject([
+    { status: "accepted", revision: 38 },
+    { status: "accepted", revision: 39 },
+  ]);
+
+  const other = capturedMeal(first.id, "Other account oats");
+  expect(
+    push(store, upper, ...outside, put(other.id, "upper", null, other)).results.at(-1),
+  ).toEqual({ status: "accepted", revision: 39, submissionId: "upper" });
+  const before = readFileSync(filename);
+  const empty = store.readMealRange(account, firstDay, lastDay);
+  if (!empty?.next) throw new Error("Expected a continuing empty meal range page");
+  const { next } = empty;
+  expect(empty).toEqual({
+    meals: [],
+    revision: 39,
+    next: {
+      accountBinding: account,
+      lineage,
+      revision: 39,
+      afterRevision: 32,
+      range: { firstDay, lastDay },
+    },
+  });
+  expect(store.readMealRange(account, firstDay, lastDay, next)).toEqual({
+    meals: [
+      { ...first, revision: 34 },
+      { ...last, revision: 35 },
+    ],
+    revision: 39,
+    next: null,
+  });
+  const upperPage = store.readMealRange("ALPHA", firstDay, lastDay);
+  expect(upperPage).toEqual({
+    ...empty,
+    next: { ...next, accountBinding: "ALPHA" },
+  });
+  if (!upperPage?.next) throw new Error("Expected the matching cursor for the other account");
+  expect(store.readMealRange("ALPHA", firstDay, lastDay, upperPage.next)).toEqual({
+    meals: [{ ...other, revision: 39 }],
+    revision: 39,
+    next: null,
+  });
+  expect(store.readMealRange("Alpha", firstDay, lastDay)).toBeNull();
+  expect(() => store.readMealRange("ALPHA", firstDay, lastDay, next)).toThrow(
+    /^Stale meal range cursor$/,
+  );
+  expect(() => store.readMealRange(account, firstDay, "2026-11-08", next)).toThrow(
+    /^Stale meal range cursor$/,
+  );
+  expect(() => store.readMealRange(account, lastDay, firstDay)).toThrow(
+    /^Invalid captured meal range$/,
+  );
+  expect(() => store.readMealRange(account, firstDay, "2026-11-31")).toThrow(
+    /^Invalid captured meal range$/,
+  );
+  const weightCursor = store.readWeighInRange(account, firstDay, lastDay)?.next;
+  if (!weightCursor) throw new Error("Expected a weigh-in continuation for the same revisions");
+  expect(() =>
+    store.readMealRange(
+      account,
+      firstDay,
+      lastDay,
+      weightCursor as unknown as NonNullable<Parameters<SyncStore["readMealRange"]>[3]>,
+    ),
+  ).toThrow(/^Stale meal range cursor$/);
+  expect(readFileSync(filename)).toEqual(before);
+
+  expect(
+    push(store, alpha, put("newer", "newer", null, capturedMealForDay("newer", lastDay))).results,
+  ).toMatchObject([{ status: "accepted", revision: 40 }]);
+  expect(() => store.readMealRange(account, firstDay, lastDay, next)).toThrow(
+    /^Stale meal range cursor$/,
+  );
+  const newCursor = store.readMealRange(account, firstDay, lastDay)?.next;
+  if (!newCursor) throw new Error("Expected a continuation at the new revision");
+  using fixture = new DatabaseSync(filename);
+  fixture
+    .prepare("UPDATE sync_accounts SET lineage = ? WHERE account_binding = ?")
+    .run("restored", account);
+  expect(() => store.readMealRange(account, firstDay, lastDay, newCursor)).toThrow(
+    /^Stale meal range cursor$/,
+  );
+});
+
 test("totals captured meal pages at one exact account revision", () => {
   using store = openSyncStore(filename);
   const day = "2026-11-04";
@@ -1399,7 +1766,7 @@ test("daily subtotal pages can reach a captured day beyond a long account histor
   });
 });
 
-test("daily subtotal pages count bytes of records from other captured days before opening them", () => {
+test("meal subtotal and range pages count bytes of other captured days before reading them", () => {
   using store = openSyncStore(filename);
   const day = "2026-11-04";
   const alpha = sessionFor(store.createAccount("alpha", "lineage-alpha"));
@@ -1426,6 +1793,15 @@ test("daily subtotal pages count bytes of records from other captured days befor
     revision: 10,
     mealCount: 0,
     itemCount: 0,
+    next: null,
+  });
+  const range = store.readMealRange("alpha", "2026-11-03", day);
+  if (!range?.next) throw new Error("Expected the meal range to use the same byte budget");
+  expect(range.next.afterRevision).toBe(9);
+  expect(range.meals).toEqual([{ ...included, revision: 1 }]);
+  expect(store.readMealRange("alpha", "2026-11-03", day, range.next)).toEqual({
+    meals: [],
+    revision: 10,
     next: null,
   });
 });
@@ -1814,7 +2190,7 @@ test("reads a supported UTF-16 store even when the captured text uses more physi
     revision: 2,
     next: null,
   });
-  expect(readFileSync(filename)).toEqual(before);
+  expect(readFileSync(filename).equals(before)).toBe(true);
 });
 
 test("refuses a current record when an incompatible store coerces its account binding", () => {

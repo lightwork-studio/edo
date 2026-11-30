@@ -14,7 +14,6 @@ import {
   type DiaryProgressStore,
   type DiaryStore,
   mealFromTemplate,
-  type SavedFoodName,
   type SavedMealTemplate,
 } from "@edo/storage";
 import { fetch } from "expo/fetch";
@@ -27,6 +26,7 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Platform,
+  ScrollView,
   StatusBar,
   View,
 } from "react-native";
@@ -48,8 +48,10 @@ import {
 } from "./src/custom-food-list";
 import { CustomFoodScreen } from "./src/custom-food-screen";
 import { diaryWeekDates } from "./src/diary-calendar";
+import { fddbPickerAvailable } from "./src/diary-file-picker";
 import {
   addDays,
+  currentDayEntryTime,
   diaryDayLimit,
   type EntryTime,
   entryTime,
@@ -63,8 +65,14 @@ import {
 import { FavoriteFoodList } from "./src/favorite-food-list";
 import { foodKey } from "./src/favorite-foods";
 import { FddbImportScreen } from "./src/fddb-import-screen";
+import { loadFiberGoal, saveFiberGoal } from "./src/fiber-preference";
 import { FoodDetail } from "./src/food-detail";
-import { matchLibraryName } from "./src/food-library";
+import {
+  type FoodSearchScope,
+  matchLibraryName,
+  readSavedFoodSearchNames,
+  searchSavedFoods,
+} from "./src/food-library";
 import { type HomeTab, HomeTabs } from "./src/home-tabs";
 import { openLocalCatalog } from "./src/local-catalog";
 import { openLocalDiary } from "./src/local-diary";
@@ -75,14 +83,16 @@ import { ProgressScreen } from "./src/progress";
 import { type ProgressRange, recentWeightEnd, weightWindowStart } from "./src/progress-data";
 import { editQuickKcal, isQuickKcalItem, quickKcalFood, quickKcalPortion } from "./src/quick-kcal";
 import { QuickKcalScreen } from "./src/quick-kcal-screen";
-import { recentDiaryFoods } from "./src/recent-foods";
+import { recentDiaryFoods, recentShortcutDay, recentShortcutFoods } from "./src/recent-foods";
 import { RecipeEditor } from "./src/recipe-editor";
 import { RecipeList } from "./src/recipe-list";
 import { SavedMealEditor, SavedMealList } from "./src/saved-meals";
 import { SearchScreen } from "./src/search";
+import { searchEnergyCaption } from "./src/search-energy";
 import { appLocale, type Language, strings } from "./src/strings";
 import { SyncBlockerNotice, SyncBlockerScreen } from "./src/sync-blocker-screen";
 import { syncBlockerNotice } from "./src/sync-blockers";
+import { saveTargetSettings } from "./src/targets-save";
 import { TargetsScreen } from "./src/targets-screen";
 import { TodayScreen } from "./src/today";
 import { DetailHeader, Notice, showDay, styles } from "./src/ui";
@@ -92,14 +102,20 @@ import { WeighInScreen } from "./src/weigh-in";
 type LocalDiary = Awaited<ReturnType<typeof openLocalDiary>>;
 type SearchContext = EntryTime & {
   query: string;
-  recentOnly?: boolean;
+  searchScope?: FoodSearchScope;
   fromFoodsTab?: boolean;
   returnToTab?: HomeTab;
 };
-type FoodSelection = SearchContext & { food: Food; mealId: string; fromCustomFoods?: boolean };
+type FoodSelection = SearchContext & {
+  food: Food;
+  mealId: string;
+  fromCustomFoods?: boolean;
+  fromTodayRecent?: true;
+};
 type BarcodeCapture = { state: BarcodeState; fromToday?: true; scanNext?: true };
 type DeviceContext = { today: string; language: Language; locale: string };
 type SettingsParent = "progress" | "profile";
+type ArchiveRoute = { kind: "archive"; returnTo: SettingsParent };
 type SyncReviewParent =
   | { kind: "diary" }
   | { kind: "progress" }
@@ -111,8 +127,9 @@ type Route =
   | { kind: "weigh-in" }
   | { kind: "targets"; returnTo: SettingsParent }
   | { kind: "save-meal-template"; day: string; templateId: string; options: MealTemplateOption[] }
-  | { kind: "archive"; returnTo: SettingsParent }
-  | { kind: "fddb-import"; returnTo: SettingsParent }
+  | ({ kind: "repeat-meal" } & EntryTime)
+  | ArchiveRoute
+  | { kind: "fddb-import"; returnTo: ArchiveRoute | { kind: "profile" } }
   | ({ kind: "search" } & SearchContext)
   | ({ kind: "quick-kcal"; mealId: string } & SearchContext)
   | ({ kind: "barcode"; openCameraInitially?: true } & SearchContext & BarcodeCapture)
@@ -221,6 +238,7 @@ function DiaryApp({
   const [librarySort, setLibrarySort] = useState<FoodLibrarySort>("usage");
   const [savedWeightDay, setSavedWeightDay] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const [fiberGoal, setFiberGoal] = useState(loadFiberGoal);
   const [feedback, setFeedback] = useState<{
     day: string;
     kind: "saved" | "updated" | "loggedMealTemplateSaved";
@@ -229,16 +247,6 @@ function DiaryApp({
   const packagedCache = useDatabase(openLocalPackagedCache, false);
   const t = strings[language];
   const { diary } = connection;
-  const recentSearchOpen = route.kind === "search" && route.recentOnly;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: A committed write or retry invalidates the SQLite read.
-  const recentFoods = useMemo(() => {
-    if (!recentSearchOpen) return [];
-    try {
-      return recentDiaryFoods(diary, today);
-    } catch {
-      return null;
-    }
-  }, [diary, recentSearchOpen, today, refresh]);
   const cachedProducts = packagedCache.value === "error" ? null : packagedCache.value?.cache;
   const reviewFrom: SyncReviewParent | null =
     route.kind === "weigh-in"
@@ -282,46 +290,19 @@ function DiaryApp({
       return null;
     }
   }, [diary, libraryUsageOpen, today, refresh]);
-  const personalQuery = route.kind === "search" && !route.recentOnly ? route.query.trim() : "";
-  const searchPersonal = personalQuery !== "";
+  const searchScope = route.kind === "search" ? (route.searchScope ?? "all") : null;
+  const searchDay = route.kind === "search" ? (route.fromFoodsTab ? today : route.day) : null;
+  const personalQuery = route.kind === "search" ? route.query.trim() : "";
+  const searchHasQuery = searchScope === "all" && personalQuery !== "";
   // biome-ignore lint/correctness/useExhaustiveDependencies: Local writes and retry invalidate the saved names.
-  const personalNames = useMemo(() => {
-    let foods: SavedFoodName[] | null = null;
-    let recipes: SavedFoodName[] | null = null;
-    if (searchPersonal) {
-      try {
-        foods = diary.listCustomFoodNames();
-      } catch {
-        // A custom food read failure leaves recipes and catalog search usable.
-      }
-      try {
-        recipes = diary.listRecipeNames();
-      } catch {
-        // A recipe read failure leaves custom foods and catalog search usable.
-      }
-    }
-    return { foods, recipes };
-  }, [diary, refresh, searchPersonal]);
-  const personalMatches = useMemo(() => {
-    const match = matchLibraryName(personalQuery, locale);
-    if (!match) return { foods: [], error: false };
-    const matchingIds = (names: SavedFoodName[] | null) =>
-      names?.filter(({ name }) => match(name)).map(({ id }) => id) ?? [];
-    let foods: Food[] = [];
-    let recipes: Food[] = [];
-    let error = personalNames.foods === null || personalNames.recipes === null;
-    try {
-      foods = diary.listCustomFoods(matchingIds(personalNames.foods));
-    } catch {
-      error = true;
-    }
-    try {
-      recipes = diary.listRecipes(matchingIds(personalNames.recipes)).map(foodForRecipe);
-    } catch {
-      error = true;
-    }
-    return { foods: [...foods, ...recipes].filter(({ name }) => match(name)), error };
-  }, [diary, locale, personalNames, personalQuery]);
+  const personalNames = useMemo(
+    () => readSavedFoodSearchNames(diary, searchScope, searchHasQuery),
+    [diary, refresh, searchScope, searchHasQuery],
+  );
+  const personalMatches = useMemo(
+    () => searchSavedFoods(diary, personalNames, personalQuery, locale),
+    [diary, locale, personalNames, personalQuery],
+  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: Library writes and retry actions invalidate these SQLite reads.
   const library = useMemo(() => {
     let foods: Food[] | null = null;
@@ -343,6 +324,8 @@ function DiaryApp({
       } catch {
         // An unavailable recipe collection should leave custom foods usable.
       }
+    }
+    if (route.kind === "my-foods" || route.kind === "repeat-meal") {
       try {
         templates = diary.listMealTemplates();
       } catch {
@@ -371,6 +354,65 @@ function DiaryApp({
   }, [diary, weekStart, lastDay, refresh]);
   const selectedWeekDay = week.find((entry) => entry?.day === day);
   const meals = selectedWeekDay?.meals ?? null;
+  const searchEnergy = useMemo(() => {
+    if (searchDay !== today) return null;
+    const entry = week.find((entry) => entry?.day === today);
+    if (entry) return searchEnergyCaption(entry.kcal, entry.target?.kcal ?? null, locale, t);
+
+    const goal = readTarget(diary, today)?.target.kcal ?? null;
+    if (goal === null) return null;
+    const todayMeals = readMeals(diary, today);
+    const logged = todayMeals ? (totalNutrition(todayMeals)?.kcal ?? null) : null;
+    return searchEnergyCaption(logged, goal, locale, t);
+  }, [diary, locale, searchDay, t, today, week]);
+  const todayRecentDay = recentShortcutDay(route.kind, day, today, meals !== null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Template writes and archive updates invalidate the presence check.
+  const canRepeatMeal = useMemo(() => {
+    if (todayRecentDay === null) return false;
+    try {
+      return diary.hasMealTemplates();
+    } catch {
+      return false;
+    }
+  }, [diary, refresh, todayRecentDay]);
+  const recentSearchOpen = searchScope === "recent";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A committed write or retry invalidates the SQLite read.
+  const recentFoods = useMemo(() => {
+    if (!recentSearchOpen) return [];
+    try {
+      return recentDiaryFoods(diary, today);
+    } catch {
+      return null;
+    }
+  }, [diary, recentSearchOpen, today, refresh]);
+  const [todayRecent, setTodayRecent] = useState<{
+    diary: DiaryStore;
+    day: string;
+    revision: number;
+    foods: Food[];
+  } | null>(null);
+  const todayRecentFoods =
+    todayRecent?.diary === diary &&
+    todayRecent.day === todayRecentDay &&
+    todayRecent.revision === refresh
+      ? todayRecent.foods
+      : undefined;
+  useEffect(() => {
+    if (todayRecentDay === null || todayRecentFoods !== undefined) return;
+    // Suggestions can wait until the diary has painted and the JS thread is idle.
+    const read = requestIdleCallback(
+      () => {
+        try {
+          const foods = recentShortcutFoods(diary, todayRecentDay);
+          setTodayRecent({ diary, day: todayRecentDay, revision: refresh, foods });
+        } catch {
+          // Keep the diary available and allow a fresh read when Today reopens.
+        }
+      },
+      { timeout: 600 },
+    );
+    return () => cancelIdleCallback(read);
+  }, [diary, refresh, todayRecentDay, todayRecentFoods]);
 
   useEffect(() => {
     if (route.kind !== "revalidate-packaged") return;
@@ -425,13 +467,15 @@ function DiaryApp({
     if (route.kind === "barcode" && route.scanNext) {
       setSelectedDay(route.day === localDay(new Date()) ? null : route.day);
     }
-    if (route.kind === "add" || route.kind === "revalidate-packaged") {
+    if (route.kind === "add" && route.fromTodayRecent) {
+      setRoute({ kind: "diary" });
+    } else if (route.kind === "add" || route.kind === "revalidate-packaged") {
       const {
         day,
         occurredAt,
         utcOffsetMinutes,
         query,
-        recentOnly,
+        searchScope,
         fromCustomFoods,
         fromFoodsTab,
         returnToTab,
@@ -442,7 +486,7 @@ function DiaryApp({
         occurredAt,
         utcOffsetMinutes,
         query,
-        recentOnly,
+        searchScope,
         fromFoodsTab,
         returnToTab,
       };
@@ -466,7 +510,7 @@ function DiaryApp({
       route.kind === "recipe" ||
       route.kind === "quick-kcal"
     ) {
-      const { day, occurredAt, utcOffsetMinutes, query, recentOnly, fromFoodsTab, returnToTab } =
+      const { day, occurredAt, utcOffsetMinutes, query, searchScope, fromFoodsTab, returnToTab } =
         route;
       const returnToLibrary =
         route.kind === "recipe" || (route.kind === "custom-food" && !route.fromSearch);
@@ -476,12 +520,12 @@ function DiaryApp({
         occurredAt,
         utcOffsetMinutes,
         query,
-        recentOnly,
+        searchScope,
         fromFoodsTab,
         returnToTab,
       });
     } else if (route.kind === "fddb-import") {
-      setRoute({ kind: "archive", returnTo: route.returnTo });
+      setRoute(route.returnTo);
     } else if (route.kind === "sync-blockers") {
       setRoute(route.returnTo);
     } else if (route.kind === "targets" || route.kind === "archive") {
@@ -513,6 +557,21 @@ function DiaryApp({
     setFeedback({ day, kind });
     setRefresh((revision) => revision + 1);
     setRoute(next);
+  }
+
+  function logSavedMeal(template: SavedMealTemplate, time: EntryTime) {
+    const meal = mealFromTemplate(
+      template,
+      {
+        id: randomUUID(),
+        localDay: time.day,
+        occurredAt: time.occurredAt,
+        utcOffsetMinutes: time.utcOffsetMinutes,
+      },
+      randomUUID,
+    );
+    diary.saveMeal(meal);
+    finishFoodEntry(meal.localDay, "saved");
   }
 
   function startFoodFlow(kind: "search" | "my-foods", returnToTab?: HomeTab) {
@@ -566,8 +625,25 @@ function DiaryApp({
         week={week}
         meals={meals}
         target={selectedWeekDay?.target ?? null}
+        fiberGoal={fiberGoal}
         feedback={feedback?.day === day ? t[feedback.kind] : null}
         syncNotice={syncNotice}
+        recentFoods={todayRecentFoods}
+        onRecentFood={(food) => {
+          setFeedback(null);
+          const context = { ...entryTime(null, new Date()), query: "" };
+          setRoute({ ...newFoodSelection(context, food), kind: "add", fromTodayRecent: true });
+        }}
+        onRepeatMeal={
+          canRepeatMeal
+            ? () => {
+                const current = currentDayEntryTime(day, new Date());
+                if (!current) return;
+                setFeedback(null);
+                setRoute({ ...current, kind: "repeat-meal" });
+              }
+            : undefined
+        }
         onDay={chooseDay}
         onScan={
           day <= today
@@ -607,6 +683,34 @@ function DiaryApp({
     );
   }
 
+  if (route.kind === "repeat-meal") {
+    const { templates } = library;
+    return (
+      <>
+        <DetailHeader
+          title={t.repeatMeal}
+          subtitle={showDay(route.day, locale, today)}
+          back={t.back}
+          onBack={goBack}
+        />
+        <ScrollView contentContainerStyle={styles.content}>
+          {templates?.length === 0 ? (
+            <Notice text={t.libraryNoSavedMeals} />
+          ) : (
+            <SavedMealList
+              t={t}
+              locale={locale}
+              templates={templates}
+              showHeading={false}
+              onRetry={() => setRefresh((revision) => revision + 1)}
+              onLog={(template) => logSavedMeal(template, route)}
+            />
+          )}
+        </ScrollView>
+      </>
+    );
+  }
+
   if (route.kind === "sync-blockers") {
     return (
       <SyncBlockerScreen
@@ -628,6 +732,7 @@ function DiaryApp({
           locale={locale}
           t={t}
           range={progressRange}
+          fiberGoal={fiberGoal}
           savedDay={savedWeightDay}
           syncNotice={syncNotice}
           onRange={setProgressRange}
@@ -667,8 +772,14 @@ function DiaryApp({
         t={t}
         locale={locale}
         target={readTarget(diary, today)?.target ?? null}
+        fiberGoal={fiberGoal}
         syncNotice={syncNotice}
         onTargets={() => setRoute({ kind: "targets", returnTo: "profile" })}
+        onFddbImport={
+          fddbPickerAvailable
+            ? () => setRoute({ kind: "fddb-import", returnTo: { kind: "profile" } })
+            : undefined
+        }
         onDiaryFiles={() => setRoute({ kind: "archive", returnTo: "profile" })}
       />,
     );
@@ -679,7 +790,7 @@ function DiaryApp({
         t={t}
         archive={diary}
         onBack={goBack}
-        onFddbImport={() => setRoute({ kind: "fddb-import", returnTo: route.returnTo })}
+        onFddbImport={() => setRoute({ kind: "fddb-import", returnTo: route })}
       />
     );
   }
@@ -699,16 +810,25 @@ function DiaryApp({
         language={language}
         locale={locale}
         current={readTarget(diary, today)}
+        fiberGoal={fiberGoal}
         suggestedWeightKg={sevenDayWeightAverage(today, readWeights(diary, today, 7) ?? []).kg}
         onBack={goBack}
-        onSave={(mode, target) => {
-          const now = new Date();
-          diary.saveNutritionTarget({
-            id: connection.newId(),
-            effectiveDay: localDay(now),
-            configuredAt: now.getTime(),
-            mode,
-            target,
+        onSave={async (mode, target, nextFiberGoal) => {
+          await saveTargetSettings({ mode, target, fiberGoal: nextFiberGoal }, fiberGoal, {
+            async saveFiberGoal(goal) {
+              await saveFiberGoal(goal);
+              setFiberGoal(goal);
+            },
+            saveTarget(mode, target) {
+              const now = new Date();
+              diary.saveNutritionTarget({
+                id: connection.newId(),
+                effectiveDay: localDay(now),
+                configuredAt: now.getTime(),
+                mode,
+                target,
+              });
+            },
           });
           setRefresh((revision) => revision + 1);
           setRoute({ kind: route.returnTo });
@@ -717,7 +837,8 @@ function DiaryApp({
     );
   }
 
-  const displayDay = route.kind === "my-foods" && route.fromFoodsTab ? today : route.day;
+  const displayDay =
+    route.kind === "my-foods" && route.fromFoodsTab ? today : (searchDay ?? route.day);
   const date = showDay(displayDay, locale, today);
   if (route.kind === "save-meal-template") {
     return (
@@ -772,6 +893,7 @@ function DiaryApp({
         today={today}
         diary={diary}
         cache={cachedProducts}
+        onCacheRetry={packagedCache.value === "error" ? packagedCache.retry : undefined}
         initial={state}
         openCameraInitially={openCameraInitially}
         onBack={goBack}
@@ -831,6 +953,7 @@ function DiaryApp({
           ) : favorites.length ? (
             <FavoriteFoodList
               t={t}
+              locale={locale}
               ids={favorites}
               localFoods={foods}
               recipeFoods={recipeFoods}
@@ -861,28 +984,12 @@ function DiaryApp({
               locale={locale}
               templates={listedTemplates}
               onRetry={() => setRefresh((revision) => revision + 1)}
-              onLog={(template) => {
-                const { day, occurredAt, utcOffsetMinutes } = foodLibraryEntryTime(
-                  route,
-                  route.fromFoodsTab === true,
-                  new Date(),
-                );
-                const meal = mealFromTemplate(
+              onLog={(template) =>
+                logSavedMeal(
                   template,
-                  {
-                    id: randomUUID(),
-                    localDay: day,
-                    occurredAt,
-                    utcOffsetMinutes,
-                  },
-                  randomUUID,
-                );
-                diary.saveMeal(meal);
-                setSelectedDay(meal.localDay === localDay(new Date()) ? null : meal.localDay);
-                setFeedback({ day: meal.localDay, kind: "saved" });
-                setRefresh((revision) => revision + 1);
-                setRoute({ kind: "diary" });
-              }}
+                  foodLibraryEntryTime(route, route.fromFoodsTab === true, new Date()),
+                )
+              }
             />
           )
         }
@@ -1041,17 +1148,20 @@ function DiaryApp({
         t={t}
         locale={locale}
         language={language}
-        date={date}
+        subtitle={searchEnergy ?? date}
         catalog={catalog.value === "error" ? "error" : (catalog.value?.db ?? null)}
         packagedCache={cachedProducts ?? null}
+        onPackagedCacheRetry={packagedCache.value === "error" ? packagedCache.retry : undefined}
         query={route.query}
         onQuery={(query) => setRoute({ ...route, query })}
-        recentOnly={route.recentOnly ?? false}
+        scope={route.searchScope ?? "all"}
         recentFoods={recentFoods}
         personalFoods={personalMatches.foods}
-        personalFoodError={personalMatches.error}
+        personalRecipes={personalMatches.recipes}
+        personalFoodError={personalMatches.customError}
+        recipeError={personalMatches.recipeError}
         onPersonalFoodRetry={() => setRefresh((revision) => revision + 1)}
-        onRecentChange={(recentOnly) => setRoute({ ...route, recentOnly })}
+        onScopeChange={(searchScope) => setRoute({ ...route, searchScope })}
         onRecentRetry={() => setRefresh((revision) => revision + 1)}
         onBarcode={() => {
           Keyboard.dismiss();
@@ -1103,6 +1213,7 @@ function DiaryApp({
       date={date}
       food={food}
       day={target && inputs ? { ...inputs, target } : undefined}
+      fiberGoal={fiberGoal}
       favorite={
         route.kind === "add"
           ? favorites
@@ -1123,7 +1234,7 @@ function DiaryApp({
             occurredAt,
             utcOffsetMinutes,
             query,
-            recentOnly,
+            searchScope,
             fromFoodsTab,
             returnToTab,
           } = route;
@@ -1137,7 +1248,7 @@ function DiaryApp({
             occurredAt,
             utcOffsetMinutes,
             query,
-            recentOnly,
+            searchScope,
             fromFoodsTab,
             returnToTab,
             fromToday,

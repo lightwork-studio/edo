@@ -30,7 +30,7 @@ const bases: Record<NutritionBasis, Portion> = {
 };
 
 const nutrientNames = ["kcal", "proteinG", "availableCarbohydratesG", "fatG", "fiberG"] as const;
-type NutrientName = (typeof nutrientNames)[number];
+export type NutrientName = (typeof nutrientNames)[number];
 
 function checkedAmount(amount: number, label: string): number {
   if (!Number.isFinite(amount) || amount <= 0) {
@@ -63,7 +63,8 @@ function mapNutrients(
   };
 }
 
-function amountInUnit(
+/** Convert a measured serving using the same mass and volume rules as nutrition scaling. */
+export function amountInUnit(
   measure: MeasuredPortion,
   unit: MeasuredPortion["unit"],
   density: number | undefined,
@@ -146,6 +147,35 @@ export function sumNutrition(values: readonly Nutrients[]): Nutrients {
     }
   }
   return mapNutrients(totals, (value) => value);
+}
+
+export interface KnownNutrientTotal {
+  /** The sum of the values that are reported. */
+  readonly total: number;
+  /** How many contributing values are unreported. */
+  readonly unknown: number;
+}
+
+/** Sum the reported values of one nutrient and count the values that are missing. */
+export function sumKnownNutrient(
+  values: readonly Nutrients[],
+  name: NutrientName,
+): KnownNutrientTotal {
+  let total = 0;
+  let compensation = 0;
+  let unknown = 0;
+  for (const nutrients of values) {
+    const value = nutrients[name];
+    if (value === null) {
+      unknown += 1;
+      continue;
+    }
+    const adjusted = checkedNutrient(value, name) - compensation;
+    const next = total + adjusted;
+    compensation = next - total - adjusted;
+    total = next;
+  }
+  return { total: checkedNutrient(total, name), unknown };
 }
 
 function roundNutrient(value: number, multiplier: number, arithmeticScale = value): number {

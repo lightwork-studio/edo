@@ -10,6 +10,7 @@ import {
   decodePullRequest,
   decodePushRequest,
   decodePushResponse,
+  decodeSubmissionResult,
   type JsonObject,
   type JsonValue,
   maxSyncEnvelopeBytes,
@@ -137,6 +138,10 @@ interface MealDayCursor extends RecordPageCursor {
   readonly localDay: string;
 }
 
+interface MealRangeCursor extends RecordPageCursor {
+  readonly range: { readonly firstDay: string; readonly lastDay: string };
+}
+
 interface WeighInRangeCursor extends RecordPageCursor {
   readonly firstDay: string;
   readonly lastDay: string;
@@ -151,6 +156,12 @@ interface WeighInRangePage {
 interface MealDayPage {
   readonly meals: readonly CurrentMeal[];
   readonly next: MealDayCursor | null;
+}
+
+interface MealRangePage {
+  readonly meals: readonly CurrentMeal[];
+  readonly revision: number;
+  readonly next: MealRangeCursor | null;
 }
 
 type ScannedMealDay = MealDayPage & { readonly revision: number };
@@ -171,6 +182,13 @@ export interface SyncStore extends Disposable {
   readMeal(accountBinding: string, id: string): CurrentMeal | null;
   /** Scan current meals in ascending record revision. Empty pages can have a continuation. */
   readMealDay(accountBinding: string, localDay: string, cursor?: MealDayCursor): MealDayPage | null;
+  /** Inclusive captured local days in ascending record revision, including empty continuing pages. */
+  readMealRange(
+    accountBinding: string,
+    firstDay: string,
+    lastDay: string,
+    cursor?: MealRangeCursor,
+  ): MealRangePage | null;
   /** A bounded subtotal page. Use every page at the same revision to account for the entire day. */
   readMealDayTotalsPage(
     accountBinding: string,
@@ -349,6 +367,48 @@ function requireStoredText(decoder: TextDecoder, value: unknown, bytes: unknown)
   throw new InvalidSyncSnapshot("A stored sync value has invalid text");
 }
 
+function isTerminalReceiptOutcome(result: SubmissionResult): boolean {
+  switch (result.status) {
+    case "accepted":
+      return true;
+    case "rejected":
+      return result.code === "invalid-content";
+    case "retryable":
+      return false;
+    case "conflict":
+      return result.reason === "deleted"
+        ? result.current?.state === "deleted"
+        : result.current?.state === "live" ||
+            (result.reason === "stale" && result.current === null);
+  }
+}
+
+function verifySnapshotReceipts(db: DatabaseSync, decoder: TextDecoder): void {
+  const maxStoredBytes = maxSyncEnvelopeBytes * (decoder.encoding === "utf-8" ? 1 : 2);
+  const receipts = db.prepare(`
+    SELECT
+      CASE WHEN octet_length(submission_id) <= ? THEN CAST(submission_id AS BLOB) END AS id_bytes,
+      CASE WHEN octet_length(result) <= ? THEN CAST(result AS BLOB) END AS result_bytes
+    FROM main.sync_receipts`);
+  for (const { id_bytes, result_bytes } of receipts.iterate(maxStoredBytes, maxStoredBytes)) {
+    try {
+      if (id_bytes instanceof Uint8Array && result_bytes instanceof Uint8Array) {
+        const id = decoder.decode(id_bytes);
+        const json = decoder.decode(result_bytes);
+        if (Buffer.byteLength(json) <= maxSyncEnvelopeBytes) {
+          const result = decodeSubmissionResult(JSON.parse(json));
+          if (result.submissionId === id && isTerminalReceiptOutcome(result)) {
+            continue;
+          }
+        }
+      }
+    } catch {
+      // Report decode failures without including the saved contents.
+    }
+    throw new InvalidSyncSnapshot("A stored sync receipt has an invalid terminal outcome");
+  }
+}
+
 /** Inspect a standalone copy and report data-free diagnostics. */
 export function assertSyncSnapshotConsistency(db: DatabaseSync): void {
   try {
@@ -402,6 +462,7 @@ export function assertSyncSnapshotConsistency(db: DatabaseSync): void {
           throw new InvalidSyncSnapshot("An account revision is unreachable by pull");
         }
       }
+      verifySnapshotReceipts(db, decoder);
 
       const owner = db.prepare(`
         SELECT 1 AS found FROM main.sync_meal_item_owners
@@ -853,7 +914,13 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
     }
 
     function readPrivateRecordPage<Reading extends { readonly localDay: string }>(
-      range: { kind: CurrentReadKind; accountBinding: string; firstDay: string; lastDay: string },
+      range: {
+        kind: CurrentReadKind;
+        label: "meal day" | "meal range" | "weigh-in range";
+        accountBinding: string;
+        firstDay: string;
+        lastDay: string;
+      },
       cursor: RecordPageCursor | undefined,
       cursorRangeMatches: boolean,
       readRecord: (
@@ -864,8 +931,7 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
       ) => Reading | null,
       bytesLeft?: number,
     ) {
-      const { kind, accountBinding, firstDay, lastDay } = range;
-      const label = kind === "meal" ? "meal day" : "weigh-in range";
+      const { kind, label, accountBinding, firstDay, lastDay } = range;
       if (!isLocalDay(firstDay) || !isLocalDay(lastDay) || firstDay > lastDay) {
         throw new TypeError(`Invalid captured ${label}`);
       }
@@ -1008,7 +1074,7 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
       bytesLeft?: number,
     ): ScannedMealDay | null {
       const page = readPrivateRecordPage(
-        { kind: "meal", accountBinding, firstDay: localDay, lastDay: localDay },
+        { kind: "meal", label: "meal day", accountBinding, firstDay: localDay, lastDay: localDay },
         cursor,
         cursor?.localDay === localDay,
         readMeal,
@@ -1042,6 +1108,23 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
         const page = readMealDayPage(accountBinding, localDay, cursor);
         return page && { meals: page.meals, next: page.next };
       },
+      readMealRange(accountBinding, firstDay, lastDay, cursor) {
+        const range = { firstDay, lastDay };
+        const page = readPrivateRecordPage(
+          { kind: "meal", label: "meal range", accountBinding, ...range },
+          cursor,
+          cursor?.range?.firstDay === firstDay && cursor?.range?.lastDay === lastDay,
+          readMeal,
+          privateRecordPageBytes,
+        );
+        return (
+          page && {
+            meals: page.records,
+            revision: page.revision,
+            next: page.next && { ...page.next, range },
+          }
+        );
+      },
       readMealDayTotalsPage(accountBinding, localDay, cursor) {
         const page = readMealDayPage(accountBinding, localDay, cursor, privateRecordPageBytes);
         if (!page) return null;
@@ -1066,7 +1149,7 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
       readWeighIn,
       readWeighInRange(accountBinding, firstDay, lastDay, cursor) {
         const page = readPrivateRecordPage(
-          { kind: "weigh-in", accountBinding, firstDay, lastDay },
+          { kind: "weigh-in", label: "weigh-in range", accountBinding, firstDay, lastDay },
           cursor,
           cursor?.firstDay === firstDay && cursor?.lastDay === lastDay,
           readWeighIn,
