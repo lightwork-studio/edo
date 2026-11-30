@@ -41,6 +41,7 @@ import {
 } from "../src/food-library";
 import { editQuickKcal, isQuickKcalItem, quickKcalFood, quickKcalPortion } from "../src/quick-kcal";
 import { appLocale, strings } from "../src/strings";
+import { usdaAfterConfirmedMiss } from "../src/usda-fallback";
 
 test("uses the same goal balance in the expanded and pinned day summaries", () => {
   expect(nutritionBalance(960, 800)).toEqual({ amount: 160, remaining: -160 });
@@ -436,6 +437,30 @@ test("distinguishes lookup failures from a missing favorite in an available cata
   expect(resolved.failedProviders).toEqual(new Set(["open-food-facts"]));
 });
 
+test("resolves a saved USDA favorite without any primary catalog connection", async () => {
+  const [selected] = usdaAfterConfirmedMiss("tomatillo roh", "de", {
+    bls: [],
+    packaged: [],
+    personal: [],
+  });
+  if (!selected) throw new Error("Expected the USDA pilot label to resolve.");
+  const unknown = { provider: "usda", sourceId: "constructor" } as const;
+  using db = new DatabaseSync(":memory:");
+  const diary = await diaryConnection(db);
+  diary.setFavorite(selected.id, true);
+  diary.setFavorite(unknown, true);
+  const resolved = await resolveFavoriteFoods({
+    ids: diary.listFavorites(),
+    localFoods: [],
+    catalog: null,
+    cache: null,
+    language: "en",
+    accessedAt: 1,
+  });
+  expect(resolved.byId.get(foodKey(selected.id))).toEqual(selected);
+  expect(resolved.byId.has(foodKey(unknown))).toBe(false);
+});
+
 test("keeps a saved day reachable when the device calendar moves back a week boundary", async () => {
   using database = new DatabaseSync(":memory:");
   const diary = await diaryConnection(database);
@@ -573,6 +598,49 @@ test("accepts English and German decimal portions and rejects invalid quantities
   expect(readAmount(String(Number.MAX_SAFE_INTEGER + 1))).toBeNull();
   for (const invalid of ["", "0", "-5", "Infinity", "1,2,3", "100 g"]) {
     expect(readAmount(invalid)).toBeNull();
+  }
+});
+
+test("logs an attributed USDA fallback portion offline and reopens its captured nutrients", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "edo-usda-diary-"));
+  const filename = join(directory, "diary.db");
+  const primary = { bls: [], packaged: [], personal: [] };
+  const selected = usdaAfterConfirmedMiss("TOMATILLO ROH", "de", primary)[0];
+  const cooked = usdaAfterConfirmedMiss("bison ground cooked", "en", primary)[0];
+  if (!selected || !cooked) throw new Error("The checked raw and cooked USDA rows are required.");
+  const capture = entryTime(null, new Date(2026, 10, 29, 12));
+  try {
+    {
+      using db = new DatabaseSync(filename);
+      const diary = await diaryConnection(db);
+      saveFood(
+        diary,
+        { kind: "add", ...capture, mealId: "usda-meal", food: selected },
+        { amount: 125, unit: "g" },
+        () => "usda-item",
+      );
+      saveFood(
+        diary,
+        { kind: "add", ...capture, mealId: "usda-cooked-meal", food: cooked },
+        { amount: 100, unit: "g" },
+        () => "usda-cooked-item",
+      );
+    }
+    using db = new DatabaseSync(filename);
+    const reopened = await diaryConnection(db);
+    const item = reopened.getMeal("usda-meal")?.items[0];
+    expect(item?.food).toEqual(selected);
+    expect(item?.food.id).toEqual({ provider: "usda", sourceId: "168566" });
+    expect(item?.food.release).toBe("2018-04");
+    expect(item?.food.preparation).toBe("raw");
+    expect(item?.portion).toEqual({ amount: 125, unit: "g" });
+    expect(item?.nutrients).toMatchObject({ kcal: 40, availableCarbohydratesG: null });
+    expect(reopened.getMeal("usda-cooked-meal")?.items[0]?.food).toMatchObject({
+      id: { provider: "usda", sourceId: "174422" },
+      preparation: "cooked",
+    });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
   }
 });
 

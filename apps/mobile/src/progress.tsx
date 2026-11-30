@@ -230,6 +230,11 @@ export function ProgressScreen({
         )
       : trendEnd &&
         t.weightTrendLast(dateText(trendEnd.day), displayNumber(trendEnd.kg, locale, 1));
+  const diaryFiles = (
+    <Pressable accessibilityRole="button" style={styles.action} onPress={onArchive}>
+      <Text style={styles.actionText}>{t.diaryFiles}</Text>
+    </Pressable>
+  );
   return (
     <>
       <View style={styles.header}>
@@ -462,18 +467,17 @@ export function ProgressScreen({
               </Text>
             )}
           </View>
+          {diaryFiles}
         </ScrollView>
       ) : (
-        <Notice
-          text={t.progressError}
-          action={{ label: t.retry, onPress: () => retry((value) => value + 1) }}
-        />
+        <ScrollView contentContainerStyle={styles.content}>
+          <Notice
+            text={t.progressError}
+            action={{ label: t.retry, onPress: () => retry((value) => value + 1) }}
+          />
+          {diaryFiles}
+        </ScrollView>
       )}
-      <View style={styles.footer}>
-        <Pressable accessibilityRole="button" style={styles.action} onPress={onArchive}>
-          <Text style={styles.actionText}>{t.diaryFiles}</Text>
-        </Pressable>
-      </View>
     </>
   );
 }

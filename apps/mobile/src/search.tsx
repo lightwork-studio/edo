@@ -31,6 +31,7 @@ import {
 import { searchCachedPackagedFoods } from "./packaged-food-search";
 import type { Language, Strings } from "./strings";
 import { colors, displayNumber, fontFace, IconButton, Notice, styles } from "./ui";
+import { usdaAfterConfirmedMiss } from "./usda-fallback";
 
 function stackSearchContent(width: number, fontScale: number) {
   return width < 500 && fontScale >= 1.5;
@@ -312,6 +313,9 @@ export function SearchScreen({
               title="DOI 10.25826/Data20251217-134202-0"
             />
             <SourceLink uri="https://creativecommons.org/licenses/by/4.0/" title="CC BY 4.0" />
+            <Text style={styles.body}>USDA FoodData Central</Text>
+            <SourceLink uri="https://fdc.nal.usda.gov/download-datasets/" title={t.usdaCatalogs} />
+            <SourceLink uri="https://creativecommons.org/publicdomain/zero/1.0/" title="CC0 1.0" />
             {showOpenFoodFactsCredit && (
               <>
                 <Text style={styles.body}>{t.openFoodFactsCredit}</Text>
@@ -359,6 +363,7 @@ export function SearchScreen({
         </>
       ) : (catalog && catalog !== "error") || packagedCache ? (
         <Results
+          key={`${language}:${query.trim()}`}
           db={catalog === "error" ? null : catalog}
           packagedCache={packagedCache}
           t={t}
@@ -366,6 +371,7 @@ export function SearchScreen({
           language={language}
           query={query.trim()}
           personalFoods={allPersonalFoods}
+          personalAvailable={!personalFoodError && !recipeError}
           onPick={onPick}
           notices={allSourceNotices}
           footer={foodActions}
@@ -408,6 +414,7 @@ function Results({
   language,
   query,
   personalFoods,
+  personalAvailable,
   onPick,
   notices,
   footer,
@@ -419,6 +426,7 @@ function Results({
   language: Language;
   query: string;
   personalFoods: readonly Food[];
+  personalAvailable: boolean;
   onPick: (food: Food) => void;
   notices: ReactElement;
   footer: ReactElement;
@@ -487,12 +495,17 @@ function Results({
         cachedResult.attempt === cacheAttempt
       ? cachedResult.foods
       : undefined;
+  const fallback = usdaAfterConfirmedMiss(query, language, {
+    bls: db ? bls : null,
+    packaged: packagedCache ? cached : null,
+    personal: personalAvailable ? personalFoods : null,
+  });
   return (
     <FoodResults
       key={query}
-      foods={[...(bls ?? []), ...(cached ?? [])]}
+      foods={[...(bls ?? []), ...(cached ?? []), ...fallback]}
       personalFoods={personalFoods}
-      heading={t.databaseFoods}
+      heading={fallback.length > 0 ? t.usdaFallback : t.databaseFoods}
       empty={bls && cached ? t.noResults : undefined}
       t={t}
       locale={locale}
