@@ -293,6 +293,19 @@ function storedChange(row: SqlRow): Change {
   );
 }
 
+function storedWeighIn({ id, revision, content }: Extract<Change, { state: "live" }>) {
+  const { id: contentId, localDay, occurredAt, kg } = content;
+  if (
+    contentId !== id ||
+    !isLocalDay(localDay) ||
+    !isOccurredAt(occurredAt) ||
+    !isPositiveNumber(kg)
+  ) {
+    return null;
+  }
+  return { id, revision, localDay, occurredAt, kg };
+}
+
 function storedJson(value: SQLOutputValue | undefined): unknown {
   if (typeof value !== "string") throw new Error("Invalid JSON column in the sync database");
   return JSON.parse(value);
@@ -351,6 +364,10 @@ function databaseTextDecoder(db: DatabaseSync): TextDecoder {
   return new TextDecoder(encoding, { fatal: true, ignoreBOM: true });
 }
 
+function maxStoredEnvelopeBytes(decoder: TextDecoder) {
+  return maxSyncEnvelopeBytes * (decoder.encoding === "utf-8" ? 1 : 2);
+}
+
 function requireStoredText(decoder: TextDecoder, value: unknown, bytes: unknown) {
   if (value === null && bytes === null) return;
   try {
@@ -384,7 +401,7 @@ function isTerminalReceiptOutcome(result: SubmissionResult): boolean {
 }
 
 function verifySnapshotReceipts(db: DatabaseSync, decoder: TextDecoder): void {
-  const maxStoredBytes = maxSyncEnvelopeBytes * (decoder.encoding === "utf-8" ? 1 : 2);
+  const maxStoredBytes = maxStoredEnvelopeBytes(decoder);
   const receipts = db.prepare(`
     SELECT
       CASE WHEN octet_length(submission_id) <= ? THEN CAST(submission_id AS BLOB) END AS id_bytes,
@@ -464,6 +481,7 @@ export function assertSyncSnapshotConsistency(db: DatabaseSync): void {
       }
       verifySnapshotReceipts(db, decoder);
 
+      const maxStoredReadBytes = maxStoredEnvelopeBytes(decoder);
       const owner = db.prepare(`
         SELECT 1 AS found FROM main.sync_meal_item_owners
         WHERE account_binding = ? AND item_id = ? AND meal_id = ?`);
@@ -476,11 +494,24 @@ export function assertSyncSnapshotConsistency(db: DatabaseSync): void {
         requireStoredText(decoder, row.kind, row.kind_bytes);
         requireStoredText(decoder, row.record_id, row.id_bytes);
         requireStoredText(decoder, row.content, row.content_bytes);
+        if (
+          row.kind === "weigh-in" &&
+          typeof row.content === "string" &&
+          row.content_bytes instanceof Uint8Array &&
+          (row.content_bytes.byteLength > maxStoredReadBytes ||
+            Buffer.byteLength(row.content, "utf8") > maxSyncEnvelopeBytes)
+        ) {
+          throw new InvalidSyncSnapshot("A stored weigh-in is too large");
+        }
         const record = storedChange(row);
         if (!fitsPullPage(record)) {
           throw new InvalidSyncSnapshot("A stored record exceeds the pull page limit");
         }
-        if (record.kind !== "meal" || record.state !== "live") continue;
+        if (record.state !== "live") continue;
+        if (record.kind === "weigh-in" && !storedWeighIn(record)) {
+          throw new InvalidSyncSnapshot("A stored weigh-in is invalid");
+        }
+        if (record.kind !== "meal") continue;
         const accountBinding = row.account_binding;
         if (typeof accountBinding !== "string") {
           throw new InvalidSyncSnapshot("A meal has an invalid account binding");
@@ -708,7 +739,7 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
       WHERE account_binding = ? AND kind = ? AND record_id = ?
     `);
     const textDecoder = databaseTextDecoder(db);
-    const maxStoredReadBytes = maxSyncEnvelopeBytes * (textDecoder.encoding === "utf-8" ? 1 : 2);
+    const maxStoredReadBytes = maxStoredEnvelopeBytes(textDecoder);
     const currentPrivateRecord = db.prepare(`
       WITH matches AS (
         SELECT record.revision, record.kind, record.record_id, record.content,
@@ -901,16 +932,9 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
         storedContentBytes,
       );
       if (!change) return null;
-      const { id: contentId, localDay, occurredAt, kg } = change.content;
-      if (
-        contentId !== id ||
-        !isLocalDay(localDay) ||
-        !isOccurredAt(occurredAt) ||
-        !isPositiveNumber(kg)
-      ) {
-        throw new Error("Invalid stored weigh-in");
-      }
-      return { id, revision: change.revision, localDay, occurredAt, kg };
+      const weighIn = storedWeighIn(change);
+      if (!weighIn) throw new Error("Invalid stored weigh-in");
+      return weighIn;
     }
 
     function readPrivateRecordPage<Reading extends { readonly localDay: string }>(

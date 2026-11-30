@@ -13,7 +13,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
-import { decodeSubmission, negotiateHello, type Submission, syncScope } from "@edo/contract";
+import {
+  decodeSubmission,
+  maxSyncEnvelopeBytes,
+  negotiateHello,
+  type Submission,
+  syncScope,
+} from "@edo/contract";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createSyncBackup } from "../src/create-backup.ts";
 import { applyRecordContent } from "../src/record-projection.ts";
@@ -61,6 +67,14 @@ function push(store: SyncStore, submission: Submission) {
     ...syncScope(reply.session),
     submissions: [submission],
   });
+}
+
+function writeReadableWeighIn(source: string) {
+  using writer = openSyncStore(source, { applyContent: applyRecordContent });
+  writer.createAccount("account", "lineage");
+  expect(push(writer, weighIn("first", "submit-first")).results).toMatchObject([
+    { status: "accepted", revision: 1 },
+  ]);
 }
 
 test.each(["DELETE", "WAL"])("exports a consistent backup during a real %s write", async (mode) => {
@@ -119,6 +133,75 @@ test.each(["DELETE", "WAL"])("exports a consistent backup during a real %s write
   expect(push(reopened, first)).toEqual(firstReceipt);
   expect(writer.history("account")?.revision).toBe(3);
 });
+
+test.each([
+  ["weight", "$.kg", -1],
+  ["identity", "$.id", "different"],
+  ["captured day", "$.localDay", "2026-02-30"],
+  ["capture time", "$.occurredAt", 1.5],
+])("rejects a SQLite-valid snapshot with an invalid weigh-in %s", async (_field, key, value) => {
+  const source = join(directory, "live.sqlite");
+  const target = join(directory, "saved");
+  writeReadableWeighIn(source);
+  await verifySyncSnapshot(source);
+  {
+    using db = new DatabaseSync(source);
+    db.prepare("UPDATE sync_records SET content = json_set(content, ?, ?)").run(key, value);
+    expect(db.prepare("PRAGMA integrity_check").get()?.integrity_check).toBe("ok");
+  }
+
+  const before = await readFile(source);
+  await expect(verifySyncSnapshot(source)).rejects.toThrow("A stored weigh-in is invalid");
+  await expect(createSyncBackup(source, target)).rejects.toThrow("A stored weigh-in is invalid");
+  expect(await readFile(source)).toEqual(before);
+  expect(await readdir(directory)).toEqual(["live.sqlite"]);
+});
+
+test.each(["UTF-8", "UTF-16be"] as const)(
+  "rejects an unreadable %s weigh-in whose compact JSON still fits",
+  async (encoding) => {
+    const source = join(directory, "live.sqlite");
+    const target = join(directory, "saved");
+    await writeFile(source, "", { flag: "wx", mode: 0o600 });
+    {
+      using db = new DatabaseSync(source);
+      db.exec(`PRAGMA encoding = '${encoding}'; CREATE TABLE marker (value); DROP TABLE marker;`);
+    }
+    writeReadableWeighIn(source);
+    {
+      using db = new DatabaseSync(source);
+      const content = db.prepare("SELECT content FROM sync_records").get()?.content;
+      if (typeof content !== "string") throw new Error("Missing stored weigh-in");
+      const update = db.prepare("UPDATE sync_records SET content = ?");
+      // Duplicate opaque keys reduce to a single short value on the wire.
+      update.run(`{"future":"漢","future":null,${content.slice(1)}\n`);
+    }
+    await verifySyncSnapshot(source);
+    {
+      using db = new DatabaseSync(source);
+      const content = db.prepare("SELECT content FROM sync_records").get()?.content;
+      if (typeof content !== "string") throw new Error("Missing stored weigh-in");
+      const oversized = content.replace("漢", "漢".repeat(Math.ceil(maxSyncEnvelopeBytes / 3)));
+      expect(Buffer.byteLength(oversized, "utf8")).toBeGreaterThan(maxSyncEnvelopeBytes);
+      if (encoding === "UTF-16be") {
+        expect(Buffer.byteLength(oversized, "utf16le")).toBeLessThan(2 * maxSyncEnvelopeBytes);
+      }
+      expect(JSON.parse(oversized)).toEqual(JSON.parse(content));
+      db.prepare("UPDATE sync_records SET content = ?").run(oversized);
+      expect(db.prepare("PRAGMA integrity_check").get()?.integrity_check).toBe("ok");
+    }
+    using reader = openSyncStore(source, { applyContent: applyRecordContent });
+    expect(() => reader.readWeighIn("account", "first")).toThrow("Invalid stored weigh-in");
+    const before = await readFile(source);
+    await expect(verifySyncSnapshot(source)).rejects.toThrow("A stored weigh-in is too large");
+    await expect(createSyncBackup(source, target)).rejects.toThrow(
+      "A stored weigh-in is too large",
+    );
+    expect(await readFile(source)).toEqual(before);
+    expect(await readdir(directory)).toEqual(["live.sqlite"]);
+  },
+  20_000,
+);
 
 test("reserves one destination across simultaneous backups and leaves the winner usable", async () => {
   const live = join(directory, "live.sqlite");
