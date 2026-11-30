@@ -54,3 +54,23 @@ ownership and terminal receipts. An account revision must be reachable by pull, 
 ownership claim must point to a live meal containing that item. Receipt bodies must name
 their stored submission ID and contain an outcome the store can persist. The command opens
 the snapshot read-only and prints a status or a diagnostic for the failed check.
+
+## Create a sync backup
+
+On a Linux sync host, choose a new directory under a private backup location on the local
+filesystem. Pass the server's database path so SQLite finds its live journal. The server
+can continue accepting writes while SQLite copies its database.
+
+```sh
+pnpm --silent --filter @edo/sync-node create-backup /path/to/live.sqlite /private/backups/edo-01
+pnpm --silent --filter @edo/sync-node verify-snapshot /private/backups/edo-01/snapshot.sqlite
+```
+
+The command stages and verifies the standalone copy, then makes `snapshot.sqlite` visible
+as a complete file and flushes the completed directory to disk.
+The snapshot contains private account data, including each saved revision and lineage. The
+directory and snapshot use private permissions. A retry needs a new directory name if the
+previous command left a destination directory. After an interruption, check whether that
+directory contains a verified snapshot before deciding which copy to retain. An interrupted
+process can also leave a private `.edo-sync-backup-*` staging directory. Inspect or remove it
+after confirming that the backup process has exited.

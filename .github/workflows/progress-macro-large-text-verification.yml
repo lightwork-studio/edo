@@ -19,7 +19,7 @@ jobs:
           fetch-depth: 3
       - name: Verify the candidate under test
         run: |
-          expected=a62ef96fd8e18cb90cb5efd73528ebfa2a073e8c
+          expected=ce97683e499e5d38e959459461e4390a2dbbe3f4
           git merge-base --is-ancestor "$expected" HEAD
           git diff --exit-code "$expected" HEAD -- apps packages pnpm-lock.yaml .node-version ':(exclude)apps/mobile/src/local-diary.ts'
           git log -1 --format='Verification checkout %H'
