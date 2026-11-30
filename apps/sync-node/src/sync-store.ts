@@ -387,14 +387,30 @@ function isTerminalReceiptOutcome(result: SubmissionResult): boolean {
   }
 }
 
+function requireReceiptDigest(decoder: TextDecoder, bytes: unknown): void {
+  try {
+    if (bytes instanceof Uint8Array && /^[0-9a-f]{64}$/.test(decoder.decode(bytes))) return;
+  } catch {
+    // Report decoding failures without exposing the stored value.
+  }
+  throw new InvalidSyncSnapshot("A stored sync receipt has an invalid request digest");
+}
+
 function verifySnapshotReceipts(db: DatabaseSync, decoder: TextDecoder): void {
   const maxStoredBytes = maxStoredEnvelopeBytes(decoder);
+  const digestStoredBytes = decoder.encoding === "utf-8" ? 64 : 128;
   const receipts = db.prepare(`
     SELECT
+      CASE WHEN octet_length(digest) = ? THEN CAST(digest AS BLOB) END AS digest_bytes,
       CASE WHEN octet_length(submission_id) <= ? THEN CAST(submission_id AS BLOB) END AS id_bytes,
       CASE WHEN octet_length(result) <= ? THEN CAST(result AS BLOB) END AS result_bytes
     FROM main.sync_receipts`);
-  for (const { id_bytes, result_bytes } of receipts.iterate(maxStoredBytes, maxStoredBytes)) {
+  for (const { digest_bytes, id_bytes, result_bytes } of receipts.iterate(
+    digestStoredBytes,
+    maxStoredBytes,
+    maxStoredBytes,
+  )) {
+    requireReceiptDigest(decoder, digest_bytes);
     try {
       if (id_bytes instanceof Uint8Array && result_bytes instanceof Uint8Array) {
         const id = decoder.decode(id_bytes);

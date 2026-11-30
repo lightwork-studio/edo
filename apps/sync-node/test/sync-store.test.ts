@@ -155,6 +155,43 @@ test("verifies a real standalone snapshot with scoped item IDs, gaps and a newes
 });
 
 test.each([
+  ["UTF-8", "a".repeat(65)],
+  ["UTF-16le", "A".repeat(64)],
+  ["UTF-16be", `${"a".repeat(63)}０`],
+])("rejects a malformed request digest in a %s snapshot", async (encoding, digest) => {
+  writeFileSync(filename, "", { mode: 0o600, flag: "wx" });
+  {
+    using db = new DatabaseSync(filename);
+    db.exec(`PRAGMA encoding = '${encoding}'; CREATE TABLE marker (value); DROP TABLE marker;`);
+  }
+  writeSnapshotFixture(filename);
+  await expect(verifySyncSnapshot(filename)).resolves.toBeUndefined();
+  {
+    using db = new DatabaseSync(filename);
+    expect(
+      db
+        .prepare(
+          "UPDATE sync_receipts SET digest = ? WHERE account_binding = 'alpha' AND submission_id = 'first'",
+        )
+        .run(digest).changes,
+    ).toBe(1);
+    expect(db.prepare("PRAGMA integrity_check").get()?.integrity_check).toBe("ok");
+  }
+  {
+    using store = openSyncStore(filename);
+    const alpha = sessionFor(store.history("alpha"));
+    expect(push(store, alpha, put("lunch", "first", null, mealContent("shared"))).results).toEqual([
+      expect.objectContaining({ status: "rejected", code: "submission-reused" }),
+    ]);
+  }
+  const before = readFileSync(filename);
+  await expect(verifySyncSnapshot(filename)).rejects.toThrow(
+    /^A stored sync receipt has an invalid request digest$/,
+  );
+  expect(readFileSync(filename)).toEqual(before);
+});
+
+test.each([
   ["retryable", { status: "retryable", submissionId: "first", reason: "temporarily-unavailable" }],
   [
     "reused ID",
