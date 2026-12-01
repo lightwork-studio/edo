@@ -24,4 +24,5 @@ exposes the [catalog preview routes](apps/sync-node/README.md). The preview star
 so a device needs a reachable HTTPS endpoint. The app sends the scanned barcode to that endpoint.
 
 See the [design gallery](docs/design/index.html), [contributing guide](CONTRIBUTING.md)
-and [license map](LICENSE.md).
+and [license map](LICENSE.md). The [beta smoke and recovery guide](docs/beta-smoke.md) covers
+local data retention and what to record when reporting a failure.

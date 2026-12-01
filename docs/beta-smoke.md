@@ -75,6 +75,28 @@ datum_tag_monat_jahr_stunde_minute;bezeichnung;interne_id;kj;kj_aktivitaeten;fet
   fully downloaded device-local copy and retry once. Keep the original and leave restore open
   until the preview and restore succeed. FDDB picker results count toward the CSV check.
 
+## What the local pilot stores
+
+- **Diary.** Edo keeps meals, the personal food library, weigh-ins and nutrition targets in
+  app-private SQLite storage. Logged foods carry the portion and nutrition values captured when
+  they were added. A schema upgrade of an existing versioned diary requires a verified SQLite
+  recovery copy. Edo leaves that copy beside the diary. Device backup and transfer coverage
+  depends on the platform and device settings.
+- **Packaged-food cache.** Edo stores cached Open Food Facts products in a separate SQLite file in
+  the operating system's cache directory. It protects favorites and products logged in a window
+  covering 30 diary calendar days through today and two future days for travel. Other product
+  payloads use a 4 MiB least-recently-used budget. Retained products and SQLite overhead can make
+  the file larger. Barcode lookups can recheck cached values after seven days. The operating
+  system can clear the cache. Saved portions and nutrition remain available from the diary.
+- **Shared diary files.** Edo stages the clear-text JSON in its cache for the device share sheet.
+  It attempts to remove staged files at least 24 hours old on startup, foregrounding, local
+  midnight while running, and the next export. Cleanup skips the active share. A copy saved
+  or shared elsewhere follows the destination's retention rules. [Archive contents](private-archive.md)
+- **Catalog lookup.** Bundled BLS search runs on the device. When a build has an online catalog
+  configured, barcode lookups can send the code in the path of an unauthenticated HTTPS GET.
+  Edo's catalog Worker uses client IP metadata to limit lookup rates.
+  [Bundled catalog attribution](../LICENSE.md) · [Open Food Facts attribution](../packages/off-import/README.md)
+
 ## Data and support evidence
 
 - Document the release's actual diary storage, system backup and export behavior. Edo's local
