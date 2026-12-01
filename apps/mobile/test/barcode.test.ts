@@ -748,6 +748,49 @@ it("reports that an expanded-code lookup is rate-limited after a printed-code mi
   ).resolves.toEqual({ status: "rate-limited" });
 });
 
+it.each([false, true])(
+  "shares one deadline across the printed and expanded code requests (cached: %s)",
+  async (hasCache) => {
+    vi.useFakeTimers();
+    using db = new DatabaseSync(":memory:");
+    const cache = openPackagedFoodCache(testConnection(db));
+    const printed = "01234558";
+    const expanded = { ...product, barcode: "012345000058" };
+    if (hasCache) cache.save([expanded], 0, []);
+
+    const alternateCancelled = vi.fn();
+    const body = new ReadableStream<Uint8Array>({ cancel: alternateCancelled });
+    const request = vi.fn<typeof fetch>(async (url) => {
+      if (String(url).endsWith(printed)) {
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+        return jsonResponse({ status: "not-found" }, 404);
+      }
+      return jsonStream(body);
+    });
+    const onResult = vi.fn();
+    void lookupPackagedFood({
+      ...barcodeLookupOrder(printed, false),
+      origin: "https://example.test",
+      cache,
+      keep: () => [],
+      signal: new AbortController().signal,
+      now: () => 8 * 86400000,
+      request,
+    }).then(onResult);
+
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(onResult).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onResult).toHaveBeenCalledWith(
+      hasCache
+        ? { status: "found", products: [expanded], cached: true }
+        : { status: "unavailable" },
+    );
+    expect(alternateCancelled).toHaveBeenCalledOnce();
+  },
+);
+
 it("offers the last captured favorite after the disposable catalog cache is lost", async () => {
   using privateDb = new DatabaseSync(":memory:");
   using cacheDb = new DatabaseSync(":memory:");
