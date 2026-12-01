@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createDiaryItem } from "@edo/core";
-import { openDiary, type SqliteConnection } from "@edo/storage";
+import { openDiary, readFavoriteSnapshot, type SqliteConnection } from "@edo/storage";
 import { expect, it } from "vitest";
 import {
   readSyncBlocker,
@@ -825,5 +825,158 @@ it("compares the saved custom food copies without converting nutrition or exposi
   );
   expect(readSyncBlocker(journal, null)).toMatchObject({
     customFood: { phone: { state: "deleted" }, account: { state: "deleted" } },
+  });
+});
+
+it("reviews saved favorite membership separately from optional captured food details", async () => {
+  using db = new DatabaseSync(":memory:");
+  const {
+    sync: { journal },
+  } = await open(db);
+  const id = { provider: "open-food-facts", sourceId: "00042" };
+  const key = { kind: "favorite", id: JSON.stringify([id.provider, id.sourceId]) };
+  const food = {
+    id,
+    name: "Saved soup",
+    release: "saved-release",
+    preparation: "prepared",
+    nutrition: {
+      basis: "per-100-g",
+      nutrients: { kcal: 61, proteinG: 4, availableCarbohydratesG: null, fatG: 0, fiberG: 1 },
+    },
+  };
+  const latest = { ...key, revision: 3, state: "live", content: id };
+  const blocked = {
+    submission: { ...key, baseRevision: 1, submissionId: "older-favorite", op: "put", content: id },
+    result: { submissionId: "older-favorite", status: "conflict", reason: "stale", current: null },
+  };
+  const device = {
+    ...id,
+    food: { ...food, opaque: "future food field" },
+    opaque: "private fixture",
+  };
+  const entry = {
+    key,
+    baseRevision: 1,
+    base: null,
+    pending: { op: "put", submissionId: "newer-favorite", content: device },
+    attempt: null,
+    blocked,
+  };
+  db.exec(`INSERT INTO edo_sync_binding
+    VALUES (1, 'https://example.test', 'fixture-account', 'fixture-lineage', 3, 3)`);
+  db.prepare("INSERT INTO edo_sync_outbox VALUES (?, ?, NULL, NULL, ?)").run(
+    key.kind,
+    key.id,
+    JSON.stringify(entry),
+  );
+  db.prepare("INSERT INTO edo_sync_remote VALUES (?, ?, ?, ?)").run(
+    key.kind,
+    key.id,
+    latest.revision,
+    JSON.stringify(latest),
+  );
+  db.exec("PRAGMA query_only = ON");
+  expect(readSyncBlocker(journal, null)).toEqual({
+    state: "blocked",
+    kind: key.kind,
+    reason: "stale",
+    operation: "put",
+    next: null,
+    favorite: {
+      phone: { state: "live", favorite: { id, details: "captured", name: food.name } },
+      account: { state: "live", favorite: { id, details: "missing" } },
+    },
+  });
+  expect(db.prepare("SELECT content FROM edo_sync_outbox").get()?.content).toBe(
+    JSON.stringify(entry),
+  );
+  expect(db.prepare("SELECT content FROM edo_sync_remote").get()?.content).toBe(
+    JSON.stringify(latest),
+  );
+  db.exec("PRAGMA query_only = OFF");
+
+  const update = db.prepare("UPDATE edo_sync_remote SET revision = ?, content = ?");
+  const bls = { provider: "bls", sourceId: "F110100" };
+  expect(
+    readFavoriteSnapshot(
+      { ...bls, food: { ...food, id: bls } },
+      JSON.stringify([bls.provider, bls.sourceId]),
+    ),
+  ).toEqual({ id: bls, details: "unavailable" });
+  for (const captured of [
+    { ...food, id: { ...id, provider: "local" } },
+    { ...food, id: { ...id, sourceId: "42" } },
+    { ...food, nutrition: null },
+    { ...food, release: null },
+    null,
+  ]) {
+    update.run(3, JSON.stringify({ ...latest, content: { ...id, food: captured } }));
+    expect(readSyncBlocker(journal, null)).toMatchObject({
+      favorite: { account: { state: "live", favorite: { id, details: "unavailable" } } },
+    });
+  }
+  const saveOutbox = db.prepare("UPDATE edo_sync_outbox SET content = ?");
+  saveOutbox.run(
+    JSON.stringify({
+      ...entry,
+      blocked: {
+        ...blocked,
+        result: { ...blocked.result, current: { ...latest, content: { ...id, food } } },
+      },
+    }),
+  );
+  expect(readSyncBlocker(journal, null)).toMatchObject({
+    favorite: { account: { state: "live", favorite: { id, details: "unavailable" } } },
+  });
+  update.run(3, JSON.stringify({ ...latest, content: { ...id, sourceId: "42", food } }));
+  expect(readSyncBlocker(journal, null)).toMatchObject({
+    favorite: { account: { state: "unavailable" } },
+  });
+  saveOutbox.run(JSON.stringify(entry));
+  db.exec("DELETE FROM edo_sync_remote");
+  expect(readSyncBlocker(journal, null)).toMatchObject({
+    favorite: { account: { state: "unknown" } },
+  });
+
+  const accountDeletedAt = (revision: number) => ({
+    ...key,
+    revision,
+    state: "deleted",
+  });
+  const recordDeletionReceipt = (revision: number) =>
+    saveOutbox.run(
+      JSON.stringify({
+        ...entry,
+        blocked: {
+          ...blocked,
+          result: { ...blocked.result, reason: "deleted", current: accountDeletedAt(revision) },
+        },
+      }),
+    );
+  recordDeletionReceipt(2);
+  db.prepare("INSERT INTO edo_sync_remote VALUES (?, ?, ?, ?)").run(
+    key.kind,
+    key.id,
+    3,
+    JSON.stringify({ ...latest, content: { ...id, food } }),
+  );
+  expect(readSyncBlocker(journal, null)).toMatchObject({
+    favorite: {
+      account: { state: "live", favorite: { id, details: "captured", name: food.name } },
+    },
+  });
+  recordDeletionReceipt(3);
+  expect(readSyncBlocker(journal, null)).toMatchObject({
+    favorite: { account: { state: "unavailable" } },
+  });
+
+  update.run(4, JSON.stringify(accountDeletedAt(4)));
+  db.exec("UPDATE edo_sync_binding SET observed_revision = 4, cursor = 4");
+  saveOutbox.run(
+    JSON.stringify({ ...entry, pending: { op: "delete", submissionId: "phone-delete" } }),
+  );
+  expect(readSyncBlocker(journal, null)).toMatchObject({
+    favorite: { phone: { state: "deleted" }, account: { state: "deleted" } },
   });
 });

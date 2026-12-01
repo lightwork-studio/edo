@@ -1,3 +1,4 @@
+import { favoriteRecordId } from "@edo/contract";
 import {
   type DiaryItem,
   type DiaryMeal,
@@ -117,6 +118,29 @@ export function readFavoriteId(value: unknown): FoodId {
   const id = readFoodId(value);
   diaryId(id.sourceId, "favorite source ID");
   return id;
+}
+
+export function readFavoriteSnapshot(value: unknown, key: string) {
+  const body = record(value);
+  const id = readFavoriteId(body);
+  if (favoriteRecordId(id.provider, id.sourceId) !== key) {
+    throw new TypeError("Favorite ID does not match its saved record");
+  }
+  if (!Object.hasOwn(body, "food")) return { id, details: "missing" } as const;
+  try {
+    const food = readFood(body.food);
+    if (
+      id.provider === "open-food-facts" &&
+      food.id.provider === id.provider &&
+      food.id.sourceId === id.sourceId &&
+      food.release !== null
+    ) {
+      return { id, details: "captured", name: food.name } as const;
+    }
+  } catch {
+    // Keep confirmed membership when optional captured details are unreadable.
+  }
+  return { id, details: "unavailable" } as const;
 }
 
 function readCollection<T>(
