@@ -705,3 +705,125 @@ it("compares captured nutrition target revisions with their original dates and p
     nutritionTarget: { account: { state: "deleted" } },
   });
 });
+
+it("compares the saved custom food copies without converting nutrition or exposing extra fields", async () => {
+  using db = new DatabaseSync(":memory:");
+  const {
+    sync: { journal },
+  } = await open(db);
+  const key = { kind: "custom-food", id: "fixture-soup" };
+  const nutrients = {
+    kcal: 111.125,
+    proteinG: 4.25,
+    availableCarbohydratesG: null,
+    fatG: 0,
+    fiberG: 1.125,
+  };
+  const phone = {
+    name: "Phone soup",
+    preparation: "prepared",
+    nutrition: {
+      basis: "per-portion",
+      portionSize: { amount: 240.5, unit: "ml" },
+      gramsPerMilliliter: 1.025,
+      nutrients,
+    },
+  };
+  const account = {
+    name: "Account soup",
+    preparation: "cooked",
+    nutrition: { basis: "per-100-g", nutrients: { ...nutrients, kcal: 74.875 } },
+  };
+  const id = { provider: "local", sourceId: key.id };
+  const deviceContent = {
+    ...phone,
+    id: { ...id, opaque: "future identifier field" },
+    release: null,
+    opaque: "private synthetic field",
+    nutrition: { ...phone.nutrition, opaque: "private calculation field" },
+  };
+  const latest = {
+    ...key,
+    revision: 3,
+    state: "live",
+    content: { ...account, id, release: null },
+  };
+  const blockedSubmission = {
+    ...key,
+    baseRevision: 1,
+    submissionId: "older-food-edit",
+    op: "put",
+    content: { ...deviceContent, name: "Older phone soup" },
+  };
+  const entry = {
+    key,
+    baseRevision: 1,
+    base: null,
+    pending: { op: "put", submissionId: "newer-food-edit", content: deviceContent },
+    attempt: null,
+    blocked: {
+      submission: blockedSubmission,
+      result: {
+        submissionId: blockedSubmission.submissionId,
+        status: "conflict",
+        reason: "stale",
+        current: {
+          ...latest,
+          revision: 2,
+          content: { ...latest.content, name: "Older account soup" },
+        },
+      },
+    },
+  };
+  db.exec(`INSERT INTO edo_sync_binding
+    VALUES (1, 'https://example.test', 'fixture-account', 'fixture-lineage', 3, 3)`);
+  db.prepare("INSERT INTO edo_sync_outbox VALUES (?, ?, NULL, NULL, ?)").run(
+    key.kind,
+    key.id,
+    JSON.stringify(entry),
+  );
+  db.prepare("INSERT INTO edo_sync_remote VALUES (?, ?, ?, ?)").run(
+    key.kind,
+    key.id,
+    latest.revision,
+    JSON.stringify(latest),
+  );
+  db.exec("PRAGMA query_only = ON");
+  expect(readSyncBlocker(journal, null)).toEqual({
+    state: "blocked",
+    kind: key.kind,
+    reason: "stale",
+    operation: "put",
+    next: null,
+    customFood: {
+      phone: { state: "live", food: phone },
+      account: { state: "live", food: account },
+    },
+  });
+  expect(db.prepare("SELECT content FROM edo_sync_outbox").get()?.content).toBe(
+    JSON.stringify(entry),
+  );
+  expect(db.prepare("SELECT content FROM edo_sync_remote").get()?.content).toBe(
+    JSON.stringify(latest),
+  );
+  db.exec("PRAGMA query_only = OFF");
+
+  const update = db.prepare("UPDATE edo_sync_remote SET revision = ?, content = ?");
+  for (const badId of [
+    { ...id, sourceId: "another-food" },
+    { ...id, provider: "open-food-facts" },
+  ]) {
+    update.run(3, JSON.stringify({ ...latest, content: { ...latest.content, id: badId } }));
+    expect(readSyncBlocker(journal, null)).toMatchObject({
+      customFood: { account: { state: "unavailable" } },
+    });
+  }
+  db.exec("UPDATE edo_sync_binding SET observed_revision = 4, cursor = 4");
+  update.run(4, JSON.stringify({ ...key, revision: 4, state: "deleted" }));
+  db.prepare("UPDATE edo_sync_outbox SET content = ?").run(
+    JSON.stringify({ ...entry, pending: { op: "delete", submissionId: "phone-delete" } }),
+  );
+  expect(readSyncBlocker(journal, null)).toMatchObject({
+    customFood: { phone: { state: "deleted" }, account: { state: "deleted" } },
+  });
+});
