@@ -12,7 +12,12 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { type BarcodeResult, barcodeNotice, openFoodFactsLicenseUrl } from "./barcode";
+import {
+  type BarcodeReadSource,
+  type BarcodeResult,
+  barcodeNotice,
+  openFoodFactsLicenseUrl,
+} from "./barcode";
 import type { Strings } from "./strings";
 import { colors, DetailHeader, displayNumber, Notice, nutrientValue, styles } from "./ui";
 
@@ -26,13 +31,12 @@ const basisLabels = {
   "per-portion": "perPortion",
 } as const;
 
-export type BarcodeReadSource = "manual" | "camera" | "camera-upc-e";
-
 export function BarcodeScreen({
   t,
   locale,
   date,
   code,
+  source,
   result,
   pending,
   searchWhilePending,
@@ -47,6 +51,7 @@ export function BarcodeScreen({
   locale: string;
   date: string;
   code: string;
+  source: BarcodeReadSource;
   result: BarcodeResult | null;
   pending: boolean;
   searchWhilePending?: boolean;
@@ -57,7 +62,7 @@ export function BarcodeScreen({
   onCacheRetry?: () => void;
   openCameraInitially?: boolean;
 }) {
-  const [digits, setDigits] = useState(code);
+  const [{ digits, source: inputSource }, setInput] = useState({ digits: code, source });
   const [preview, setPreview] = useState<{ view: typeof ExpoCameraView; session: object } | null>(
     null,
   );
@@ -127,12 +132,12 @@ export function BarcodeScreen({
     }
   }
 
-  function submit(value: string, source: BarcodeReadSource = "manual") {
+  function submit(value: string, source: BarcodeReadSource) {
     const entered = value.trim();
     if (!entered || pending || submitting.current) return;
     submitting.current = true;
     closeCamera();
-    setDigits(entered);
+    setInput({ digits: entered, source });
     Keyboard.dismiss();
     onSubmit(entered, source);
   }
@@ -156,7 +161,7 @@ export function BarcodeScreen({
   }
 
   const CameraView = preview?.view;
-  const currentResult = digits.trim() === code ? result : null;
+  const currentResult = digits.trim() === code && inputSource === source ? result : null;
   const lookupDisabled = pending || !digits.trim();
 
   return (
@@ -208,19 +213,23 @@ export function BarcodeScreen({
             placeholderTextColor={colors.muted}
             value={digits}
             onFocus={closeCamera}
-            onChangeText={setDigits}
+            onChangeText={(text) =>
+              setInput((input) =>
+                text === input.digits ? input : { digits: text, source: "manual" },
+              )
+            }
             editable={!pending}
             inputMode="numeric"
             autoCorrect={false}
             returnKeyType="search"
-            onSubmitEditing={() => submit(digits)}
+            onSubmitEditing={() => submit(digits, inputSource)}
             style={local.input}
           />
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ disabled: lookupDisabled }}
             disabled={lookupDisabled}
-            onPress={() => submit(digits)}
+            onPress={() => submit(digits, inputSource)}
             style={({ pressed }) => [
               styles.primary,
               lookupDisabled && styles.faded,

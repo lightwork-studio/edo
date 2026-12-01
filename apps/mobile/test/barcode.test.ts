@@ -681,13 +681,48 @@ it("falls back to a cached UPC-E product that was previously entered verbatim", 
   cache.save([literal], 10, []);
   await expect(
     lookupPackagedFood({
-      ...barcodeLookupOrder(literal.barcode, true),
+      ...barcodeLookupOrder(literal.barcode, "camera-upc-e"),
       cache,
       keep: () => [],
       origin: null,
       signal: new AbortController().signal,
     }),
   ).resolves.toEqual({ status: "found", products: [literal], cached: true });
+});
+
+it("keeps a camera-identified EAN-8 separate from an ambiguous UPC-E alias", async () => {
+  using db = new DatabaseSync(":memory:");
+  const cache = openPackagedFoodCache(testConnection(db));
+  // Both the printed EAN-8 and its possible UPC-E expansion have valid check digits.
+  const printed = "01234558";
+  const expanded = { ...product, barcode: "012345000058" };
+  cache.save([expanded], Date.now(), []);
+  const request = vi.fn(async (url: string) =>
+    url.endsWith(expanded.barcode)
+      ? jsonResponse({ status: "found", products: [expanded] }, 200)
+      : jsonResponse({ status: "not-found" }, 404),
+  );
+  const lookup = {
+    ...barcodeLookupOrder(printed, "camera"),
+    keep: () => [],
+    signal: new AbortController().signal,
+    request,
+  };
+
+  await expect(
+    lookupPackagedFood({ ...lookup, origin: "https://example.test", cache: null }),
+  ).resolves.toEqual({ status: "not-found" });
+  expect(request.mock.calls.map(([url]) => url.split("/").at(-1))).toEqual([printed]);
+  await expect(lookupPackagedFood({ ...lookup, origin: null, cache })).resolves.toEqual({
+    status: "unavailable",
+  });
+  const direct = { ...product, id: { ...product.id, sourceId: "ean-8" }, barcode: printed };
+  cache.save([direct], Date.now(), []);
+  await expect(lookupPackagedFood({ ...lookup, origin: null, cache })).resolves.toEqual({
+    status: "found",
+    products: [direct],
+    cached: true,
+  });
 });
 
 it("uses the printed code first for manual entry and finds an expanded UPC-E online or offline", async () => {
@@ -701,7 +736,7 @@ it("uses the printed code first for manual entry and finds an expanded UPC-E onl
       : jsonResponse({ status: "not-found" }, 404),
   );
   const lookup = {
-    ...barcodeLookupOrder(printed, false),
+    ...barcodeLookupOrder(printed, "manual"),
     cache,
     keep: () => [],
     signal: new AbortController().signal,
@@ -738,7 +773,7 @@ it("reports that an expanded-code lookup is rate-limited after a printed-code mi
       : jsonResponse({ status: "rate-limited" }, 429);
   await expect(
     lookupPackagedFood({
-      ...barcodeLookupOrder(printed, false),
+      ...barcodeLookupOrder(printed, "manual"),
       origin: "https://example.test",
       cache: null,
       keep: () => [],
@@ -769,7 +804,7 @@ it.each([false, true])(
     });
     const onResult = vi.fn();
     void lookupPackagedFood({
-      ...barcodeLookupOrder(printed, false),
+      ...barcodeLookupOrder(printed, "manual"),
       origin: "https://example.test",
       cache,
       keep: () => [],
