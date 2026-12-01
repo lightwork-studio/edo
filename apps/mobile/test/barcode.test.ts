@@ -252,6 +252,55 @@ it("keeps a known barcode available when a response is too large or has duplicat
   await expect(lookupPackagedFood({ ...input, request: limited })).resolves.toEqual(expected);
 });
 
+it("preserves the cache after malformed UTF-8 but accepts valid Unicode product names", async () => {
+  using db = new DatabaseSync(":memory:");
+  const cache = openPackagedFoodCache(testConnection(db));
+  cache.save([product], 0, []);
+  const now = 8 * 86400000;
+  const input = {
+    code: product.barcode,
+    origin: "https://example.test",
+    cache,
+    keep: () => [],
+    now: () => now,
+    signal: new AbortController().signal,
+  };
+  const incoming = {
+    status: "found",
+    source: "catalog",
+    releaseManifestSha256: "a".repeat(64),
+    products: [{ ...product, name: "M~hrensaft" }],
+  };
+  const bytes = new TextEncoder().encode(JSON.stringify(incoming));
+  bytes[bytes.indexOf(0x7e)] = 0xff;
+  const request = async () =>
+    jsonStream(
+      new ReadableStream<Uint8Array>({
+        start(stream) {
+          stream.enqueue(bytes);
+          stream.close();
+        },
+      }),
+    );
+  await expect(lookupPackagedFood({ ...input, request })).resolves.toEqual({
+    status: "found",
+    products: [product],
+    cached: true,
+  });
+  expect(cache.findByIds([product.id.sourceId], now)).toEqual([{ product, checkedAt: 0 }]);
+
+  const updated = { ...product, name: "Möhrensaft �" };
+  const valid = async () => jsonResponse({ ...incoming, products: [updated] }, 200);
+  await expect(lookupPackagedFood({ ...input, request: valid })).resolves.toEqual({
+    status: "found",
+    products: [updated],
+    cached: false,
+  });
+  expect(cache.findByIds([product.id.sourceId], now)).toEqual([
+    { product: updated, checkedAt: now },
+  ]);
+});
+
 it("keeps a complete barcode group with over 100 products available offline", async () => {
   const aliasBarcode = `0${product.barcode}`;
   const aliases = Array.from({ length: 100 }, (_, position) => ({
