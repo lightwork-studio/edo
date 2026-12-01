@@ -524,7 +524,7 @@ function Results({
         <>
           {notices}
           {(bls === undefined || cached === undefined) && <Notice text={t.loading} pending />}
-          {db && bls === null && (cached?.length ?? 0) === 0 && (
+          {db && bls === null && (
             <Notice
               text={t.searchError}
               action={{ label: t.retry, onPress: () => setAttempt((attempt) => attempt + 1) }}
