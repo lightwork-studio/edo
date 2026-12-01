@@ -271,6 +271,34 @@ interface LookupOptions {
   request?: CatalogFetch;
 }
 
+interface LookupDeadline {
+  signal: AbortSignal;
+  interrupted: Promise<CatalogResult>;
+}
+
+async function withLookupDeadline<T>(
+  signal: AbortSignal,
+  lookup: (deadline: LookupDeadline) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController();
+  // The lookup must finish even when the network adapter does not settle on abort.
+  const interrupted = new Promise<CatalogResult>((resolve) => {
+    controller.signal.addEventListener("abort", () => resolve({ status: "unavailable" }), {
+      once: true,
+    });
+  });
+  const abort = () => controller.abort();
+  signal.addEventListener("abort", abort, { once: true });
+  const timer = setTimeout(abort, lookupTimeoutMs);
+  try {
+    return await lookup({ signal: controller.signal, interrupted });
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", abort);
+    controller.abort();
+  }
+}
+
 export async function revalidatePackagedSelection(
   product: PackagedFood,
   options: Omit<LookupOptions, "code">,
@@ -280,7 +308,9 @@ export async function revalidatePackagedSelection(
       ? product.barcode
       : normalizeOpenFoodFactsBarcode(product.barcode);
   if (!code) return null;
-  const result = await lookupCode({ ...options, code }, true);
+  const result = await withLookupDeadline(options.signal, (deadline) =>
+    lookupCode({ ...options, code }, deadline, true),
+  );
   const updated =
     result.status === "found" && !result.cached
       ? result.products.find(({ id }) => id.sourceId === product.id.sourceId)
@@ -291,32 +321,38 @@ export async function revalidatePackagedSelection(
 export async function lookupPackagedFood(
   options: LookupOptions & { alternateCode?: string },
 ): Promise<BarcodeResult> {
-  const result = await lookupCode(options);
-  if (
-    !options.alternateCode ||
-    options.alternateCode === options.code ||
-    options.signal.aborted ||
-    result.status === "found"
-  )
+  return withLookupDeadline(options.signal, async (deadline) => {
+    const result = await lookupCode(options, deadline);
+    if (
+      !options.alternateCode ||
+      options.alternateCode === options.code ||
+      options.signal.aborted ||
+      result.status === "found"
+    )
+      return result;
+    // A UPC-E may be stored as printed or expanded to its GTIN-12.
+    const alternate = await lookupCode(
+      {
+        ...options,
+        code: options.alternateCode,
+        origin: result.status === "not-found" ? options.origin : null,
+      },
+      deadline,
+    );
+    if (
+      alternate.status === "found" ||
+      (result.status === "not-found" &&
+        (alternate.status === "rate-limited" || alternate.status === "unavailable"))
+    ) {
+      return alternate;
+    }
     return result;
-  // A UPC-E may be stored as printed or expanded to its GTIN-12.
-  const alternate = await lookupCode({
-    ...options,
-    code: options.alternateCode,
-    origin: result.status === "not-found" ? options.origin : null,
   });
-  if (
-    alternate.status === "found" ||
-    (result.status === "not-found" &&
-      (alternate.status === "rate-limited" || alternate.status === "unavailable"))
-  ) {
-    return alternate;
-  }
-  return result;
 }
 
 async function lookupCode(
   { code, origin, cache, keep, signal, now = Date.now, request = fetch }: LookupOptions,
+  deadline: LookupDeadline,
   revalidate = false,
 ): Promise<BarcodeResult> {
   if (signal.aborted) return { status: "unavailable" };
@@ -333,40 +369,21 @@ async function lookupCode(
   const cacheHit: BarcodeResult | undefined = cached.length
     ? { status: "found", products: cached.map(({ product }) => product), cached: true }
     : undefined;
-  if (
-    cacheHit &&
-    (!origin || (!revalidate && cached.every((row) => isFresh(row.checkedAt, checkedAt))))
-  )
+  if (cacheHit && !revalidate && cached.every((row) => isFresh(row.checkedAt, checkedAt)))
     return cacheHit;
-  if (!origin || signal.aborted) return { status: "unavailable" };
-  const controller = new AbortController();
-  // The lookup must finish even when the network adapter does not settle on abort.
-  const interrupted = new Promise<CatalogResult>((resolve) => {
-    controller.signal.addEventListener("abort", () => resolve({ status: "unavailable" }), {
-      once: true,
-    });
-  });
-  const abort = () => controller.abort();
-  signal.addEventListener("abort", abort, { once: true });
-  const timer = setTimeout(abort, lookupTimeoutMs);
+  if (!origin || deadline.signal.aborted) return cacheHit ?? { status: "unavailable" };
+  const result = await Promise.race([
+    fromCatalog(origin, cleaned, key, deadline.signal, request),
+    deadline.interrupted,
+  ]);
+  if (signal.aborted) return { status: "unavailable" };
+  if (deadline.signal.aborted) return cacheHit ?? { status: "unavailable" };
+  if (result.status !== "found") return cacheHit ?? result;
   try {
-    const result = await Promise.race([
-      fromCatalog(origin, cleaned, key, controller.signal, request),
-      interrupted,
-    ]);
-    if (signal.aborted) return { status: "unavailable" };
-    if (result.status !== "found") return cacheHit ?? result;
-    try {
-      if (result.complete)
-        cache?.saveBarcodeCandidates(cleaned, result.products, checkedAt, keep());
-      else cache?.save(result.products, checkedAt, keep());
-    } catch {
-      // A failed cache write does not change the trusted result of this lookup.
-    }
-    return { status: "found", products: result.products, cached: false };
-  } finally {
-    clearTimeout(timer);
-    signal.removeEventListener("abort", abort);
-    controller.abort();
+    if (result.complete) cache?.saveBarcodeCandidates(cleaned, result.products, checkedAt, keep());
+    else cache?.save(result.products, checkedAt, keep());
+  } catch {
+    // A failed cache write does not change the trusted result of this lookup.
   }
+  return { status: "found", products: result.products, cached: false };
 }
