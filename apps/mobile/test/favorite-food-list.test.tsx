@@ -185,8 +185,8 @@ it("reports no matching Favorites after the packaged cache opens and returns no 
   expect(findNotice(screen, strings.en.libraryNoMatches)).toBeDefined();
 });
 
-it.each(["ready", "failed"] as const)(
-  "keeps a cached match selectable while BLS reads and after it is %s",
+it.each(["ready", "failed", "empty"] as const)(
+  "keeps available Favorites usable and reports the %s BLS outcome",
   async (outcome) => {
     const product = {
       id: favoriteId,
@@ -239,6 +239,7 @@ it.each(["ready", "failed"] as const)(
         search: vi.fn(),
       },
       ids: [{ provider: "bls", sourceId: bls.source_id }, favoriteId],
+      ...(outcome === "empty" && { match: (name: string) => name.startsWith("BLS") }),
       onPick,
       onRetry,
     });
@@ -249,16 +250,23 @@ it.each(["ready", "failed"] as const)(
     const pending = render(props);
     expect(findNotice(pending, strings.en.loading)).toBeDefined();
     expect(findNotice(pending, strings.en.libraryNoMatches)).toBeUndefined();
-    expect(findProps(pending, (props) => props.children === product.name)).toBeDefined();
-    const select = findProps(pending, (props) => props.accessibilityHint === strings.en.addFood);
-    select?.onPress?.();
-    expect(onPick).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: favoriteId }));
+    if (outcome !== "empty") {
+      expect(findProps(pending, (props) => props.children === product.name)).toBeDefined();
+      const select = findProps(pending, (props) => props.accessibilityHint === strings.en.addFood);
+      select?.onPress?.();
+      expect(onPick).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: favoriteId }));
+    }
 
-    if (outcome === "ready") finish([bls]);
-    else fail(new Error("BLS read failed"));
+    if (outcome === "failed") fail(new Error("BLS read failed"));
+    else finish(outcome === "ready" ? [bls] : []);
     await vi.waitFor(() => expect(findNotice(render(props), strings.en.loading)).toBeUndefined());
     const settled = render(props);
     expect(findByIds).toHaveBeenCalledTimes(1);
+    if (outcome === "empty") {
+      expect(findNotice(settled, strings.en.libraryNoMatches)).toBeDefined();
+      expect(findNotice(settled, strings.en.favoriteReadError(bls.source_id))).toBeUndefined();
+      return;
+    }
     expect(findProps(settled, (props) => props.children === product.name)).toBeDefined();
     if (outcome === "ready") {
       expect(findProps(settled, (props) => props.children === bls.alternate_name)).toBeDefined();
