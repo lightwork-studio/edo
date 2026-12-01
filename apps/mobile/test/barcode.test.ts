@@ -11,9 +11,9 @@ import {
   expandUpcE,
   foodForPackagedProduct,
   lookupPackagedFood,
+  readPackagedSelection,
   retainedProducts,
   revalidatePackagedSelection,
-  stalePackagedSelection,
 } from "../src/barcode";
 import { httpsOrigin } from "../src/catalog-origin";
 import { saveFood } from "../src/diary-view";
@@ -384,13 +384,15 @@ it("refreshes only the selected source and keeps both diary snapshots after cach
   const nextId = () => ids.next().value ?? "";
   saveFood(diary, first, { amount: 100, unit: "ml" }, nextId);
   cache.save([product], 0, retainedProducts(diary, day));
-  expect(stalePackagedSelection(prior, cache, 1)).toBeNull();
+  expect(readPackagedSelection(prior, cache, 1)).toEqual({ food: prior, recheck: null });
 
   const now = 8 * 86400000;
   // A complete lookup sees only a fresh sibling while the diary has retained the selected row.
   cache.saveBarcodeCandidates(barcode, [sibling], now, [id.sourceId, sibling.id.sourceId]);
   expect(cache.lookupBarcode(barcode, now)).toEqual([{ product: sibling, checkedAt: now }]);
-  const selected = stalePackagedSelection(prior, cache, now);
+  const stale = readPackagedSelection(prior, cache, now);
+  expect(stale.food).toBe(prior);
+  const selected = stale.recheck;
   expect(selected).toEqual(product);
   if (!selected) throw new Error("Expected an older selected product");
   const request = vi.fn(async () =>
@@ -406,11 +408,12 @@ it("refreshes only the selected source and keeps both diary snapshots after cach
   });
   expect(request).toHaveBeenCalledTimes(1);
   expect(resolved).toEqual(foodForPackagedProduct(current));
-  expect(stalePackagedSelection(prior, cache, now)).toBeNull();
-  if (!resolved) throw new Error("Expected fresh nutrition for the selected source");
+  // The row shown before the recheck can still be tapped after the cache changes.
+  const selection = readPackagedSelection(prior, cache, now);
+  expect(selection).toEqual({ food: foodForPackagedProduct(current), recheck: null });
   saveFood(
     diary,
-    { ...first, food: resolved, occurredAt: first.occurredAt + 3600000 },
+    { ...first, food: selection.food, occurredAt: first.occurredAt + 3600000 },
     { amount: 50, unit: "g" },
     nextId,
   );
@@ -431,6 +434,19 @@ it("refreshes only the selected source and keeps both diary snapshots after cach
       nutrients: { kcal: 71 },
     },
   ]);
+});
+
+it("keeps the tapped snapshot when the packaged cache cannot confirm its identity", () => {
+  const food = foodForPackagedProduct(product);
+  const findByIds = vi.fn(() => [
+    { product: { ...product, id: { ...product.id, sourceId: "another-product" } }, checkedAt: 1 },
+  ]);
+  expect(readPackagedSelection(food, { findByIds }, 1)).toEqual({ food, recheck: null });
+  findByIds.mockImplementationOnce(() => {
+    throw new Error("Cache unavailable");
+  });
+  expect(readPackagedSelection(food, { findByIds }, 1)).toEqual({ food, recheck: null });
+  expect(readPackagedSelection(food, null, 1)).toEqual({ food, recheck: null });
 });
 
 it("keeps the selected local product when the refresh is unavailable, missing or canceled", async () => {

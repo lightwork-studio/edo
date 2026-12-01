@@ -125,17 +125,21 @@ export function foodForPackagedProduct(product: PackagedFood): Food {
   };
 }
 
-export function stalePackagedSelection(
+export function readPackagedSelection(
   food: Food,
-  cache: PackagedFoodCache | null | undefined,
+  cache: Pick<PackagedFoodCache, "findByIds"> | null | undefined,
   now: number,
-): PackagedFood | null {
-  if (food.id.provider !== "open-food-facts" || !cache) return null;
+): { food: Food; recheck: PackagedFood | null } {
+  const fallback = { food, recheck: null };
+  if (food.id.provider !== "open-food-facts" || !cache) return fallback;
   try {
     const [row] = cache.findByIds([food.id.sourceId], now);
-    return row && !isFresh(row.checkedAt, now) ? row.product : null;
+    if (!row || row.product.id.sourceId !== food.id.sourceId) return fallback;
+    return isFresh(row.checkedAt, now)
+      ? { food: foodForPackagedProduct(row.product), recheck: null }
+      : { food, recheck: row.product };
   } catch {
-    return null;
+    return fallback;
   }
 }
 
