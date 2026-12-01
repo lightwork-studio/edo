@@ -279,6 +279,7 @@ interface LookupOptions {
   signal: AbortSignal;
   now?: () => number;
   request?: CatalogFetch;
+  onCacheReadError?: () => void;
 }
 
 interface LookupDeadline {
@@ -361,7 +362,16 @@ export async function lookupPackagedFood(
 }
 
 async function lookupCode(
-  { code, origin, cache, keep, signal, now = Date.now, request = fetch }: LookupOptions,
+  {
+    code,
+    origin,
+    cache,
+    keep,
+    signal,
+    now = Date.now,
+    request = fetch,
+    onCacheReadError,
+  }: LookupOptions,
   deadline: LookupDeadline,
   revalidate = false,
 ): Promise<BarcodeResult> {
@@ -374,7 +384,7 @@ async function lookupCode(
   try {
     cached = cache?.lookupBarcode(cleaned, checkedAt) ?? [];
   } catch {
-    // The separately disposable cache can fail while lookup and the diary stay usable.
+    onCacheReadError?.();
   }
   const cacheHit: BarcodeResult | undefined = cached.length
     ? { status: "found", products: cached.map(({ product }) => product), cached: true }

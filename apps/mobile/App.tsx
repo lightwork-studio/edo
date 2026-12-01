@@ -893,7 +893,7 @@ function DiaryApp({
         today={today}
         diary={diary}
         cache={cachedProducts}
-        onCacheRetry={packagedCache.value === "error" ? packagedCache.retry : undefined}
+        reopenCache={packagedCache.retry}
         initial={state}
         openCameraInitially={openCameraInitially}
         onBack={goBack}
