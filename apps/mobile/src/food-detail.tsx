@@ -1,4 +1,5 @@
 import {
+  amountInUnit,
   type DailyNutritionTarget,
   type DiaryItem,
   type Food,
@@ -67,6 +68,22 @@ function previewNutrition(
   }
 }
 
+function convertedPortionAmount(food: Food, from: Portion, unit: Portion["unit"]): number | null {
+  if (from.unit === unit) return from.amount;
+  const { portionSize, gramsPerMilliliter } = food.nutrition;
+  const source = from.unit === "portion" ? portionSize : from;
+  const target = unit === "portion" ? portionSize : { amount: 1, unit };
+  if (!source || !target) return null;
+  try {
+    const servings = from.unit === "portion" ? from.amount : 1;
+    const amount =
+      (amountInUnit(source, target.unit, gramsPerMilliliter) / target.amount) * servings;
+    return amount > 0 && amount <= Number.MAX_SAFE_INTEGER ? amount : null;
+  } catch {
+    return null;
+  }
+}
+
 export function FoodDetail({
   t,
   locale,
@@ -105,6 +122,7 @@ export function FoodDetail({
   const compact = width < 350 || largeText;
   const star = favorite && "toggle" in favorite ? favorite : undefined;
   const submitted = useRef(false);
+  const conversionSource = useRef<Portion | null>(null);
   const amount = unit === initialUnit && value === initialText ? initial : readAmount(value);
   const proposed =
     originalItem && unit === initialUnit && amount === originalItem.portion.amount
@@ -180,6 +198,7 @@ export function FoodDetail({
   }
 
   function change(next: string) {
+    conversionSource.current = null;
     setValue(next);
     setError(null);
   }
@@ -280,9 +299,16 @@ export function FoodDetail({
                     onPress={() => {
                       if (unit === candidate) return;
                       setUnit(candidate);
-                      const next =
+                      const defaultAmount =
                         candidate === initialUnit ? initial : candidate === "portion" ? 1 : 100;
-                      change(displayAmount(next, locale));
+                      // Convert from the last explicit amount so unit-only round trips stay exact.
+                      const entered =
+                        conversionSource.current ?? (amount === null ? null : { amount, unit });
+                      const next = entered
+                        ? convertedPortionAmount(food, entered, candidate)
+                        : defaultAmount;
+                      change(next === null ? "" : displayAmount(next, locale));
+                      conversionSource.current = entered;
                     }}
                     style={[local.unit, unit === candidate && local.selectedUnit]}
                   >
