@@ -15,9 +15,14 @@ const component = vi.hoisted(() => ({
   state: [] as unknown[],
   nextState: 0,
   effects: [] as Array<() => undefined | (() => void)>,
+  searchBls: vi.fn(),
 }));
 
 vi.mock("expo", () => ({ isRunningInExpoGo: () => false }));
+vi.mock("@edo/catalog-import/bls-search", async (original) => ({
+  ...(await original<typeof import("@edo/catalog-import/bls-search")>()),
+  searchBls: component.searchBls,
+}));
 
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
@@ -85,9 +90,12 @@ type NodeProps = {
   horizontal?: boolean;
   keyboardDismissMode?: string;
   keyboardShouldPersistTaps?: string;
+  ListEmptyComponent?: ReactNode;
+  ListHeaderComponent?: ReactNode;
   sections?: unknown;
   style?: unknown;
   testID?: string;
+  text?: string;
   value?: string;
 };
 
@@ -123,7 +131,9 @@ const recipes: readonly Food[] = [
 const onQuery = vi.fn();
 const onScopeChange = vi.fn();
 
-function renderSearch() {
+type SearchProps = Parameters<typeof SearchScreen>[0];
+
+function renderSearch(overrides: Partial<SearchProps> = {}) {
   component.nextState = 0;
   component.effects.length = 0;
   return SearchScreen({
@@ -152,6 +162,7 @@ function renderSearch() {
     onPick: vi.fn(),
     onPickRecent: vi.fn(),
     onBack: vi.fn(),
+    ...overrides,
   });
 }
 
@@ -245,3 +256,77 @@ test("updates controls when the keyboard opens and closes after mounting", () =>
   expect(onScopeChange).not.toHaveBeenCalled();
   expect(device.keyboardListeners.size).toBe(0);
 });
+
+test.each([
+  { source: "packaged cache", status: "opening", notice: strings.de.loading },
+  { source: "packaged cache", status: "failed", notice: strings.de.favoriteCacheUnavailable },
+  { source: "BLS", status: "opening", notice: strings.de.loading },
+  { source: "BLS", status: "failed", notice: strings.de.catalogError },
+  { source: "personal foods", status: "failed", notice: strings.de.searchPersonalError },
+  { source: "all sources", status: "empty", notice: null },
+] as const)(
+  "reports an All search miss after results settle ($source $status)",
+  async ({ source, status, notice }) => {
+    vi.useFakeTimers();
+    try {
+      component.searchBls.mockReset().mockResolvedValue([]);
+      component.state.length = 0;
+      const emptyCache = {
+        search: vi.fn(() => []),
+        findByIds: vi.fn(),
+        lookupBarcode: vi.fn(),
+        prune: vi.fn(),
+        save: vi.fn(),
+        saveBarcodeCandidates: vi.fn(),
+      };
+      const currentDb =
+        source === "BLS"
+          ? status === "failed"
+            ? "error"
+            : null
+          : ({} as Exclude<SearchProps["catalog"], "error" | null>);
+      const screen = renderSearch({
+        catalog: currentDb,
+        query: "unknown fixture product",
+        scope: "all",
+        personalRecipes: [],
+        personalFoodError: source === "personal foods",
+        packagedCache:
+          source === "packaged cache" ? (status === "failed" ? "error" : null) : emptyCache,
+        onPackagedCacheRetry:
+          source === "packaged cache" && status === "failed" ? vi.fn() : undefined,
+      });
+      const results = find(
+        screen,
+        (node) => typeof node.type === "function" && node.type.name === "Results",
+      );
+      if (typeof results?.type !== "function") throw new Error("Missing All search results");
+      const renderResults = results.type as (props: NodeProps) => ReactNode;
+      component.state.length = 0;
+      component.nextState = 0;
+      component.effects.length = 0;
+      renderResults(results.props);
+      for (const effect of component.effects) effect();
+      await vi.advanceTimersByTimeAsync(150);
+      component.nextState = 0;
+
+      const foodResults = renderResults(results.props);
+      if (!isValidElement<NodeProps>(foodResults) || typeof foodResults.type !== "function")
+        throw new Error("Missing food results list");
+      const list = (foodResults.type as (props: NodeProps) => ReactNode)(foodResults.props);
+      if (!isValidElement<NodeProps>(list)) throw new Error("Missing section list");
+      const emptyNotice = find(
+        list.props.ListEmptyComponent,
+        (node) => node.props.text === strings.de.noResults,
+      );
+      expect(component.searchBls).toHaveBeenCalledTimes(source === "BLS" ? 0 : 1);
+      expect(Boolean(emptyNotice)).toBe(status === "empty");
+      if (notice)
+        expect(
+          find(list.props.ListHeaderComponent, (node) => node.props.text === notice),
+        ).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
