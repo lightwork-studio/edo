@@ -12,7 +12,12 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { type BarcodeResult, barcodeNotice, openFoodFactsLicenseUrl } from "./barcode";
+import {
+  type BarcodeReadSource,
+  type BarcodeResult,
+  barcodeNotice,
+  openFoodFactsLicenseUrl,
+} from "./barcode";
 import type { Strings } from "./strings";
 import { colors, DetailHeader, displayNumber, Notice, nutrientValue, styles } from "./ui";
 
@@ -25,8 +30,6 @@ const basisLabels = {
   "per-100-ml": "per100ml",
   "per-portion": "perPortion",
 } as const;
-
-export type BarcodeReadSource = "manual" | "camera" | "camera-upc-e";
 
 export function BarcodeScreen({
   t,

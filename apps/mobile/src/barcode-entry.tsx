@@ -3,12 +3,13 @@ import type { DiaryStore, MyFoodsStore, PackagedFoodCache } from "@edo/storage";
 import { fetch } from "expo/fetch";
 import { useEffect, useState } from "react";
 import {
+  type BarcodeReadSource,
   type BarcodeResult,
   barcodeLookupOrder,
   lookupPackagedFood,
   retainedProducts,
 } from "./barcode";
-import { type BarcodeReadSource, BarcodeScreen } from "./barcode-screen";
+import { BarcodeScreen } from "./barcode-screen";
 import { packagedCatalogOrigin } from "./catalog-origin";
 import type { Strings } from "./strings";
 
@@ -60,7 +61,7 @@ export function BarcodeEntry({
     if (!submitted || cache === undefined) return;
     const controller = new AbortController();
     void lookupPackagedFood({
-      ...barcodeLookupOrder(submitted.code, submitted.source === "camera-upc-e"),
+      ...barcodeLookupOrder(submitted.code, submitted.source),
       origin: packagedCatalogOrigin,
       cache,
       keep: () => retainedProducts(diary, today),

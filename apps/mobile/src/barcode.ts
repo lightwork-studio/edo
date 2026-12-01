@@ -12,6 +12,8 @@ export type BarcodeResult =
   | { status: "found"; products: readonly PackagedFood[]; cached: boolean }
   | { status: "invalid" | "not-found" | "unavailable" | "rate-limited" };
 
+export type BarcodeReadSource = "manual" | "camera" | "camera-upc-e";
+
 type CatalogResult =
   | { status: "found"; products: readonly PackagedFood[]; complete: boolean }
   | Exclude<BarcodeResult, { status: "found" }>;
@@ -72,10 +74,14 @@ export function expandUpcE(code: string): string | null {
   return sum % 10 === 0 ? expanded : null;
 }
 
-export function barcodeLookupOrder(code: string, cameraUpcE: boolean) {
+export function barcodeLookupOrder(code: string, source: BarcodeReadSource) {
+  // The camera already identified the format of a non-UPC-E scan.
+  if (source === "camera") return { code };
   const expanded = expandUpcE(code);
   if (expanded === null) return { code };
-  return cameraUpcE ? { code: expanded, alternateCode: code } : { code, alternateCode: expanded };
+  return source === "camera-upc-e"
+    ? { code: expanded, alternateCode: code }
+    : { code, alternateCode: expanded };
 }
 
 export function* recentPackagedDays(today: string): Iterable<string> {
