@@ -1,10 +1,16 @@
+import type { PackagedFood } from "@edo/core";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { BarcodeEntry } from "../src/barcode-entry";
 import { BarcodeScreen } from "../src/barcode-screen";
 import { strings } from "../src/strings";
 
-const state = vi.hoisted(() => ({ values: [] as unknown[], next: 0 }));
+const state = vi.hoisted(() => ({
+  values: [] as unknown[],
+  next: 0,
+  effect: undefined as (() => void) | undefined,
+  request: vi.fn<typeof fetch>(),
+}));
 
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
@@ -19,7 +25,9 @@ vi.mock("react", async (importOriginal) => ({
     ];
   },
   useRef: (initial: unknown) => ({ current: initial }),
-  useEffect: () => {},
+  useEffect: (effect: () => void) => {
+    state.effect = effect;
+  },
   useEffectEvent: (callback: unknown) => callback,
   useLayoutEffect: () => {},
 }));
@@ -35,7 +43,8 @@ vi.mock("react-native", () => ({
   View: "View",
 }));
 
-vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
+vi.mock("expo/fetch", () => ({ fetch: state.request }));
+vi.mock("../src/catalog-origin", () => ({ packagedCatalogOrigin: "https://catalog.example" }));
 vi.mock("../src/ui", () => ({
   colors: {},
   DetailHeader: "DetailHeader",
@@ -88,6 +97,8 @@ function render(
 
 beforeEach(() => {
   state.values.length = 0;
+  state.effect = undefined;
+  state.request.mockReset();
 });
 
 it.each(["button", "keyboard"] as const)(
@@ -159,7 +170,7 @@ it.each(["Today", "Add Food"])(
       locale: "en-GB",
       date: "",
       today: "2026-12-01",
-      diary: {} as Parameters<typeof BarcodeEntry>[0]["diary"],
+      diary: { listFavorites: () => [], listCapturedPackagedFoodIds: () => [] },
       cache: undefined,
       initial: { code: "", result: null },
       onPick: vi.fn(),
@@ -181,5 +192,94 @@ it.each(["Today", "Add Food"])(
     notice?.props.action?.onPress();
     expect(entryPoint === "Today" ? onSearch : onBack).toHaveBeenCalledOnce();
     expect(entryPoint === "Today" ? onBack : onSearch).not.toHaveBeenCalled();
+  },
+);
+
+const packaged = {
+  id: { provider: "open-food-facts", sourceId: "test-juice" },
+  name: "Synthetic juice",
+  barcode: "034000470693",
+  alternateName: null,
+  release: "fixture",
+  preparation: "as-sold",
+  nutrition: null,
+} satisfies PackagedFood;
+
+it.each([
+  { httpStatus: 404, resultStatus: "not-found", canReopen: true },
+  { httpStatus: 503, resultStatus: "unavailable", canReopen: true },
+  { httpStatus: 200, resultStatus: "found", canReopen: false },
+  { httpStatus: 429, resultStatus: "rate-limited", canReopen: false },
+] as const)(
+  "handles a cache read failure with catalog HTTP $httpStatus",
+  async ({ httpStatus, resultStatus, canReopen }) => {
+    const response =
+      httpStatus === 200 ? { status: "found", products: [packaged] } : { status: resultStatus };
+    state.request.mockResolvedValueOnce(Response.json(response, { status: httpStatus }));
+    const broken = {
+      lookupBarcode() {
+        throw new Error("Unreadable synthetic cache");
+      },
+      findByIds: vi.fn(),
+      prune: vi.fn(),
+      save: vi.fn(),
+      saveBarcodeCandidates: vi.fn(),
+      search: vi.fn(),
+    };
+    const recovered = {
+      ...broken,
+      lookupBarcode: vi.fn((_code: string, checkedAt: number) => [
+        { product: packaged, checkedAt },
+      ]),
+    };
+    type EntryProps = Parameters<typeof BarcodeEntry>[0];
+    let cache: EntryProps["cache"] = broken;
+    const onCacheRetry = vi.fn(() => {
+      cache = undefined;
+    });
+    const entryProps: Omit<EntryProps, "cache"> = {
+      t: strings.en,
+      locale: "en-GB",
+      date: "",
+      today: "2026-12-01",
+      diary: {
+        listFavorites: () => [],
+        listCapturedPackagedFoodIds: () => [],
+      },
+      initial: { code: "", result: null },
+      reopenCache: onCacheRetry,
+      onPick: vi.fn(),
+      onBack: vi.fn(),
+    };
+    const entry = () => {
+      state.next = 0;
+      return BarcodeEntry({ ...entryProps, cache }).props as Parameters<typeof BarcodeScreen>[0];
+    };
+    entry().onSubmit(packaged.barcode, "camera");
+    entry();
+    state.effect?.();
+    await vi.waitFor(() => expect(entry().result?.status).toBe(resultStatus));
+
+    const settled = entry();
+    const entryState = state.values;
+    state.values = [];
+    const notice = find(
+      render(settled.onSubmit, settled),
+      (element) => element.props.text === strings.en.favoriteCacheUnavailable,
+    );
+    state.values = entryState;
+    expect(Boolean(notice?.props.action)).toBe(canReopen);
+    if (canReopen) {
+      notice?.props.action?.onPress();
+      expect(onCacheRetry).toHaveBeenCalledOnce();
+      expect(entry()).toMatchObject({ pending: true, source: "camera", code: packaged.barcode });
+      cache = recovered;
+      entry();
+      state.effect?.();
+      await vi.waitFor(() =>
+        expect(entry().result).toEqual({ status: "found", products: [packaged], cached: true }),
+      );
+    }
+    expect(state.request).toHaveBeenCalledOnce();
   },
 );

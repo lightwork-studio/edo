@@ -1,5 +1,5 @@
 import type { PackagedFood } from "@edo/core";
-import type { DiaryStore, MyFoodsStore, PackagedFoodCache } from "@edo/storage";
+import type { PackagedFoodCache } from "@edo/storage";
 import { fetch } from "expo/fetch";
 import { useEffect, useState } from "react";
 import {
@@ -26,7 +26,7 @@ export function BarcodeEntry({
   today,
   diary,
   cache,
-  onCacheRetry,
+  reopenCache,
   initial,
   onPick,
   onBack,
@@ -37,10 +37,10 @@ export function BarcodeEntry({
   locale: string;
   date: string;
   today: string;
-  diary: DiaryStore & MyFoodsStore;
+  diary: Parameters<typeof retainedProducts>[0];
   /** Undefined while opening, null when the independent cache is unavailable. */
   cache: PackagedFoodCache | null | undefined;
-  onCacheRetry?: () => void;
+  reopenCache?: () => void;
   initial: BarcodeState;
   onPick: (food: PackagedFood, state: BarcodeState) => void;
   onBack: () => void;
@@ -56,10 +56,12 @@ export function BarcodeEntry({
     submit: NonNullable<typeof submitted>;
     cache: PackagedFoodCache | null;
     result: BarcodeResult;
+    cacheReadFailed: boolean;
   }>();
   useEffect(() => {
     if (!submitted || cache === undefined) return;
     const controller = new AbortController();
+    let cacheReadFailed = false;
     void lookupPackagedFood({
       ...barcodeLookupOrder(submitted.code, submitted.source),
       origin: packagedCatalogOrigin,
@@ -67,30 +69,32 @@ export function BarcodeEntry({
       keep: () => retainedProducts(diary, today),
       signal: controller.signal,
       request: fetch,
+      onCacheReadError: () => {
+        cacheReadFailed = true;
+      },
     }).then((result) => {
-      if (!controller.signal.aborted) setResolved({ submit: submitted, cache, result });
+      if (!controller.signal.aborted)
+        setResolved({ submit: submitted, cache, result, cacheReadFailed });
     });
     return () => controller.abort();
   }, [submitted, cache, diary, today]);
 
   const code = submitted?.code ?? initial.code;
   const source = submitted?.source ?? initial.source ?? "manual";
-  const result = submitted
-    ? resolved?.submit === submitted && resolved.cache === cache
-      ? resolved.result
-      : null
-    : initial.result;
+  const current = resolved?.submit === submitted && resolved.cache === cache ? resolved : undefined;
+  const result = submitted ? (current?.result ?? null) : initial.result;
   const pending = submitted !== null && result === null;
-  const retryCache = onCacheRetry
-    ? () => {
-        setSubmitted({
-          code,
-          source,
-          cacheRetry: true,
-        });
-        onCacheRetry();
-      }
-    : undefined;
+  const retryCache =
+    reopenCache && (cache === null || current?.cacheReadFailed)
+      ? () => {
+          setSubmitted({
+            code,
+            source,
+            cacheRetry: true,
+          });
+          reopenCache();
+        }
+      : undefined;
   return (
     <BarcodeScreen
       t={t}
