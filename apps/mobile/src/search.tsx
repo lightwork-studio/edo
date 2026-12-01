@@ -81,7 +81,7 @@ export function SearchScreen({
   onPersonalFoodRetry: () => void;
   onScopeChange: (scope: FoodSearchScope) => void;
   onRecentRetry: () => void;
-  packagedCache: PackagedFoodCache | null;
+  packagedCache: PackagedFoodCache | "error" | null;
   onPackagedCacheRetry?: () => void;
   onBarcode: () => void;
   onMyFoods: () => void;
@@ -174,8 +174,10 @@ export function SearchScreen({
           empty: t.libraryNoRecipes,
         };
   const allPersonalFoods = [...personalFoods, ...personalRecipes];
+  const canSearchPackaged = packagedCache !== null && packagedCache !== "error";
+  const canSearchCatalog = (catalog !== null && catalog !== "error") || canSearchPackaged;
   const showOpenFoodFactsCredit =
-    packagedCache !== null ||
+    canSearchPackaged ||
     (scope === "recent" && recentFoods?.some(({ id }) => id.provider === "open-food-facts"));
   const foodActions = (
     <View style={[local.foodActions, stackFoodActions && local.stackedFoodActions]}>
@@ -220,7 +222,9 @@ export function SearchScreen({
           action={{ label: t.retry, onPress: onPackagedCacheRetry }}
         />
       )}
-      {catalog === null && <Notice text={t.loading} pending />}
+      {(!canSearchCatalog || !query.trim()) && (catalog === null || packagedCache === null) && (
+        <Notice text={t.loading} pending />
+      )}
       {catalog === "error" && (
         <Notice text={t.catalogError} action={{ label: t.retry, onPress: onCatalogRetry }} />
       )}
@@ -361,10 +365,10 @@ export function SearchScreen({
             footer={foodActions}
           />
         </>
-      ) : (catalog && catalog !== "error") || packagedCache ? (
+      ) : canSearchCatalog ? (
         <Results
           key={`${language}:${query.trim()}`}
-          db={catalog === "error" ? null : catalog}
+          catalog={catalog}
           packagedCache={packagedCache}
           t={t}
           locale={locale}
@@ -407,7 +411,7 @@ export function SearchScreen({
 }
 
 function Results({
-  db,
+  catalog,
   packagedCache,
   t,
   locale,
@@ -419,8 +423,8 @@ function Results({
   notices,
   footer,
 }: {
-  db: SQLiteDatabase | null;
-  packagedCache: PackagedFoodCache | null;
+  catalog: SQLiteDatabase | "error" | null;
+  packagedCache: PackagedFoodCache | "error" | null;
   t: Strings;
   locale: string;
   language: Language;
@@ -431,6 +435,8 @@ function Results({
   notices: ReactElement;
   footer: ReactElement;
 }) {
+  const db = catalog === "error" ? null : catalog;
+  const cache = packagedCache === "error" ? null : packagedCache;
   const [blsResult, setBlsResult] = useState<{
     db: SQLiteDatabase;
     query: string;
@@ -448,13 +454,13 @@ function Results({
   const [cacheAttempt, setCacheAttempt] = useState(0);
 
   useEffect(() => {
-    if (!query || !packagedCache) return;
+    if (!query || !cache) return;
     const timer = setTimeout(() => {
-      const foods = searchCachedPackagedFoods(packagedCache, query);
-      setCachedResult({ cache: packagedCache, query, attempt: cacheAttempt, foods });
+      const foods = searchCachedPackagedFoods(cache, query);
+      setCachedResult({ cache, query, attempt: cacheAttempt, foods });
     }, 150);
     return () => clearTimeout(timer);
-  }, [packagedCache, query, cacheAttempt]);
+  }, [cache, query, cacheAttempt]);
 
   useEffect(() => {
     if (!query || !db) return;
@@ -480,24 +486,28 @@ function Results({
       </ScrollView>
     );
   }
-  const bls = !db
-    ? []
-    : blsResult?.db === db &&
-        blsResult.query === query &&
-        blsResult.language === language &&
-        blsResult.attempt === attempt
-      ? blsResult.foods
-      : undefined;
-  const cached = !packagedCache
-    ? []
-    : cachedResult?.cache === packagedCache &&
-        cachedResult.query === query &&
-        cachedResult.attempt === cacheAttempt
-      ? cachedResult.foods
-      : undefined;
+  const bls =
+    catalog === "error"
+      ? null
+      : db &&
+          blsResult?.db === db &&
+          blsResult.query === query &&
+          blsResult.language === language &&
+          blsResult.attempt === attempt
+        ? blsResult.foods
+        : undefined;
+  const cached =
+    packagedCache === "error"
+      ? null
+      : cache &&
+          cachedResult?.cache === cache &&
+          cachedResult.query === query &&
+          cachedResult.attempt === cacheAttempt
+        ? cachedResult.foods
+        : undefined;
   const fallback = usdaAfterConfirmedMiss(query, language, {
-    bls: db ? bls : null,
-    packaged: packagedCache ? cached : null,
+    bls,
+    packaged: cached,
     personal: personalAvailable ? personalFoods : null,
   });
   return (
@@ -506,7 +516,7 @@ function Results({
       foods={[...(bls ?? []), ...(cached ?? []), ...fallback]}
       personalFoods={personalFoods}
       heading={fallback.length > 0 ? t.usdaFallback : t.databaseFoods}
-      empty={bls && cached ? t.noResults : undefined}
+      empty={bls && cached && personalAvailable ? t.noResults : undefined}
       t={t}
       locale={locale}
       onPick={onPick}
@@ -514,13 +524,13 @@ function Results({
         <>
           {notices}
           {(bls === undefined || cached === undefined) && <Notice text={t.loading} pending />}
-          {bls === null && (cached?.length ?? 0) === 0 && (
+          {db && bls === null && (cached?.length ?? 0) === 0 && (
             <Notice
               text={t.searchError}
               action={{ label: t.retry, onPress: () => setAttempt((attempt) => attempt + 1) }}
             />
           )}
-          {cached === null && (
+          {cache && cached === null && (
             <Notice
               text={t.packagedCacheSearchError}
               action={{ label: t.retry, onPress: () => setCacheAttempt((attempt) => attempt + 1) }}
