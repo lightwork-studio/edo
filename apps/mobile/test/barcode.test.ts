@@ -51,6 +51,11 @@ function jsonResponse(data: unknown, status: number) {
   });
 }
 
+function jsonStream(body: ReadableStream<Uint8Array>): Response {
+  const response = new Response(null, { headers: { "Content-Type": "application/json" } });
+  return Object.defineProperty(response, "body", { value: body });
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -546,7 +551,7 @@ it("returns the cached candidate at the deadline even if fetch resolves after ab
     },
     cancel: bodyCancelled,
   });
-  respond(new Response(body, { headers: { "Content-Type": "application/json" } }));
+  respond(jsonStream(body));
   await lookup;
   await vi.advanceTimersByTimeAsync(0);
   expect(bodyCancelled).toHaveBeenCalledOnce();
@@ -564,7 +569,7 @@ it("cancels a stalled response body at the lookup deadline", async () => {
     cache: null,
     keep: () => [],
     signal: new AbortController().signal,
-    request: async () => new Response(body, { headers: { "Content-Type": "application/json" } }),
+    request: async () => jsonStream(body),
   }).then(onResult);
   await vi.advanceTimersByTimeAsync(5000);
   expect(onResult).toHaveBeenCalledWith({ status: "unavailable" });
