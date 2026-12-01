@@ -74,6 +74,7 @@ export function BarcodeEntry({
   }, [submitted, cache, diary, today]);
 
   const code = submitted?.code ?? initial.code;
+  const source = submitted?.source ?? initial.source ?? "manual";
   const result = submitted
     ? resolved?.submit === submitted && resolved.cache === cache
       ? resolved.result
@@ -84,7 +85,7 @@ export function BarcodeEntry({
     ? () => {
         setSubmitted({
           code,
-          source: submitted?.source ?? initial.source ?? "manual",
+          source,
           cacheRetry: true,
         });
         onCacheRetry();
@@ -96,11 +97,12 @@ export function BarcodeEntry({
       locale={locale}
       date={date}
       code={code}
+      source={source}
       result={result}
       pending={pending}
       searchWhilePending={pending && submitted.cacheRetry === true}
       onSubmit={(code, source) => setSubmitted({ code, source })}
-      onPick={(food) => onPick(food, { code, result, source: submitted?.source ?? initial.source })}
+      onPick={(food) => onPick(food, { code, result, source })}
       onBack={onBack}
       onSearch={onSearch}
       onCacheRetry={retryCache}
