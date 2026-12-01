@@ -51,6 +51,11 @@ function jsonResponse(data: unknown, status: number) {
   });
 }
 
+function jsonStream(body: ReadableStream<Uint8Array>): Response {
+  const response = new Response(null, { headers: { "Content-Type": "application/json" } });
+  return Object.defineProperty(response, "body", { value: body });
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -504,6 +509,71 @@ it("stops a timed-out lookup and leaves the cached candidate available", async (
   await vi.advanceTimersByTimeAsync(5000);
   await expect(lookup).resolves.toEqual({ status: "found", products: [product], cached: true });
   expect(request.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+});
+
+it("returns the cached candidate at the deadline even if fetch resolves after abort", async () => {
+  vi.useFakeTimers();
+  using db = new DatabaseSync(":memory:");
+  const cache = openPackagedFoodCache(testConnection(db));
+  cache.save([product], 0, []);
+  const now = 8 * 86400000;
+  const bodyCancelled = vi.fn();
+  let respond!: (response: Response) => void;
+  const request = vi.fn<typeof fetch>(
+    () =>
+      new Promise<Response>((resolve) => {
+        respond = resolve;
+      }),
+  );
+  const onResult = vi.fn();
+  const lookup = lookupPackagedFood({
+    code: product.barcode,
+    origin: "https://example.test",
+    cache,
+    keep: () => [],
+    now: () => now,
+    signal: new AbortController().signal,
+    request,
+  }).then(onResult);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(onResult).toHaveBeenCalledWith({ status: "found", products: [product], cached: true });
+
+  const body = new ReadableStream<Uint8Array>({
+    start(stream) {
+      stream.enqueue(
+        new TextEncoder().encode(
+          JSON.stringify({
+            status: "found",
+            products: [{ ...product, name: "Late product" }],
+          }),
+        ),
+      );
+    },
+    cancel: bodyCancelled,
+  });
+  respond(jsonStream(body));
+  await lookup;
+  await vi.advanceTimersByTimeAsync(0);
+  expect(bodyCancelled).toHaveBeenCalledOnce();
+  expect(cache.findByIds([product.id.sourceId], now)).toEqual([{ product, checkedAt: 0 }]);
+});
+
+it("cancels a stalled response body at the lookup deadline", async () => {
+  vi.useFakeTimers();
+  const bodyCancelled = vi.fn();
+  const body = new ReadableStream<Uint8Array>({ cancel: bodyCancelled });
+  const onResult = vi.fn();
+  void lookupPackagedFood({
+    code: product.barcode,
+    origin: "https://example.test",
+    cache: null,
+    keep: () => [],
+    signal: new AbortController().signal,
+    request: async () => jsonStream(body),
+  }).then(onResult);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(onResult).toHaveBeenCalledWith({ status: "unavailable" });
+  expect(bodyCancelled).toHaveBeenCalledOnce();
 });
 
 it("saves a selected barcode portion with the captured day, offset, and nutrient snapshot", async () => {
