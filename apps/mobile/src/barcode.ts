@@ -199,7 +199,7 @@ async function readCatalogJson(response: Response, signal: AbortSignal): Promise
       bytes.set(value, offset);
       offset += value.byteLength;
     }
-    return JSON.parse(new TextDecoder().decode(bytes.subarray(0, offset)));
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, offset)));
   } finally {
     signal.removeEventListener("abort", cancel);
     reader.releaseLock();
