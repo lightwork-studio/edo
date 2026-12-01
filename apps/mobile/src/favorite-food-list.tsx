@@ -103,14 +103,26 @@ export function FavoriteFoodList({
           return !food || match(food.name);
         })
       : ids;
+  function missingState(id: FoodId) {
+    const source =
+      id.provider === "bls" ? catalog : id.provider === "open-food-facts" ? cache : undefined;
+    if (source === null) return "loading";
+    const localSource = id.sourceId.startsWith("recipe:") ? recipeFoods : localFoods;
+    if (
+      source === "error" ||
+      result?.resolved.failedProviders.has(id.provider) ||
+      (id.provider === "local" && localSource === null)
+    ) {
+      return "error";
+    }
+    return "unavailable";
+  }
   const noTitleMatches =
     ready &&
     match &&
+    !showCacheRetry &&
     !listed.some(
-      (id) =>
-        result.resolved.byId.has(foodKey(id)) ||
-        (id.provider === "bls" && catalog === null) ||
-        (id.provider === "open-food-facts" && cache === null),
+      (id) => result.resolved.byId.has(foodKey(id)) || missingState(id) !== "unavailable",
     );
   return (
     <>
@@ -129,18 +141,11 @@ export function FavoriteFoodList({
         listed.map((id) => {
           const key = foodKey(id);
           const food = result.resolved.byId.get(key);
-          const source =
-            id.provider === "bls" ? catalog : id.provider === "open-food-facts" ? cache : undefined;
-          if (!food && source === null) {
+          const state = food ? "available" : missingState(id);
+          if (state === "loading") {
             return <Notice key={key} text={t.loading} pending />;
           }
-          const localSource = id.sourceId.startsWith("recipe:") ? recipeFoods : localFoods;
-          if (
-            !food &&
-            (source === "error" ||
-              result.resolved.failedProviders.has(id.provider) ||
-              (id.provider === "local" && localSource === null))
-          ) {
+          if (state === "error") {
             return (
               <Notice
                 key={key}
