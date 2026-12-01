@@ -5,6 +5,7 @@ import { type Language, strings } from "./strings";
 import {
   type BlockerJournal,
   type CustomFoodReviewSide,
+  type FavoriteReviewSide,
   type MealReviewSide,
   type NutritionTargetReviewSide,
   type RecipeReviewSide,
@@ -66,6 +67,13 @@ const copy = {
         prepared: "Prepared",
         unknown: "Preparation unknown",
       },
+    },
+    favorite: {
+      starred: "Starred",
+      unavailable: "Favorite unavailable",
+      missingDetails: "Food details were not saved",
+      unavailableDetails: "Saved food details unavailable",
+      providers: { bls: "BLS", "open-food-facts": "Open Food Facts", usda: "USDA", local: "Local" },
     },
     recipe: {
       unavailable: "Recipe contents unavailable",
@@ -147,6 +155,13 @@ const copy = {
         prepared: "Zubereitet",
         unknown: "Zubereitung unbekannt",
       },
+    },
+    favorite: {
+      starred: "Als Favorit gespeichert",
+      unavailable: "Favorit nicht verfügbar",
+      missingDetails: "Keine Lebensmitteldetails gespeichert",
+      unavailableDetails: "Gespeicherte Lebensmitteldetails nicht verfügbar",
+      providers: { bls: "BLS", "open-food-facts": "Open Food Facts", usda: "USDA", local: "Lokal" },
     },
     recipe: {
       unavailable: "Rezept nicht verfügbar",
@@ -299,6 +314,19 @@ export function SyncBlockerScreen({
                   title={words.weighIn.account}
                   side={issue.customFood.account}
                   locale={locale}
+                  language={language}
+                />
+              </>
+            ) : issue.favorite ? (
+              <>
+                <FavoriteSide
+                  title={words.weighIn.phone}
+                  side={issue.favorite.phone}
+                  language={language}
+                />
+                <FavoriteSide
+                  title={words.weighIn.account}
+                  side={issue.favorite.account}
                   language={language}
                 />
               </>
@@ -583,6 +611,46 @@ function SavedMealSide({
       ) : (
         <Text style={styles.meta}>
           {side.state === "unavailable" ? words.savedMealUnavailable : words.weighIn[side.state]}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+function FavoriteSide({
+  title,
+  side,
+  language,
+}: {
+  title: string;
+  side: FavoriteReviewSide;
+  language: Language;
+}) {
+  const words = copy[language];
+  return (
+    <View>
+      <Text accessibilityRole="header" style={styles.title}>
+        {title}
+      </Text>
+      {side.state === "live" ? (
+        <>
+          <Text style={styles.body}>{words.favorite.starred}</Text>
+          {side.favorite.details === "captured" ? (
+            <Text style={styles.body}>{side.favorite.name}</Text>
+          ) : (
+            <Text style={styles.meta}>
+              {side.favorite.details === "missing"
+                ? words.favorite.missingDetails
+                : words.favorite.unavailableDetails}
+            </Text>
+          )}
+          <Text style={styles.meta}>
+            {words.favorite.providers[side.favorite.id.provider]} · {side.favorite.id.sourceId}
+          </Text>
+        </>
+      ) : (
+        <Text style={styles.meta}>
+          {side.state === "unavailable" ? words.favorite.unavailable : words.weighIn[side.state]}
         </Text>
       )}
     </View>

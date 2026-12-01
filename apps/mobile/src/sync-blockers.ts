@@ -4,6 +4,7 @@ import {
   type NutritionTargetRecord,
   type openDiary,
   readCustomFoodSnapshot,
+  readFavoriteSnapshot,
   readMealSnapshot,
   readMealTemplateSnapshot,
   readNutritionTargetSnapshot,
@@ -42,6 +43,10 @@ export type SyncBlocker = {
     readonly phone: CustomFoodReviewSide;
     readonly account: CustomFoodReviewSide;
   };
+  readonly favorite?: {
+    readonly phone: FavoriteReviewSide;
+    readonly account: FavoriteReviewSide;
+  };
   readonly recipe?: {
     readonly phone: RecipeReviewSide;
     readonly account: RecipeReviewSide;
@@ -69,6 +74,9 @@ export type WeighInReviewSide = ReviewSide<{
 export type MealReviewSide = ReviewSide<{ readonly meal: Omit<DiaryMeal, "id"> }>;
 export type CustomFoodReviewSide = ReviewSide<{
   readonly food: Pick<Food, "name" | "preparation" | "nutrition">;
+}>;
+export type FavoriteReviewSide = ReviewSide<{
+  readonly favorite: ReturnType<typeof readFavoriteSnapshot>;
 }>;
 export type RecipeReviewSide = ReviewSide<{ readonly recipe: Omit<Recipe, "id"> }>;
 export type SavedMealReviewSide = ReviewSide<{ readonly template: Omit<SavedMealTemplate, "id"> }>;
@@ -143,6 +151,14 @@ function customFoodValues(content: Record<string, unknown>, id: string): CustomF
     // Older or unreadable local snapshots cannot be displayed as current values.
   }
   return { state: "unavailable" };
+}
+
+function favoriteValues(content: Record<string, unknown>, id: string): FavoriteReviewSide {
+  try {
+    return { state: "live", favorite: readFavoriteSnapshot(content, id) };
+  } catch {
+    return { state: "unavailable" };
+  }
 }
 
 function recipeValues(content: Record<string, unknown>, id: string): RecipeReviewSide {
@@ -237,6 +253,13 @@ export function readSyncBlocker(
           phone:
             device.op === "put" ? customFoodValues(device.content, key.id) : { state: "deleted" },
           account: latestAccountSide(review, key, customFoodValues),
+        },
+      }),
+      ...(key.kind === "favorite" && {
+        favorite: {
+          phone:
+            device.op === "put" ? favoriteValues(device.content, key.id) : { state: "deleted" },
+          account: latestAccountSide(review, key, favoriteValues),
         },
       }),
       ...(key.kind === "recipe" && {
