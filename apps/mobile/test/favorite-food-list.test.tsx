@@ -31,27 +31,34 @@ vi.mock("react-native", () => ({ Pressable: "Pressable", Text: "Text", View: "Vi
 vi.mock("../src/ui", () => ({ Notice: "Notice", nutrientValue: String, styles: {} }));
 
 type Props = Parameters<typeof FavoriteFoodList>[0];
-type NoticeProps = { text: string; action?: { onPress: () => void } };
+type ScreenProps = { children?: ReactNode; text?: string; action?: { onPress: () => void } };
 const favoriteId = { provider: "open-food-facts", sourceId: "test-oats" } as const;
 const today = "2026-12-01";
 
-function findNotice(node: ReactNode, text: string): NoticeProps | undefined {
+function findProps(
+  node: ReactNode,
+  matches: (props: ScreenProps) => boolean,
+): ScreenProps | undefined {
   if (Array.isArray(node)) {
     for (const child of node) {
-      const notice = findNotice(child, text);
-      if (notice) return notice;
+      const props = findProps(child, matches);
+      if (props) return props;
     }
     return undefined;
   }
-  if (!isValidElement<{ children?: ReactNode } & NoticeProps>(node)) return undefined;
-  if (node.type === "Notice" && node.props.text === text) return node.props;
-  return findNotice(node.props.children, text);
+  if (!isValidElement<ScreenProps>(node)) return undefined;
+  return matches(node.props) ? node.props : findProps(node.props.children, matches);
+}
+
+function findNotice(node: ReactNode, text: string) {
+  return findProps(node, (props) => props.text === text);
 }
 
 async function renderFavorite(
   cache: Props["cache"],
   onRetry: Props["onRetry"],
   diary: Props["diary"] = { listMeals: () => [] },
+  sources?: Pick<Props, "ids" | "localFoods">,
 ) {
   const props: Props = {
     t: strings.en,
@@ -68,6 +75,7 @@ async function renderFavorite(
     onPick: vi.fn(),
     onRemove: vi.fn(),
     onRetry,
+    ...sources,
   };
   FavoriteFoodList(props);
   hooks.effect?.();
@@ -93,32 +101,58 @@ it("offers recovery without claiming no Favorites match when the packaged cache 
   expect(findNotice(screen, strings.en.libraryNoMatches)).toBeUndefined();
 });
 
-it("keeps the filtered result pending while the cache could supply a different saved title", async () => {
-  const saved = {
-    id: favoriteId,
-    name: "Breakfast porridge",
-    release: "saved",
-    preparation: "as-sold",
-    nutrition: {
-      basis: "per-100-g",
-      nutrients: {
-        kcal: 100,
-        proteinG: null,
-        availableCarbohydratesG: null,
-        fatG: null,
-        fiberG: null,
+it.each(["none", "matching favorite", "retry notice"] as const)(
+  "keeps a different packaged title pending with %s in the filtered list",
+  async (sibling) => {
+    const saved = {
+      id: favoriteId,
+      name: "Breakfast porridge",
+      release: "saved",
+      preparation: "as-sold",
+      nutrition: {
+        basis: "per-100-g",
+        nutrients: {
+          kcal: 100,
+          proteinG: null,
+          availableCarbohydratesG: null,
+          fatG: null,
+          fiberG: null,
+        },
       },
-    },
-  } satisfies Food;
-  const item = createDiaryItem("item", saved, { amount: 100, unit: "g" });
-  const screen = await renderFavorite(null, vi.fn(), {
-    listMeals: (day) =>
-      day === today ? [{ id: "meal", localDay: day, occurredAt: 0, items: [item] }] : [],
-  });
+    } satisfies Food;
+    const item = createDiaryItem("item", saved, { amount: 100, unit: "g" });
+    const custom = {
+      ...saved,
+      id: { provider: "local", sourceId: "custom" },
+      name: "Rolled oats",
+    } satisfies Food;
+    const onRetry = vi.fn();
+    const screen = await renderFavorite(
+      null,
+      onRetry,
+      {
+        listMeals: (day) =>
+          day === today ? [{ id: "meal", localDay: day, occurredAt: 0, items: [item] }] : [],
+      },
+      {
+        ids: sibling === "none" ? [favoriteId] : [favoriteId, custom.id],
+        localFoods: sibling === "retry notice" ? null : [custom],
+      },
+    );
 
-  expect(findNotice(screen, strings.en.libraryNoMatches)).toBeUndefined();
-  expect(findNotice(screen, strings.en.loading)).toBeDefined();
-});
+    if (sibling === "matching favorite") {
+      expect(findProps(screen, (props) => props.children === custom.name)).toBeDefined();
+    }
+    if (sibling === "retry notice") {
+      const action = findNotice(screen, strings.en.favoriteReadError(custom.id.sourceId))?.action;
+      expect(action).toBeDefined();
+      action?.onPress();
+      expect(onRetry).toHaveBeenCalledExactlyOnceWith("local");
+    }
+    expect(findNotice(screen, strings.en.libraryNoMatches)).toBeUndefined();
+    expect(findNotice(screen, strings.en.loading)).toBeDefined();
+  },
+);
 
 it("reports no matching Favorites after the packaged cache opens and returns no product", async () => {
   const cache = {
