@@ -255,12 +255,14 @@ export function BarcodeScreen({
             onSearch={searchByName}
           />
         )}
-        {!pending && currentResult?.status === "unavailable" && onCacheRetry && (
-          <Notice
-            text={t.favoriteCacheUnavailable}
-            action={{ label: t.retry, onPress: retryCache }}
-          />
-        )}
+        {!pending &&
+          onCacheRetry &&
+          (currentResult?.status === "unavailable" || currentResult?.status === "not-found") && (
+            <Notice
+              text={t.favoriteCacheUnavailable}
+              action={{ label: t.retry, onPress: retryCache }}
+            />
+          )}
       </ScrollView>
     </>
   );
