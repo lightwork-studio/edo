@@ -45,6 +45,13 @@ function addRecentPackagedFavorites(
   }
 }
 
+interface ResolvedFavoriteFoods {
+  byId: ReadonlyMap<string, Food>;
+  fromDiary: ReadonlySet<string>;
+  packagedCacheFailed: boolean;
+  failedProviders: ReadonlySet<FoodId["provider"]>;
+}
+
 export async function resolveFavoriteFoods({
   ids,
   localFoods,
@@ -53,6 +60,7 @@ export async function resolveFavoriteFoods({
   language,
   accessedAt,
   recentDiary,
+  onWhileBlsLoads,
 }: {
   ids: readonly FoodId[];
   localFoods: readonly Food[];
@@ -61,12 +69,8 @@ export async function resolveFavoriteFoods({
   language: Language;
   accessedAt: number;
   recentDiary?: RecentDiary;
-}): Promise<{
-  byId: ReadonlyMap<string, Food>;
-  fromDiary: ReadonlySet<string>;
-  packagedCacheFailed: boolean;
-  failedProviders: ReadonlySet<FoodId["provider"]>;
-}> {
+  onWhileBlsLoads?: (available: ResolvedFavoriteFoods) => void;
+}): Promise<ResolvedFavoriteFoods> {
   const byId = new Map(localFoods.map((food) => [foodKey(food.id), food]));
   for (const id of ids) {
     if (id.provider !== "usda") continue;
@@ -90,15 +94,17 @@ export async function resolveFavoriteFoods({
     failedProviders.add("open-food-facts");
   }
   if (recentDiary) addRecentPackagedFavorites(recentDiary, offIds, byId, fromDiary);
-  if (catalog) {
-    const blsIds = ids.filter(({ provider }) => provider === "bls").map(({ sourceId }) => sourceId);
-    try {
-      for (const food of await findBlsFoods(catalog, blsIds, language)) {
-        byId.set(foodKey(food.id), food);
-      }
-    } catch {
-      failedProviders.add("bls");
-    }
+  const available = { byId, fromDiary, packagedCacheFailed, failedProviders };
+  if (!catalog) return available;
+  const blsIds = ids.filter(({ provider }) => provider === "bls").map(({ sourceId }) => sourceId);
+  if (blsIds.length === 0) return available;
+  onWhileBlsLoads?.(available);
+  try {
+    const foods = await findBlsFoods(catalog, blsIds, language);
+    const resolved = new Map(byId);
+    for (const food of foods) resolved.set(foodKey(food.id), food);
+    return { ...available, byId: resolved };
+  } catch {
+    return { ...available, failedProviders: new Set([...failedProviders, "bls"]) };
   }
-  return { byId, fromDiary, packagedCacheFailed, failedProviders };
 }

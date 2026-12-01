@@ -49,20 +49,13 @@ export function FavoriteFoodList({
     diary: Pick<DiaryStore, "listMeals">;
     today: string;
     language: Language;
+    blsPending: boolean;
     resolved: Awaited<ReturnType<typeof resolveFavoriteFoods>>;
   } | null>(null);
   useEffect(() => {
     if (!ids.length) return;
     let active = true;
-    void resolveFavoriteFoods({
-      ids,
-      localFoods: [...(localFoods ?? []), ...(recipeFoods ?? [])],
-      catalog: catalog === "error" ? null : catalog,
-      cache: cache === "error" ? null : cache,
-      language,
-      accessedAt: Date.now(),
-      recentDiary: { diary, today },
-    }).then((resolved) => {
+    function publish(resolved: NonNullable<typeof result>["resolved"], blsPending: boolean) {
       if (active)
         setResult({
           ids,
@@ -73,9 +66,20 @@ export function FavoriteFoodList({
           diary,
           today,
           language,
+          blsPending,
           resolved,
         });
-    });
+    }
+    void resolveFavoriteFoods({
+      ids,
+      localFoods: [...(localFoods ?? []), ...(recipeFoods ?? [])],
+      catalog: catalog === "error" ? null : catalog,
+      cache: cache === "error" ? null : cache,
+      language,
+      accessedAt: Date.now(),
+      recentDiary: { diary, today },
+      onWhileBlsLoads: (available) => publish(available, true),
+    }).then((resolved) => publish(resolved, false));
     return () => {
       active = false;
     };
@@ -106,7 +110,7 @@ export function FavoriteFoodList({
   function missingState(id: FoodId) {
     const source =
       id.provider === "bls" ? catalog : id.provider === "open-food-facts" ? cache : undefined;
-    if (source === null) return "loading";
+    if (source === null || (id.provider === "bls" && result?.blsPending)) return "loading";
     const localSource = id.sourceId.startsWith("recipe:") ? recipeFoods : localFoods;
     if (
       source === "error" ||
