@@ -1,5 +1,6 @@
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { BarcodeEntry } from "../src/barcode-entry";
 import { BarcodeScreen } from "../src/barcode-screen";
 import { strings } from "../src/strings";
 
@@ -34,9 +35,16 @@ vi.mock("react-native", () => ({
   View: "View",
 }));
 
-vi.mock("../src/ui", () => ({ colors: {}, DetailHeader: "DetailHeader", styles: {} }));
+vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
+vi.mock("../src/ui", () => ({
+  colors: {},
+  DetailHeader: "DetailHeader",
+  Notice: "Notice",
+  styles: {},
+}));
 
 type Props = {
+  action?: { label: string; onPress: () => void };
   children?: ReactNode;
   onChangeText?: (text: string) => void;
   onPress?: () => void;
@@ -107,3 +115,38 @@ it("treats editing a restored scan as manual entry, even when the digits are re-
   input(render(onSubmit))?.props.onSubmitEditing?.();
   expect(onSubmit).toHaveBeenCalledExactlyOnceWith("01234558", "manual");
 });
+
+it.each(["Today", "Add Food"])(
+  "offers name search from %s while the barcode cache is still opening",
+  (entryPoint) => {
+    const onSearch = vi.fn();
+    const onBack = vi.fn();
+    const entryProps: Parameters<typeof BarcodeEntry>[0] = {
+      t: strings.en,
+      locale: "en-GB",
+      date: "",
+      today: "2026-12-01",
+      diary: {} as Parameters<typeof BarcodeEntry>[0]["diary"],
+      cache: undefined,
+      initial: { code: "", result: null },
+      onPick: vi.fn(),
+      onBack,
+      onSearch: entryPoint === "Today" ? onSearch : undefined,
+    };
+    const entry = () => {
+      state.next = 0;
+      return BarcodeEntry(entryProps).props as Parameters<typeof BarcodeScreen>[0];
+    };
+    entry().onSubmit("01234558", "camera");
+    const pending = entry();
+    expect(pending.pending).toBe(true);
+
+    state.values.length = 0;
+    state.next = 0;
+    const notice = find(BarcodeScreen(pending), (element) => element.type === "Notice");
+    expect(notice?.props.action?.label).toBe(strings.en.search);
+    notice?.props.action?.onPress();
+    expect(entryPoint === "Today" ? onSearch : onBack).toHaveBeenCalledOnce();
+    expect(entryPoint === "Today" ? onBack : onSearch).not.toHaveBeenCalled();
+  },
+);
