@@ -136,7 +136,7 @@ test("switches the typed food amount between grams, portions and milliliters wit
     ["ml", "60"],
     ["g", "75"],
     ["ml", "60"],
-  ]) {
+  ] as const) {
     pressUnit(render(), label);
     const screen = render();
     expect(input(screen)?.value).toBe(expected);
