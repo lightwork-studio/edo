@@ -103,6 +103,7 @@ export function RecipeEditor({
   customFoods,
   catalog,
   packagedCache,
+  onPackagedCacheRetry,
   prepareIngredient,
   onCatalogRetry,
   newItemId,
@@ -114,7 +115,8 @@ export function RecipeEditor({
   current: Recipe | null;
   customFoods: readonly Food[];
   catalog: CatalogDatabase | "error" | null;
-  packagedCache: PackagedFoodCache | null;
+  packagedCache: PackagedFoodCache | "error" | null;
+  onPackagedCacheRetry: () => void;
   prepareIngredient: (
     food: Food,
     signal: AbortSignal,
@@ -348,6 +350,7 @@ export function RecipeEditor({
           <IngredientSearch
             catalog={catalog}
             packagedCache={packagedCache}
+            onPackagedCacheRetry={onPackagedCacheRetry}
             refreshing={refreshing}
             showPackagedLicense={!hasPackagedIngredients}
             onCatalogRetry={onCatalogRetry}
@@ -505,6 +508,7 @@ function IngredientRow({
 function IngredientSearch({
   catalog,
   packagedCache,
+  onPackagedCacheRetry,
   refreshing,
   showPackagedLicense,
   onCatalogRetry,
@@ -514,7 +518,8 @@ function IngredientSearch({
   onUseSaved,
 }: {
   catalog: CatalogDatabase | "error" | null;
-  packagedCache: PackagedFoodCache | null;
+  packagedCache: PackagedFoodCache | "error" | null;
+  onPackagedCacheRetry: () => void;
   refreshing: boolean;
   showPackagedLicense: boolean;
   onCatalogRetry: () => void;
@@ -543,7 +548,7 @@ function IngredientSearch({
   }>();
   const term = query.trim();
   useEffect(() => {
-    if (!packagedCache || !term) return;
+    if (!packagedCache || packagedCache === "error" || !term) return;
     const timer = setTimeout(() => {
       setCachedResult({
         cache: packagedCache,
@@ -583,7 +588,7 @@ function IngredientSearch({
       ? blsResult.foods
       : undefined;
   const cached =
-    !term || !packagedCache
+    !term || packagedCache === "error"
       ? []
       : cachedResult?.cache === packagedCache &&
           cachedResult.query === term &&
@@ -640,6 +645,12 @@ function IngredientSearch({
           action={{ label: t.retry, onPress: onCatalogRetry }}
         />
       )}
+      {term !== "" && packagedCache === "error" && (
+        <Notice
+          text={t.favoriteCacheUnavailable}
+          action={{ label: t.retry, onPress: onPackagedCacheRetry }}
+        />
+      )}
       {!refreshing &&
         term !== "" &&
         ((catalog !== "error" && bls === undefined) || cached === undefined) && (
@@ -657,9 +668,11 @@ function IngredientSearch({
           action={{ label: t.retry, onPress: () => setCacheAttempt((value) => value + 1) }}
         />
       )}
-      {term !== "" && matches.length === 0 && bls?.length === 0 && cached?.length === 0 && (
-        <Text style={styles.meta}>{t.noResults}</Text>
-      )}
+      {term !== "" &&
+        packagedCache !== "error" &&
+        matches.length === 0 &&
+        bls?.length === 0 &&
+        cached?.length === 0 && <Text style={styles.meta}>{t.noResults}</Text>}
     </View>
   );
 }

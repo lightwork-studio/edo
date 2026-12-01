@@ -1037,7 +1037,8 @@ function DiaryApp({
         current={route.current}
         customFoods={customFoods}
         catalog={catalog.value === "error" ? "error" : (catalog.value?.db ?? null)}
-        packagedCache={cachedProducts ?? null}
+        packagedCache={packagedCache.value === "error" ? "error" : (cachedProducts ?? null)}
+        onPackagedCacheRetry={packagedCache.retry}
         prepareIngredient={(food, signal) => {
           const cached = readPackagedSelection(food, cachedProducts, Date.now());
           return {
