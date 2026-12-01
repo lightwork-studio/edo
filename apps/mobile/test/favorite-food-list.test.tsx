@@ -1,3 +1,4 @@
+import { createDiaryItem, type Food } from "@edo/core";
 import { isValidElement, type ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { FavoriteFoodList } from "../src/favorite-food-list";
@@ -31,6 +32,8 @@ vi.mock("../src/ui", () => ({ Notice: "Notice", nutrientValue: String, styles: {
 
 type Props = Parameters<typeof FavoriteFoodList>[0];
 type NoticeProps = { text: string; action?: { onPress: () => void } };
+const favoriteId = { provider: "open-food-facts", sourceId: "test-oats" } as const;
+const today = "2026-12-01";
 
 function findNotice(node: ReactNode, text: string): NoticeProps | undefined {
   if (Array.isArray(node)) {
@@ -45,17 +48,21 @@ function findNotice(node: ReactNode, text: string): NoticeProps | undefined {
   return findNotice(node.props.children, text);
 }
 
-async function renderFavorite(cache: Props["cache"], onRetry: Props["onRetry"]) {
+async function renderFavorite(
+  cache: Props["cache"],
+  onRetry: Props["onRetry"],
+  diary: Props["diary"] = { listMeals: () => [] },
+) {
   const props: Props = {
     t: strings.en,
     locale: "en-GB",
-    ids: [{ provider: "open-food-facts", sourceId: "test-oats" }],
+    ids: [favoriteId],
     localFoods: [],
     recipeFoods: [],
     catalog: null,
     cache,
-    diary: { listMeals: () => [] },
-    today: "2026-12-01",
+    diary,
+    today,
     language: "en",
     match: (name) => name.includes("oats"),
     onPick: vi.fn(),
@@ -84,6 +91,33 @@ it("offers recovery without claiming no Favorites match when the packaged cache 
   readError?.action?.onPress();
   expect(onRetry).toHaveBeenCalledExactlyOnceWith("open-food-facts");
   expect(findNotice(screen, strings.en.libraryNoMatches)).toBeUndefined();
+});
+
+it("keeps the filtered result pending while the cache could supply a different saved title", async () => {
+  const saved = {
+    id: favoriteId,
+    name: "Breakfast porridge",
+    release: "saved",
+    preparation: "as-sold",
+    nutrition: {
+      basis: "per-100-g",
+      nutrients: {
+        kcal: 100,
+        proteinG: null,
+        availableCarbohydratesG: null,
+        fatG: null,
+        fiberG: null,
+      },
+    },
+  } satisfies Food;
+  const item = createDiaryItem("item", saved, { amount: 100, unit: "g" });
+  const screen = await renderFavorite(null, vi.fn(), {
+    listMeals: (day) =>
+      day === today ? [{ id: "meal", localDay: day, occurredAt: 0, items: [item] }] : [],
+  });
+
+  expect(findNotice(screen, strings.en.libraryNoMatches)).toBeUndefined();
+  expect(findNotice(screen, strings.en.loading)).toBeDefined();
 });
 
 it("reports no matching Favorites after the packaged cache opens and returns no product", async () => {

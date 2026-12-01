@@ -117,19 +117,22 @@ export function FavoriteFoodList({
     }
     return "unavailable";
   }
-  const noTitleMatches =
+  const noVisibleMatchOrNotice =
     ready &&
     match &&
-    !showCacheRetry &&
     !listed.some(
       (id) => result.resolved.byId.has(foodKey(id)) || missingState(id) !== "unavailable",
     );
+  // The cache can supply a different title from the diary's snapshot.
+  const waitingForPackagedTitles =
+    noVisibleMatchOrNotice && cache === null && result.resolved.fromDiary.size > 0;
+  const noTitleMatches = noVisibleMatchOrNotice && !showCacheRetry && !waitingForPackagedTitles;
   return (
     <>
       <Text accessibilityRole="header" style={styles.title}>
         {t.favorites}
       </Text>
-      {!ready && <Notice text={t.loading} pending />}
+      {(!ready || waitingForPackagedTitles) && <Notice text={t.loading} pending />}
       {noTitleMatches && <Notice text={t.libraryNoMatches} />}
       {showCacheRetry && (
         <Notice
