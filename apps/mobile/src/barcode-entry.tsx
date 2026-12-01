@@ -100,7 +100,7 @@ export function BarcodeEntry({
       source={source}
       result={result}
       pending={pending}
-      searchWhilePending={pending && submitted.cacheRetry === true}
+      searchWhilePending={pending && (cache === undefined || submitted.cacheRetry === true)}
       onSubmit={(code, source) => setSubmitted({ code, source })}
       onPick={(food) => onPick(food, { code, result, source })}
       onBack={onBack}
