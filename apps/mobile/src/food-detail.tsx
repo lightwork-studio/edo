@@ -1,4 +1,5 @@
 import {
+  amountInUnit,
   type DailyNutritionTarget,
   type DiaryItem,
   type Food,
@@ -62,6 +63,21 @@ function previewNutrition(
   if (amount === null) return null;
   try {
     return nutritionForPortion(food.nutrition, { amount, unit });
+  } catch {
+    return null;
+  }
+}
+
+function convertedPortionAmount(food: Food, from: Portion, unit: Portion["unit"]): number | null {
+  const { portionSize, gramsPerMilliliter } = food.nutrition;
+  const source = from.unit === "portion" ? portionSize : from;
+  const target = unit === "portion" ? portionSize : { amount: 1, unit };
+  if (!source || !target) return null;
+  try {
+    const servings = from.unit === "portion" ? from.amount : 1;
+    const amount =
+      (amountInUnit(source, target.unit, gramsPerMilliliter) / target.amount) * servings;
+    return amount > 0 && amount <= Number.MAX_SAFE_INTEGER ? amount : null;
   } catch {
     return null;
   }
@@ -280,9 +296,13 @@ export function FoodDetail({
                     onPress={() => {
                       if (unit === candidate) return;
                       setUnit(candidate);
-                      const next =
+                      const defaultAmount =
                         candidate === initialUnit ? initial : candidate === "portion" ? 1 : 100;
-                      change(displayAmount(next, locale));
+                      const next =
+                        amount === null
+                          ? defaultAmount
+                          : convertedPortionAmount(food, { amount, unit }, candidate);
+                      change(next === null ? "" : displayAmount(next, locale));
                     }}
                     style={[local.unit, unit === candidate && local.selectedUnit]}
                   >
