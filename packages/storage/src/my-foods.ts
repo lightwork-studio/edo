@@ -129,7 +129,12 @@ export function readFavoriteSnapshot(value: unknown, key: string) {
   if (!Object.hasOwn(body, "food")) return { id, details: "missing" } as const;
   try {
     const food = readFood(body.food);
-    if (food.id.provider === id.provider && food.id.sourceId === id.sourceId) {
+    if (
+      id.provider === "open-food-facts" &&
+      food.id.provider === id.provider &&
+      food.id.sourceId === id.sourceId &&
+      food.release !== null
+    ) {
       return { id, details: "captured", name: food.name } as const;
     }
   } catch {

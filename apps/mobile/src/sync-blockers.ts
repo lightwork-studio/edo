@@ -183,6 +183,7 @@ function latestAccountSide<T>(
   review: Review,
   key: Key,
   decode: (content: Record<string, unknown>, id: string) => ReviewSide<T>,
+  resolveLiveDisagreement?: (verified: T) => ReviewSide<T>,
 ): ReviewSide<T> {
   function read(change: AccountChange): ReviewSide<T> {
     if (change.kind !== key.kind || change.id !== key.id) return { state: "unavailable" };
@@ -196,15 +197,20 @@ function latestAccountSide<T>(
   if (!latest || latest.revision < (review.baseRevision ?? 0)) return { state: "unknown" };
   const other = latest === pulled ? reported : pulled;
   const side = read(latest);
-  if (side.state === "live" && other?.state === "deleted") return { state: "unavailable" };
+  // A favorite can be re-starred after another client observes its deletion.
+  if (side.state === "live" && other?.state === "deleted" && key.kind !== "favorite") {
+    return { state: "unavailable" };
+  }
   if (other?.revision !== latest.revision) return side;
   // A complete authenticated copy can fill an omitted body at the same revision.
   if (latest.state === "unavailable" && other.state === "live") return read(other);
   if (other.state === "unavailable" && side.state === "live") return side;
-  if (JSON.stringify(side) !== JSON.stringify(read(other))) {
-    return { state: "unavailable" };
+  const comparison = read(other);
+  if (JSON.stringify(side) === JSON.stringify(comparison)) return side;
+  if (side.state === "live" && comparison.state === "live" && resolveLiveDisagreement) {
+    return resolveLiveDisagreement(side);
   }
-  return side;
+  return { state: "unavailable" };
 }
 
 export function syncBlockerNotice(journal: BlockerJournal): "blocked" | "clear" | "error" {
@@ -259,7 +265,10 @@ export function readSyncBlocker(
         favorite: {
           phone:
             device.op === "put" ? favoriteValues(device.content, key.id) : { state: "deleted" },
-          account: latestAccountSide(review, key, favoriteValues),
+          account: latestAccountSide(review, key, favoriteValues, ({ favorite }) => ({
+            state: "live",
+            favorite: { id: favorite.id, details: "unavailable" },
+          })),
         },
       }),
       ...(key.kind === "recipe" && {
