@@ -1,5 +1,5 @@
 import { registerHooks } from "node:module";
-import type { Food } from "@edo/core";
+import type { Food, PackagedFood } from "@edo/core";
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { beforeAll, expect, test, vi } from "vitest";
 import { SearchScreen } from "../src/search";
@@ -14,7 +14,10 @@ const device = vi.hoisted(() => ({
 const component = vi.hoisted(() => ({
   state: [] as unknown[],
   nextState: 0,
-  effects: [] as Array<() => undefined | (() => void)>,
+  effects: [] as Array<{
+    effect: () => undefined | (() => void);
+    dependencies?: readonly unknown[];
+  }>,
   searchBls: vi.fn(),
 }));
 
@@ -26,11 +29,11 @@ vi.mock("@edo/catalog-import/bls-search", async (original) => ({
 
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
-  useEffect(effect: () => undefined | (() => void)) {
-    component.effects.push(effect);
+  useEffect(effect: () => undefined | (() => void), dependencies?: readonly unknown[]) {
+    component.effects.push({ effect, dependencies });
   },
   useRef: () => ({ current: null }),
-  useState<T>(initial: T | (() => T)): [T, (value: T) => void] {
+  useState<T>(initial: T | (() => T)): [T, (value: T | ((current: T) => T)) => void] {
     const slot = component.nextState++;
     if (slot === component.state.length) {
       component.state.push(typeof initial === "function" ? (initial as () => T)() : initial);
@@ -38,7 +41,10 @@ vi.mock("react", async (original) => ({
     return [
       component.state[slot] as T,
       (value) => {
-        component.state[slot] = value;
+        component.state[slot] =
+          typeof value === "function"
+            ? (value as (current: T) => T)(component.state[slot] as T)
+            : value;
       },
     ];
   },
@@ -82,6 +88,7 @@ beforeAll(() => {
 });
 
 type NodeProps = {
+  action?: { label: string; onPress: () => void };
   accessibilityRole?: string;
   accessibilityState?: { selected?: boolean };
   behavior?: string;
@@ -240,7 +247,7 @@ test("updates controls when the keyboard opens and closes after mounting", () =>
   onQuery.mockClear();
   onScopeChange.mockClear();
   expectSearchControls(renderSearch(), false, "none");
-  const cleanups = component.effects.map((effect) => effect());
+  const cleanups = component.effects.map(({ effect }) => effect());
   try {
     expect(device.keyboardListeners.size).toBe(2);
     device.keyboardVisible = true;
@@ -306,7 +313,7 @@ test.each([
       component.nextState = 0;
       component.effects.length = 0;
       renderResults(results.props);
-      for (const effect of component.effects) effect();
+      for (const { effect } of component.effects) effect();
       await vi.advanceTimersByTimeAsync(150);
       component.nextState = 0;
 
@@ -330,3 +337,125 @@ test.each([
     }
   },
 );
+
+test("can retry a failed BLS query without hiding a cached match for the same search", async () => {
+  vi.useFakeTimers();
+  try {
+    const packaged = {
+      id: { provider: "open-food-facts", sourceId: "test-juice" },
+      name: "Synthetic juice",
+      barcode: "034000470693",
+      alternateName: null,
+      release: "fixture",
+      preparation: "as-sold",
+      nutrition: null,
+    } satisfies PackagedFood;
+    const bls = {
+      id: { provider: "bls", sourceId: "test-bls-juice" },
+      name: "Synthetic BLS juice",
+      release: "fixture",
+      preparation: "prepared",
+      nutrition: {
+        basis: "per-100-ml",
+        nutrients: {
+          kcal: 41,
+          proteinG: null,
+          availableCarbohydratesG: null,
+          fatG: null,
+          fiberG: null,
+        },
+      },
+    } satisfies Food;
+    const packagedCache = {
+      search: vi.fn(() => [{ product: packaged, checkedAt: 1 }]),
+      findByIds: vi.fn(),
+      lookupBarcode: vi.fn(),
+      prune: vi.fn(),
+      save: vi.fn(),
+      saveBarcodeCandidates: vi.fn(),
+    };
+    component.searchBls
+      .mockReset()
+      .mockRejectedValueOnce(new Error("Fixture query failed"))
+      .mockResolvedValueOnce([bls]);
+    component.state.length = 0;
+    const query = "juice";
+    const screen = renderSearch({
+      catalog: {} as Exclude<SearchProps["catalog"], "error" | null>,
+      query,
+      scope: "all",
+      personalRecipes: [],
+      packagedCache,
+    });
+    const results = find(
+      screen,
+      (node) => typeof node.type === "function" && node.type.name === "Results",
+    );
+    if (typeof results?.type !== "function") throw new Error("Missing All search results");
+    const renderResults = results.type as (props: NodeProps) => ReactNode;
+    const resultProps = results.props;
+    component.state.length = 0;
+    let previousEffects: typeof component.effects = [];
+    function renderList() {
+      component.nextState = 0;
+      component.effects.length = 0;
+      const foodResults = renderResults(resultProps);
+      if (!isValidElement<NodeProps>(foodResults) || typeof foodResults.type !== "function")
+        throw new Error("Missing food results list");
+      for (const [index, { effect, dependencies }] of component.effects.entries()) {
+        const previous = previousEffects[index]?.dependencies;
+        const unchanged =
+          previous?.length === dependencies?.length &&
+          dependencies?.every((value, i) => Object.is(value, previous?.[i]));
+        if (!unchanged) effect();
+      }
+      previousEffects = [...component.effects];
+      const list = (foodResults.type as (props: NodeProps) => ReactNode)(foodResults.props);
+      if (!isValidElement<NodeProps>(list)) throw new Error("Missing section list");
+      return list.props;
+    }
+
+    renderList();
+    await vi.advanceTimersByTimeAsync(150);
+    const failed = renderList();
+    expect(failed.sections).toEqual([
+      {
+        key: "catalog",
+        title: strings.de.databaseFoods,
+        data: [expect.objectContaining({ id: packaged.id })],
+      },
+    ]);
+    const retry = find(
+      failed.ListHeaderComponent,
+      (node) => node.props.text === strings.de.searchError,
+    );
+    expect(retry?.props.action?.label).toBe(strings.de.retry);
+    retry?.props.action?.onPress();
+
+    const pending = renderList();
+    expect(pending.sections).toEqual(failed.sections);
+    expect(
+      find(pending.ListHeaderComponent, (node) => node.props.text === strings.de.loading),
+    ).toBeDefined();
+    await vi.advanceTimersByTimeAsync(150);
+    const completed = renderList();
+    expect(completed.sections).toEqual([
+      {
+        key: "catalog",
+        title: strings.de.databaseFoods,
+        data: [bls, expect.objectContaining({ id: packaged.id })],
+      },
+    ]);
+    expect(
+      find(
+        completed.ListHeaderComponent,
+        (node) =>
+          node.props.text === strings.de.searchError || node.props.text === strings.de.loading,
+      ),
+    ).toBeUndefined();
+    expect(packagedCache.search).toHaveBeenCalledExactlyOnceWith(query, expect.any(Number));
+    expect(component.searchBls.mock.calls.map((call) => call[1])).toEqual([query, query]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
