@@ -1,8 +1,9 @@
-import type { Recipe } from "@edo/core";
+import type { Food, Recipe } from "@edo/core";
 import {
   type DiaryMeal,
   type NutritionTargetRecord,
   type openDiary,
+  readCustomFoodSnapshot,
   readMealSnapshot,
   readMealTemplateSnapshot,
   readNutritionTargetSnapshot,
@@ -37,6 +38,10 @@ export type SyncBlocker = {
     readonly phone: MealReviewSide;
     readonly account: MealReviewSide;
   };
+  readonly customFood?: {
+    readonly phone: CustomFoodReviewSide;
+    readonly account: CustomFoodReviewSide;
+  };
   readonly recipe?: {
     readonly phone: RecipeReviewSide;
     readonly account: RecipeReviewSide;
@@ -62,6 +67,9 @@ export type WeighInReviewSide = ReviewSide<{
 }>;
 
 export type MealReviewSide = ReviewSide<{ readonly meal: Omit<DiaryMeal, "id"> }>;
+export type CustomFoodReviewSide = ReviewSide<{
+  readonly food: Pick<Food, "name" | "preparation" | "nutrition">;
+}>;
 export type RecipeReviewSide = ReviewSide<{ readonly recipe: Omit<Recipe, "id"> }>;
 export type SavedMealReviewSide = ReviewSide<{ readonly template: Omit<SavedMealTemplate, "id"> }>;
 export type NutritionTargetReviewSide = ReviewSide<{
@@ -122,6 +130,19 @@ function capturedValues<T extends { readonly id: string }>(
 function mealValues(content: Record<string, unknown>, id: string): MealReviewSide {
   const meal = capturedValues(content, id, readMealSnapshot);
   return meal ? { state: "live", meal } : { state: "unavailable" };
+}
+
+function customFoodValues(content: Record<string, unknown>, id: string): CustomFoodReviewSide {
+  try {
+    const food = readCustomFoodSnapshot(content);
+    if (food.id.sourceId === id) {
+      const { name, preparation, nutrition } = food;
+      return { state: "live", food: { name, preparation, nutrition } };
+    }
+  } catch {
+    // Older or unreadable local snapshots cannot be displayed as current values.
+  }
+  return { state: "unavailable" };
 }
 
 function recipeValues(content: Record<string, unknown>, id: string): RecipeReviewSide {
@@ -209,6 +230,13 @@ export function readSyncBlocker(
         meal: {
           phone: device.op === "put" ? mealValues(device.content, key.id) : { state: "deleted" },
           account: latestAccountSide(review, key, mealValues),
+        },
+      }),
+      ...(key.kind === "custom-food" && {
+        customFood: {
+          phone:
+            device.op === "put" ? customFoodValues(device.content, key.id) : { state: "deleted" },
+          account: latestAccountSide(review, key, customFoodValues),
         },
       }),
       ...(key.kind === "recipe" && {

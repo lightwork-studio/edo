@@ -15,6 +15,7 @@ export {
 export {
   type MyFoodsStore,
   mealFromTemplate,
+  readCustomFood as readCustomFoodSnapshot,
   readRecipe as readRecipeSnapshot,
   readTemplate as readMealTemplateSnapshot,
   type SavedFoodName,

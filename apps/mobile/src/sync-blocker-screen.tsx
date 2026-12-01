@@ -4,6 +4,7 @@ import { AccessibilityInfo, Pressable, ScrollView, Text, View } from "react-nati
 import { type Language, strings } from "./strings";
 import {
   type BlockerJournal,
+  type CustomFoodReviewSide,
   type MealReviewSide,
   type NutritionTargetReviewSide,
   type RecipeReviewSide,
@@ -19,6 +20,11 @@ import { DetailHeader, macros, Notice, styles } from "./ui";
 const gregorianCutoverDay = "1582-10-15";
 const gregorianCutoverTime = Date.parse(`${gregorianCutoverDay}T00:00:00.000Z`);
 const reviewNutrients = [...macros, { label: "fibre", nutrient: "fiberG" }] as const;
+const foodBasis = {
+  "per-100-g": "per100g",
+  "per-100-ml": "per100ml",
+  "per-portion": "perPortion",
+} as const;
 
 const copy = {
   en: {
@@ -48,6 +54,18 @@ const copy = {
       empty: "No items in this meal.",
       offset: "Recorded UTC offset",
       missingOffset: "Offset unavailable",
+    },
+    customFood: {
+      unavailable: "Custom food unavailable",
+      portionSize: "Portion size",
+      density: "Density",
+      preparation: {
+        raw: "Raw",
+        cooked: "Cooked",
+        "as-sold": "As sold",
+        prepared: "Prepared",
+        unknown: "Preparation unknown",
+      },
     },
     recipe: {
       unavailable: "Recipe contents unavailable",
@@ -117,6 +135,18 @@ const copy = {
       empty: "Diese Mahlzeit enthält keine Einträge.",
       offset: "Erfasste UTC-Abweichung",
       missingOffset: "UTC-Abweichung nicht verfügbar",
+    },
+    customFood: {
+      unavailable: "Eigenes Lebensmittel nicht verfügbar",
+      portionSize: "Portionsgröße",
+      density: "Dichte",
+      preparation: {
+        raw: "Roh",
+        cooked: "Gekocht",
+        "as-sold": "Wie verkauft",
+        prepared: "Zubereitet",
+        unknown: "Zubereitung unbekannt",
+      },
     },
     recipe: {
       unavailable: "Rezept nicht verfügbar",
@@ -253,6 +283,21 @@ export function SyncBlockerScreen({
                   key={`${generation}-${position}-account`}
                   title={words.weighIn.account}
                   side={issue.meal.account}
+                  locale={locale}
+                  language={language}
+                />
+              </>
+            ) : issue.customFood ? (
+              <>
+                <CustomFoodSide
+                  title={words.weighIn.phone}
+                  side={issue.customFood.phone}
+                  locale={locale}
+                  language={language}
+                />
+                <CustomFoodSide
+                  title={words.weighIn.account}
+                  side={issue.customFood.account}
                   locale={locale}
                   language={language}
                 />
@@ -538,6 +583,70 @@ function SavedMealSide({
       ) : (
         <Text style={styles.meta}>
           {side.state === "unavailable" ? words.savedMealUnavailable : words.weighIn[side.state]}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+function CustomFoodSide({
+  title,
+  side,
+  locale,
+  language,
+}: {
+  title: string;
+  side: CustomFoodReviewSide;
+  locale: string;
+  language: Language;
+}) {
+  const words = copy[language];
+  const labels = strings[language];
+  const formatQuantity = reviewQuantityFormatter(locale);
+  return (
+    <View>
+      <Text accessibilityRole="header" style={styles.title}>
+        {title}
+      </Text>
+      {side.state === "live" ? (
+        <>
+          <Text style={styles.body}>{side.food.name}</Text>
+          <Text style={styles.meta}>{words.customFood.preparation[side.food.preparation]}</Text>
+          {side.food.nutrition.portionSize && (
+            <Text style={styles.meta}>
+              {words.customFood.portionSize}{" "}
+              {formatQuantity(side.food.nutrition.portionSize.amount)}{" "}
+              {side.food.nutrition.portionSize.unit}
+            </Text>
+          )}
+          {side.food.nutrition.gramsPerMilliliter !== undefined && (
+            <Text style={styles.meta}>
+              {words.customFood.density} {formatQuantity(side.food.nutrition.gramsPerMilliliter)}{" "}
+              g/ml
+            </Text>
+          )}
+          <Text accessibilityRole="header" style={styles.meta}>
+            {labels[foodBasis[side.food.nutrition.basis]]}
+          </Text>
+          {[
+            { label: labels.energy, value: side.food.nutrition.nutrients.kcal, unit: "kcal" },
+            ...reviewNutrients.map(({ label, nutrient }) => ({
+              label: labels[label],
+              value: side.food.nutrition.nutrients[nutrient],
+              unit: "g",
+            })),
+          ].map(({ label, value, unit }) => (
+            <View key={label} style={styles.row}>
+              <Text style={[styles.meta, styles.stretch]}>{label}</Text>
+              <Text style={[styles.body, styles.numbers, { maxWidth: "60%", textAlign: "right" }]}>
+                {value === null ? words.items.unknownNutrient : `${formatQuantity(value)} ${unit}`}
+              </Text>
+            </View>
+          ))}
+        </>
+      ) : (
+        <Text style={styles.meta}>
+          {side.state === "unavailable" ? words.customFood.unavailable : words.weighIn[side.state]}
         </Text>
       )}
     </View>
