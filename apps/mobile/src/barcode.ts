@@ -169,28 +169,39 @@ type CatalogFetch = (
   },
 ) => Promise<Response>;
 
-async function readCatalogJson(response: Response): Promise<unknown> {
+async function readCatalogJson(response: Response, signal: AbortSignal): Promise<unknown> {
   const length = response.headers.get("content-length");
   const type = response.headers.get("content-type");
   if (
     type?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json" ||
     (length !== null && (!/^\d+$/.test(length) || Number(length) > maxResponseBytes))
-  )
+  ) {
+    void response.body?.cancel().catch(() => {});
     return null;
+  }
   const reader = response.body?.getReader();
   if (!reader) return null;
   const bytes = new Uint8Array(maxResponseBytes);
   let offset = 0;
+  const cancel = () => {
+    void reader.cancel().catch(() => {});
+  };
+  signal.addEventListener("abort", cancel, { once: true });
   try {
     for (;;) {
       const { done, value } = await reader.read();
+      if (signal.aborted) return null;
       if (done) break;
-      if (value.byteLength > maxResponseBytes - offset) return null;
+      if (value.byteLength > maxResponseBytes - offset) {
+        cancel();
+        return null;
+      }
       bytes.set(value, offset);
       offset += value.byteLength;
     }
     return JSON.parse(new TextDecoder().decode(bytes.subarray(0, offset)));
   } finally {
+    signal.removeEventListener("abort", cancel);
     reader.releaseLock();
   }
 }
@@ -210,12 +221,16 @@ async function fromCatalog(
       redirect: "error",
       headers: { Accept: "application/json" },
     });
-    if (response.redirected || (response.url && response.url !== url)) {
+    if (signal.aborted || response.redirected || (response.url && response.url !== url)) {
+      void response.body?.cancel().catch(() => {});
       return { status: "unavailable" };
     }
-    if (response.status === 429) return { status: "rate-limited" };
+    if (response.status !== 200 && response.status !== 404) {
+      void response.body?.cancel().catch(() => {});
+      return { status: response.status === 429 ? "rate-limited" : "unavailable" };
+    }
     if (response.status === 404) {
-      const value = await readCatalogJson(response);
+      const value = await readCatalogJson(response, signal);
       return value !== null &&
         typeof value === "object" &&
         "status" in value &&
@@ -223,8 +238,7 @@ async function fromCatalog(
         ? { status: "not-found" }
         : { status: "unavailable" };
     }
-    if (response.status !== 200) return { status: "unavailable" };
-    const value = await readCatalogJson(response);
+    const value = await readCatalogJson(response, signal);
     if (
       value === null ||
       typeof value !== "object" ||
@@ -326,11 +340,20 @@ async function lookupCode(
     return cacheHit;
   if (!origin || signal.aborted) return { status: "unavailable" };
   const controller = new AbortController();
+  // The lookup must finish even when the network adapter does not settle on abort.
+  const interrupted = new Promise<CatalogResult>((resolve) => {
+    controller.signal.addEventListener("abort", () => resolve({ status: "unavailable" }), {
+      once: true,
+    });
+  });
   const abort = () => controller.abort();
   signal.addEventListener("abort", abort, { once: true });
   const timer = setTimeout(abort, lookupTimeoutMs);
   try {
-    const result = await fromCatalog(origin, cleaned, key, controller.signal, request);
+    const result = await Promise.race([
+      fromCatalog(origin, cleaned, key, controller.signal, request),
+      interrupted,
+    ]);
     if (signal.aborted) return { status: "unavailable" };
     if (result.status !== "found") return cacheHit ?? result;
     try {
