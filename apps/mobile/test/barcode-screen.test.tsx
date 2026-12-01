@@ -49,6 +49,7 @@ type Props = {
   onChangeText?: (text: string) => void;
   onPress?: () => void;
   onSubmitEditing?: () => void;
+  text?: string;
 };
 
 function find(
@@ -65,7 +66,10 @@ function find(
   return predicate(node) ? node : find(node.props.children, predicate);
 }
 
-function render(onSubmit: Parameters<typeof BarcodeScreen>[0]["onSubmit"]) {
+function render(
+  onSubmit: Parameters<typeof BarcodeScreen>[0]["onSubmit"],
+  overrides: Partial<Parameters<typeof BarcodeScreen>[0]> = {},
+) {
   state.next = 0;
   return BarcodeScreen({
     t: strings.en,
@@ -78,6 +82,7 @@ function render(onSubmit: Parameters<typeof BarcodeScreen>[0]["onSubmit"]) {
     onSubmit,
     onPick: vi.fn(),
     onBack: vi.fn(),
+    ...overrides,
   });
 }
 
@@ -104,6 +109,34 @@ it.each(["button", "keyboard"] as const)(
       find(screen, (element) => element.type === "TextInput")?.props.onSubmitEditing?.();
     }
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith("01234558", "camera");
+  },
+);
+
+it.each([
+  { status: "not-found", cacheFailed: true, retry: true },
+  { status: "not-found", cacheFailed: false, retry: false },
+  { status: "invalid", cacheFailed: true, retry: false },
+] as const)(
+  "offers cache retry ($retry) after $status with cache failure $cacheFailed",
+  ({ status, cacheFailed, retry }) => {
+    const onCacheRetry = vi.fn();
+    const screen = render(vi.fn(), {
+      result: { status },
+      onCacheRetry: cacheFailed ? onCacheRetry : undefined,
+    });
+    const action = find(
+      screen,
+      (element) =>
+        element.type === "Notice" && element.props.text === strings.en.favoriteCacheUnavailable,
+    )?.props.action;
+
+    if (retry) {
+      expect(action?.label).toBe(strings.en.retry);
+      action?.onPress();
+      expect(onCacheRetry).toHaveBeenCalledOnce();
+    } else {
+      expect(action).toBeUndefined();
+    }
   },
 );
 
