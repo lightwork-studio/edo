@@ -125,14 +125,25 @@ export function FavoriteFoodList({
     );
   // The cache can supply a different title from the diary's snapshot.
   const waitingForPackagedTitles =
-    noVisibleMatchOrNotice && cache === null && result.resolved.fromDiary.size > 0;
+    ready &&
+    match &&
+    cache === null &&
+    [...result.resolved.fromDiary].some((key) => {
+      const food = result.resolved.byId.get(key);
+      return food && !match(food.name);
+    });
+  const waitingForFavorite =
+    ready &&
+    listed.some((id) => !result.resolved.byId.has(foodKey(id)) && missingState(id) === "loading");
   const noTitleMatches = noVisibleMatchOrNotice && !showCacheRetry && !waitingForPackagedTitles;
   return (
     <>
       <Text accessibilityRole="header" style={styles.title}>
         {t.favorites}
       </Text>
-      {(!ready || waitingForPackagedTitles) && <Notice text={t.loading} pending />}
+      {(!ready || waitingForPackagedTitles || waitingForFavorite) && (
+        <Notice text={t.loading} pending />
+      )}
       {noTitleMatches && <Notice text={t.libraryNoMatches} />}
       {showCacheRetry && (
         <Notice
@@ -145,9 +156,7 @@ export function FavoriteFoodList({
           const key = foodKey(id);
           const food = result.resolved.byId.get(key);
           const state = food ? "available" : missingState(id);
-          if (state === "loading") {
-            return <Notice key={key} text={t.loading} pending />;
-          }
+          if (state === "loading") return null;
           if (state === "error") {
             return (
               <Notice
