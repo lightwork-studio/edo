@@ -103,7 +103,7 @@ export function RecipeEditor({
   customFoods,
   catalog,
   packagedCache,
-  refreshIngredient,
+  prepareIngredient,
   onCatalogRetry,
   newItemId,
   onBack,
@@ -115,7 +115,10 @@ export function RecipeEditor({
   customFoods: readonly Food[];
   catalog: CatalogDatabase | "error" | null;
   packagedCache: PackagedFoodCache | null;
-  refreshIngredient: (food: Food, signal: AbortSignal) => Promise<Food | null> | null;
+  prepareIngredient: (
+    food: Food,
+    signal: AbortSignal,
+  ) => { food: Food; refresh: Promise<Food | null> | null };
   onCatalogRetry: () => void;
   newItemId: () => string;
   onBack: () => void;
@@ -193,21 +196,21 @@ export function RecipeEditor({
   function addIngredient(food: Food) {
     if (ingredientRefresh.current) return;
     const controller = new AbortController();
-    const updated = refreshIngredient(food, controller.signal);
-    if (!updated) {
-      appendIngredient(food);
+    const selection = prepareIngredient(food, controller.signal);
+    if (!selection.refresh) {
+      appendIngredient(selection.food);
       return;
     }
-    ingredientRefresh.current = { controller, food };
+    ingredientRefresh.current = { controller, food: selection.food };
     setRefreshing(true);
     setAddFailed(false);
-    void updated
+    void selection.refresh
       .catch(() => null)
       .then((fresh) => {
         if (controller.signal.aborted) return;
         ingredientRefresh.current = null;
         setRefreshing(false);
-        appendIngredient(fresh ?? food);
+        appendIngredient(fresh ?? selection.food);
       });
   }
 

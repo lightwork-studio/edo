@@ -35,9 +35,9 @@ import { pruneArchiveExports } from "./src/archive-files";
 import { ArchiveScreen } from "./src/archive-screen";
 import {
   foodForPackagedProduct,
+  readPackagedSelection,
   retainedProducts,
   revalidatePackagedSelection,
-  stalePackagedSelection,
 } from "./src/barcode";
 import { BarcodeEntry, type BarcodeState } from "./src/barcode-entry";
 import { packagedCatalogOrigin } from "./src/catalog-origin";
@@ -437,9 +437,9 @@ function DiaryApp({
 
   function pickFood(context: SearchContext, food: Food, fromCustomFoods?: boolean) {
     Keyboard.dismiss();
-    const selection = newFoodSelection(context, food, fromCustomFoods);
-    const product =
-      packagedCatalogOrigin && stalePackagedSelection(food, cachedProducts, Date.now());
+    const cached = readPackagedSelection(food, cachedProducts, Date.now());
+    const selection = newFoodSelection(context, cached.food, fromCustomFoods);
+    const product = packagedCatalogOrigin && cached.recheck;
     setRoute(
       product
         ? { ...selection, kind: "revalidate-packaged", product }
@@ -1038,18 +1038,21 @@ function DiaryApp({
         customFoods={customFoods}
         catalog={catalog.value === "error" ? "error" : (catalog.value?.db ?? null)}
         packagedCache={cachedProducts ?? null}
-        refreshIngredient={(food, signal) => {
-          const product =
-            packagedCatalogOrigin && stalePackagedSelection(food, cachedProducts, Date.now());
-          return product
-            ? revalidatePackagedSelection(product, {
-                origin: packagedCatalogOrigin,
-                cache: cachedProducts ?? null,
-                keep: () => retainedProducts(diary, today),
-                request: fetch,
-                signal,
-              })
-            : null;
+        prepareIngredient={(food, signal) => {
+          const cached = readPackagedSelection(food, cachedProducts, Date.now());
+          return {
+            food: cached.food,
+            refresh:
+              packagedCatalogOrigin && cached.recheck
+                ? revalidatePackagedSelection(cached.recheck, {
+                    origin: packagedCatalogOrigin,
+                    cache: cachedProducts ?? null,
+                    keep: () => retainedProducts(diary, today),
+                    request: fetch,
+                    signal,
+                  })
+                : null,
+          };
         }}
         onCatalogRetry={catalog.retry}
         newItemId={randomUUID}
