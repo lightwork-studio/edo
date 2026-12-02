@@ -135,9 +135,10 @@ export function readPackagedSelection(
   try {
     const [row] = cache.findByIds([food.id.sourceId], now);
     if (!row || row.product.id.sourceId !== food.id.sourceId) return fallback;
-    return isFresh(row.checkedAt, now)
-      ? { food: foodForPackagedProduct(row.product), recheck: null }
-      : { food, recheck: row.product };
+    return {
+      food: foodForPackagedProduct(row.product),
+      recheck: isFresh(row.checkedAt, now) ? null : row.product,
+    };
   } catch {
     return fallback;
   }
