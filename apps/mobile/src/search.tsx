@@ -82,7 +82,7 @@ export function SearchScreen({
   onScopeChange: (scope: FoodSearchScope) => void;
   onRecentRetry: () => void;
   packagedCache: PackagedFoodCache | "error" | null;
-  onPackagedCacheRetry?: () => void;
+  onPackagedCacheRetry: () => void;
   onBarcode: () => void;
   onMyFoods: () => void;
   onCreateFood: () => void;
@@ -216,7 +216,7 @@ export function SearchScreen({
           action={{ label: t.retry, onPress: onPersonalFoodRetry }}
         />
       )}
-      {onPackagedCacheRetry && (
+      {packagedCache === "error" && (
         <Notice
           text={t.favoriteCacheUnavailable}
           action={{ label: t.retry, onPress: onPackagedCacheRetry }}
@@ -370,6 +370,7 @@ export function SearchScreen({
           key={`${language}:${query.trim()}`}
           catalog={catalog}
           packagedCache={packagedCache}
+          onPackagedCacheRetry={onPackagedCacheRetry}
           t={t}
           locale={locale}
           language={language}
@@ -413,6 +414,7 @@ export function SearchScreen({
 function Results({
   catalog,
   packagedCache,
+  onPackagedCacheRetry,
   t,
   locale,
   language,
@@ -425,6 +427,7 @@ function Results({
 }: {
   catalog: SQLiteDatabase | "error" | null;
   packagedCache: PackagedFoodCache | "error" | null;
+  onPackagedCacheRetry: () => void;
   t: Strings;
   locale: string;
   language: Language;
@@ -447,20 +450,18 @@ function Results({
   const [cachedResult, setCachedResult] = useState<{
     cache: PackagedFoodCache;
     query: string;
-    attempt: number;
     foods: Food[] | null;
   }>();
   const [attempt, setAttempt] = useState(0);
-  const [cacheAttempt, setCacheAttempt] = useState(0);
 
   useEffect(() => {
     if (!query || !cache) return;
     const timer = setTimeout(() => {
       const foods = searchCachedPackagedFoods(cache, query);
-      setCachedResult({ cache, query, attempt: cacheAttempt, foods });
+      setCachedResult({ cache, query, foods });
     }, 150);
     return () => clearTimeout(timer);
-  }, [cache, query, cacheAttempt]);
+  }, [cache, query]);
 
   useEffect(() => {
     if (!query || !db) return;
@@ -499,10 +500,7 @@ function Results({
   const cached =
     packagedCache === "error"
       ? null
-      : cache &&
-          cachedResult?.cache === cache &&
-          cachedResult.query === query &&
-          cachedResult.attempt === cacheAttempt
+      : cache && cachedResult?.cache === cache && cachedResult.query === query
         ? cachedResult.foods
         : undefined;
   const fallback = usdaAfterConfirmedMiss(query, language, {
@@ -533,7 +531,7 @@ function Results({
           {cache && cached === null && (
             <Notice
               text={t.packagedCacheSearchError}
-              action={{ label: t.retry, onPress: () => setCacheAttempt((attempt) => attempt + 1) }}
+              action={{ label: t.retry, onPress: onPackagedCacheRetry }}
             />
           )}
         </>
