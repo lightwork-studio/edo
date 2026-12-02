@@ -39,7 +39,6 @@ export function BarcodeScreen({
   source,
   result,
   pending,
-  searchWhilePending,
   onSubmit,
   onPick,
   onBack,
@@ -54,7 +53,6 @@ export function BarcodeScreen({
   source: BarcodeReadSource;
   result: BarcodeResult | null;
   pending: boolean;
-  searchWhilePending?: boolean;
   onSubmit: (code: string, source: BarcodeReadSource) => void;
   onPick: (food: PackagedFood) => void;
   onBack: () => void;
@@ -243,7 +241,7 @@ export function BarcodeScreen({
           <Notice
             text={t.lookingUpBarcode}
             pending
-            action={searchWhilePending ? { label: t.search, onPress: searchByName } : undefined}
+            action={{ label: t.search, onPress: searchByName }}
           />
         )}
         {!pending && currentResult && (
