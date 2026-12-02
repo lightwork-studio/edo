@@ -10,6 +10,10 @@ on:
         description: Build a new TestFlight binary even when its runtime already exists
         type: boolean
         default: false
+      reconciled_run_id:
+        description: Run ID independently confirmed to have no pending submission
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -73,3 +77,4 @@ jobs:
     with:
       revision: ${{ needs.verify.outputs.sha }}
       force_build: ${{ inputs.force_build == true }}
+      reconciled_run_id: ${{ inputs.reconciled_run_id || '' }}
