@@ -50,7 +50,6 @@ export function BarcodeEntry({
   const [submitted, setSubmitted] = useState<{
     code: string;
     source: BarcodeReadSource;
-    cacheRetry?: true;
   } | null>(null);
   const [resolved, setResolved] = useState<{
     submit: NonNullable<typeof submitted>;
@@ -90,7 +89,6 @@ export function BarcodeEntry({
           setSubmitted({
             code,
             source,
-            cacheRetry: true,
           });
           reopenCache();
         }
@@ -104,7 +102,6 @@ export function BarcodeEntry({
       source={source}
       result={result}
       pending={pending}
-      searchWhilePending={pending && (cache === undefined || submitted.cacheRetry === true)}
       onSubmit={(code, source) => setSubmitted({ code, source })}
       onPick={(food) => onPick(food, { code, result, source })}
       onBack={onBack}

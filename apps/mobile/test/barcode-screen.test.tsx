@@ -8,7 +8,7 @@ import { strings } from "../src/strings";
 const state = vi.hoisted(() => ({
   values: [] as unknown[],
   next: 0,
-  effect: undefined as (() => void) | undefined,
+  effect: undefined as (() => undefined | (() => void)) | undefined,
   request: vi.fn<typeof fetch>(),
 }));
 
@@ -25,7 +25,7 @@ vi.mock("react", async (importOriginal) => ({
     ];
   },
   useRef: (initial: unknown) => ({ current: initial }),
-  useEffect: (effect: () => void) => {
+  useEffect: (effect: () => undefined | (() => void)) => {
     state.effect = effect;
   },
   useEffectEvent: (callback: unknown) => callback,
@@ -160,18 +160,35 @@ it("treats editing a restored scan as manual entry, even when the digits are re-
   expect(onSubmit).toHaveBeenCalledExactlyOnceWith("01234558", "manual");
 });
 
-it.each(["Today", "Add Food"])(
-  "offers name search from %s while the barcode cache is still opening",
-  (entryPoint) => {
-    const onSearch = vi.fn();
-    const onBack = vi.fn();
+it.each([
+  { entryPoint: "Today", cacheOpening: true },
+  { entryPoint: "Add Food", cacheOpening: true },
+  { entryPoint: "Today", cacheOpening: false },
+  { entryPoint: "Add Food", cacheOpening: false },
+] as const)(
+  "offers name search from $entryPoint while pending with cache opening $cacheOpening",
+  ({ entryPoint, cacheOpening }) => {
+    let cleanup: (() => void) | undefined;
+    const leave = () => cleanup?.();
+    const onSearch = vi.fn(leave);
+    const onBack = vi.fn(leave);
+    state.request.mockImplementationOnce(() => new Promise<Response>(() => {}));
     const entryProps: Parameters<typeof BarcodeEntry>[0] = {
       t: strings.en,
       locale: "en-GB",
       date: "",
       today: "2026-12-01",
       diary: { listFavorites: () => [], listCapturedPackagedFoodIds: () => [] },
-      cache: undefined,
+      cache: cacheOpening
+        ? undefined
+        : {
+            lookupBarcode: vi.fn(() => []),
+            findByIds: vi.fn(),
+            prune: vi.fn(),
+            save: vi.fn(),
+            saveBarcodeCandidates: vi.fn(),
+            search: vi.fn(),
+          },
       initial: { code: "", result: null },
       onPick: vi.fn(),
       onBack,
@@ -184,14 +201,27 @@ it.each(["Today", "Add Food"])(
     entry().onSubmit("01234558", "camera");
     const pending = entry();
     expect(pending.pending).toBe(true);
+    cleanup = state.effect?.();
 
-    state.values.length = 0;
-    state.next = 0;
-    const notice = find(BarcodeScreen(pending), (element) => element.type === "Notice");
-    expect(notice?.props.action?.label).toBe(strings.en.search);
-    notice?.props.action?.onPress();
-    expect(entryPoint === "Today" ? onSearch : onBack).toHaveBeenCalledOnce();
-    expect(entryPoint === "Today" ? onBack : onSearch).not.toHaveBeenCalled();
+    try {
+      expect(state.request).toHaveBeenCalledTimes(cacheOpening ? 0 : 1);
+      const signal = state.request.mock.calls[0]?.[1]?.signal;
+      if (!cacheOpening) expect(signal?.aborted).toBe(false);
+
+      state.values.length = 0;
+      state.next = 0;
+      const notice = find(
+        BarcodeScreen(pending),
+        (element) => element.props.text === strings.en.lookingUpBarcode,
+      );
+      expect(notice?.props.action?.label).toBe(strings.en.search);
+      notice?.props.action?.onPress();
+      expect(entryPoint === "Today" ? onSearch : onBack).toHaveBeenCalledOnce();
+      expect(entryPoint === "Today" ? onBack : onSearch).not.toHaveBeenCalled();
+      if (!cacheOpening) expect(signal?.aborted).toBe(true);
+    } finally {
+      cleanup?.();
+    }
   },
 );
 
