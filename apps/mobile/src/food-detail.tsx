@@ -78,7 +78,12 @@ function convertedPortionAmount(food: Food, from: Portion, unit: Portion["unit"]
     const servings = from.unit === "portion" ? from.amount : 1;
     const amount =
       (amountInUnit(source, target.unit, gramsPerMilliliter) / target.amount) * servings;
-    return amount > 0 && amount <= Number.MAX_SAFE_INTEGER ? amount : null;
+    if (!(amount > 0 && amount <= Number.MAX_SAFE_INTEGER)) return null;
+
+    // Drop arithmetic noise while keeping meaningful precision at both ends of the amount range.
+    const shorter = Number(amount.toPrecision(15));
+    const tolerance = Math.min(1e-9, 2 * Number.EPSILON * amount);
+    return Math.abs(shorter - amount) <= tolerance ? shorter : amount;
   } catch {
     return null;
   }

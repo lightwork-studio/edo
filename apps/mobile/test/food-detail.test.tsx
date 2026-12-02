@@ -49,6 +49,7 @@ vi.mock("react-native", () => ({
 
 interface NodeProps {
   accessibilityRole?: string;
+  accessibilityState?: { selected?: boolean };
   children?: ReactNode;
   value?: string;
   title?: string;
@@ -193,3 +194,53 @@ test("keeps an unconvertible legacy measurement available without inventing a re
   save(render())?.onPress?.();
   expect(onSave).toHaveBeenCalledExactlyOnceWith(item.portion, false);
 });
+
+test("keeps the three-quarter shortcut selected after converting a 37.2 g serving", () => {
+  const onSave = vi.fn();
+  const render = renderFoodDetail(
+    { ...yogurt, nutrition: { ...yogurt.nutrition, portionSize: { amount: 37.2, unit: "g" } } },
+    onSave,
+  );
+  const shortcut = (screen: ReactNode) =>
+    find(
+      screen,
+      ({ props }) =>
+        props.accessibilityRole === "button" &&
+        !!find(props.children, (node) => node.props.children === "¾ Portion"),
+    )?.props;
+
+  pressUnit(render(), "Portion");
+  shortcut(render())?.onPress?.();
+  pressUnit(render(), "g");
+  expect(input(render())?.value).toBe("27,9");
+  expect(shortcut(render())?.accessibilityState?.selected).toBe(true);
+
+  // Enter the displayed grams as the new source to exercise the reverse conversion.
+  input(render())?.onChangeText?.("27,9");
+  pressUnit(render(), "Portion");
+  expect(input(render())?.value).toBe("0,75");
+  expect(shortcut(render())?.accessibilityState?.selected).toBe(true);
+  pressUnit(render(), "g");
+  save(render())?.onPress?.();
+  expect(onSave).toHaveBeenCalledExactlyOnceWith({ amount: 27.9, unit: "g" }, false);
+});
+
+test.each([
+  [1.1, "110", "121"],
+  [1, "0,00012345678901234567", "0,00012345678901234567"],
+  [1, "9007199254740991", "9007199254740991"],
+] as const)(
+  "converts at density %s without unnecessary rounding for %s ml",
+  (density, original, grams) => {
+    const render = renderFoodDetail(
+      { ...yogurt, nutrition: { ...yogurt.nutrition, gramsPerMilliliter: density } },
+      vi.fn(),
+    );
+    pressUnit(render(), "ml");
+    input(render())?.onChangeText?.(original);
+    pressUnit(render(), "g");
+    expect(input(render())?.value).toBe(grams);
+    pressUnit(render(), "ml");
+    expect(input(render())?.value).toBe(original);
+  },
+);
