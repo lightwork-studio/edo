@@ -255,7 +255,9 @@ export function BarcodeScreen({
         )}
         {!pending &&
           onCacheRetry &&
-          (currentResult?.status === "unavailable" || currentResult?.status === "not-found") && (
+          (currentResult?.status === "unavailable" ||
+            currentResult?.status === "not-found" ||
+            currentResult?.status === "rate-limited") && (
             <Notice
               text={t.favoriteCacheUnavailable}
               action={{ label: t.retry, onPress: retryCache }}
