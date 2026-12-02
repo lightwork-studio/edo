@@ -80,8 +80,16 @@ function convertedPortionAmount(food: Food, from: Portion, unit: Portion["unit"]
       (amountInUnit(source, target.unit, gramsPerMilliliter) / target.amount) * servings;
     if (!(amount > 0 && amount <= Number.MAX_SAFE_INTEGER)) return null;
 
+    // Keep an exact conversion of explicitly precise values, including the serving or density.
+    const shorten = (value: number) => Number(value.toPrecision(15));
+    const inputs = [from.amount, source.amount, target.amount];
+    if (source.unit !== target.unit && gramsPerMilliliter !== undefined) {
+      inputs.push(gramsPerMilliliter);
+    }
+    if (inputs.some((value) => shorten(value) !== value)) return amount;
+
     // Drop arithmetic noise while keeping meaningful precision at both ends of the amount range.
-    const shorter = Number(amount.toPrecision(15));
+    const shorter = shorten(amount);
     const tolerance = Math.min(1e-9, 2 * Number.EPSILON * amount);
     return Math.abs(shorter - amount) <= tolerance ? shorter : amount;
   } catch {

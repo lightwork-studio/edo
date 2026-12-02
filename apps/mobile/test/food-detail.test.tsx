@@ -229,12 +229,16 @@ test.each([
   [1.1, "110", "121"],
   [1, "0,00012345678901234567", "0,00012345678901234567"],
   [1, "9007199254740991", "9007199254740991"],
+  [1, "99,99999999999999", "99,99999999999999"],
+  [2, "49,99999999999999", "99,99999999999999"],
+  [0.9999999999999999, "100", "99,99999999999999"],
 ] as const)(
   "converts at density %s without unnecessary rounding for %s ml",
   (density, original, grams) => {
+    const onSave = vi.fn();
     const render = renderFoodDetail(
       { ...yogurt, nutrition: { ...yogurt.nutrition, gramsPerMilliliter: density } },
-      vi.fn(),
+      onSave,
     );
     pressUnit(render(), "ml");
     input(render())?.onChangeText?.(original);
@@ -242,5 +246,11 @@ test.each([
     expect(input(render())?.value).toBe(grams);
     pressUnit(render(), "ml");
     expect(input(render())?.value).toBe(original);
+    pressUnit(render(), "g");
+    save(render())?.onPress?.();
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(
+      { amount: Number(grams.replace(",", ".")), unit: "g" },
+      false,
+    );
   },
 );
