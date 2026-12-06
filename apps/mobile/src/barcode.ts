@@ -5,7 +5,7 @@ import {
   type PackagedFood,
 } from "@edo/core";
 import type { DiaryStore, MyFoodsStore, PackagedFoodCache } from "@edo/storage";
-import { addDays, displayAmount, nutrientValue } from "./diary-view";
+import { addDays, nutrientValue } from "./diary-view";
 import type { Strings } from "./strings";
 
 export type BarcodeResult =
@@ -56,7 +56,10 @@ export function barcodeNutritionSummary(food: PackagedFood, t: Strings, locale: 
     t[basisLabels[basis]],
   ];
   if (portionSize) {
-    const size = `${displayAmount(portionSize.amount, locale)} ${portionSize.unit}`;
+    const amount = new Intl.NumberFormat(locale, { maximumSignificantDigits: 15 }).format(
+      portionSize.amount,
+    );
+    const size = `${amount} ${portionSize.unit}`;
     if (basis === "per-portion") details[1] += ` (${size})`;
     else details.push(`${t.foodDetailPortions("1", 1)} = ${size}`);
   }

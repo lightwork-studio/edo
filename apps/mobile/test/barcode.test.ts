@@ -37,9 +37,13 @@ const product: PackagedFood = {
 it("keeps calories tied to their reference and shows the measured barcode portion", () => {
   if (!product.nutrition) throw new Error("Fixture requires nutrition");
   const nutrients = product.nutrition.nutrients;
-  const summary = (basis: "per-100-g" | "per-100-ml" | "per-portion", unit: "g" | "ml") =>
+  const summary = (
+    basis: "per-100-g" | "per-100-ml" | "per-portion",
+    unit: "g" | "ml",
+    amount = 25.75,
+  ) =>
     barcodeNutritionSummary(
-      { ...product, nutrition: { basis, nutrients, portionSize: { amount: 25.75, unit } } },
+      { ...product, nutrition: { basis, nutrients, portionSize: { amount, unit } } },
       strings.de,
       "de-DE",
     );
@@ -49,6 +53,7 @@ it("keeps calories tied to their reference and shows the measured barcode portio
   expect(summary("per-100-ml", "ml")).toBe(
     "41 kcal · Pro 100 ml · 1 Portion = 25,75 ml · Wie verkauft",
   );
+  expect(summary("per-100-ml", "ml", 1.1 * 100)).toContain("1 Portion = 110 ml");
   expect(summary("per-portion", "g")).toBe("41 kcal · Pro Portion (25,75 g) · Wie verkauft");
   expect(barcodeNutritionSummary(product, strings.en, "en-GB")).toBe(
     "41 kcal · Per 100 ml · As sold",
