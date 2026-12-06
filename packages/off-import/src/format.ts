@@ -51,8 +51,8 @@ function readEnergy(values: Record<string, unknown>): number | null {
 
 function measuredServing(value: unknown, rawUnit: unknown): MeasuredPortion | undefined {
   const numeric =
-    typeof value === "string" && /^\d+(?:[.,]\d+)?$/.test(value.trim())
-      ? Number(value.trim().replace(",", "."))
+    typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value.trim())
+      ? Number(value.trim())
       : value;
   const size = amount(numeric);
   if (!size) return undefined;
@@ -77,7 +77,7 @@ function servingFromText(value: unknown): MeasuredPortion | undefined {
   // A measure in the count position could contradict the parenthesized amount.
   if (
     counted &&
-    /^(?:[mcdkµμ]?[gl]|oz|lbs?|pounds?|ounces?|pfund|(?:milli|centi|zenti|dezi|deci|kilo|micro|mikro)?(?:grams?|gramm[es]?|liters?|litres?|liter))$/iu.test(
+    /^(?:x|mal|times|[mcdkµμ]?[gl]|oz|lbs?|pounds?|ounces?|pfund|(?:milli|centi|zenti|dezi|deci|kilo|micro|mikro)?(?:grams?|gramm[es]?|liters?|litres?|liter))$/iu.test(
       counted[1] ?? "",
     )
   )
@@ -85,7 +85,7 @@ function servingFromText(value: unknown): MeasuredPortion | undefined {
   const measure = /^(\d+(?:[.,]\d+)?)\s*(kg|ml|cl|dl|g|l)$/i.exec(counted?.[2]?.trim() ?? label);
   // Without a locale, "1,000 ml" can denote one or one thousand millilitres.
   if (!measure || /^[1-9]\d{0,2}[.,]\d{3}$/.test(measure[1] ?? "")) return undefined;
-  return measuredServing(measure[1], measure[2]);
+  return measuredServing(measure[1]?.replace(",", "."), measure[2]);
 }
 
 function foodNutrition(
@@ -157,7 +157,7 @@ function aggregateServing(
     if (compatible && !sameMeasure(compatible, measure)) return undefined;
     compatible = measure;
   }
-  if (otherPreparation) return compatible;
+  if (otherPreparation || preparation !== "as-sold") return compatible;
   if (compatible && textSize && !sameMeasure(compatible, textSize)) return undefined;
   return compatible ?? textSize;
 }

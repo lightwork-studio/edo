@@ -532,6 +532,19 @@ it("retains serving measures with aggregate nutrients and avoids ambiguous conve
         ],
       },
     },
+    { ...unknownSize, _id: "multiplier", serving_size: "2 x (25 g)" },
+    {
+      ...unknownSize,
+      _id: "prepared",
+      serving_size: "1 sachet (20 g)",
+      nutrition: { aggregated_set: { ...aggregate, preparation: "prepared" } },
+    },
+    {
+      ...baseProduct,
+      _id: "structured-grouping",
+      serving_quantity: "1,000",
+      serving_size: "1,000 ml",
+    },
     { ...unknownSize, _id: "grouping", serving_size: "1,000 ml" },
     { ...unknownSize, _id: "cl", serving_size: "25 cl" },
     { ...unknownSize, _id: "range", serving_size: "100–150 ml", quantity: "1 l" },
@@ -579,6 +592,9 @@ it("retains serving measures with aggregate nutrients and avoids ambiguous conve
     "conflicting-sets",
     "range",
     "two-masses",
+    "multiplier",
+    "prepared",
+    "structured-grouping",
     "grouping",
   ])
     expect(row.get(id)).toMatchObject({ portion_amount: null, kcal: 42 });
