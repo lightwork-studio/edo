@@ -77,6 +77,7 @@ test("applies all missed deltas in order, rebuilds search, and resumes at the co
         third,
         archive([
           product("10000000", "Latest", second + 300),
+          { _id: "", code: "", last_modified_t: second + 60 },
           product("10000003", "New", second + 300),
         ]),
       ],
@@ -99,7 +100,7 @@ test("applies all missed deltas in order, rebuilds search, and resumes at the co
           url: openFoodFactsCatalog.deltaIndexUrl,
           lastModified: new Date(third * 1000).toISOString(),
         },
-        counts: { accepted: 3, rejected: 0, skipped: 1 },
+        counts: { accepted: 3, rejected: 1, skipped: 1 },
       },
     });
     const databasePath = join(
@@ -230,6 +231,20 @@ test("rejects old bootstrap windows, incomplete products, and invalid UTF-8 with
         now,
       }),
     ).rejects.toThrow("Incomplete Open Food Facts delta product");
+    for (const invalid of [
+      { _id: "", code: "", deleted: true, last_modified_t: first + 60 },
+      { _id: "", code: "", last_modified_t: first - 1 },
+      { code: "", last_modified_t: first + 60 },
+    ]) {
+      await expect(
+        refreshOpenFoodFactsDeltas(root, {
+          bootstrapFrom: first,
+          fetcher: feed([[first, second, archive([invalid])]]),
+          now,
+        }),
+      ).rejects.toThrow("product ID or timestamp");
+      expect(await readFile(activePath)).toEqual(initial);
+    }
     const changed = product("10000000", "Invalid", first + 60);
     await expect(
       refreshOpenFoodFactsDeltas(root, {

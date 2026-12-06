@@ -151,14 +151,16 @@ function parseRecord(line: string, window: Window) {
   const id = typeof row._id === "string" && row._id.trim() ? row._id.trim() : row.code;
   const modified = row.last_modified_t;
   if (
-    typeof id !== "string" ||
-    !id.trim() ||
-    !isCatalogText(id) ||
     typeof modified !== "number" ||
     !Number.isSafeInteger(modified) ||
     modified <= window.start ||
     modified > window.end
   ) {
+    throw new Error("Invalid Open Food Facts delta product ID or timestamp");
+  }
+  // An upstream row with two explicitly empty keys cannot identify any catalog product.
+  if (row._id === "" && row.code === "" && row.deleted == null) return null;
+  if (typeof id !== "string" || !id.trim() || !isCatalogText(id)) {
     throw new Error("Invalid Open Food Facts delta product ID or timestamp");
   }
   if (
@@ -197,7 +199,12 @@ async function applyWindows(
       window.path,
       (line) => {
         if (!line.trim()) return;
-        const { row, id } = parseRecord(line, window);
+        const record = parseRecord(line, window);
+        if (!record) {
+          rejected += 1;
+          return;
+        }
+        const { row, id } = record;
         if (ids.has(id)) throw new Error("Open Food Facts delta contains duplicate product IDs");
         ids.add(id);
         const product = readOpenFoodFactsProduct(row, release);
