@@ -163,7 +163,7 @@ it("publishes a verified gzip and skips downloading or reactivating an unchanged
 
 it("reimports the same upstream release when the active importer version is older", async () => {
   const first = await refreshOpenFoodFactsCatalog(directory, fetchExport);
-  const legacy = `${JSON.stringify({ ...first.manifest, importerVersion: "1" }, null, 2)}\n`;
+  const legacy = `${JSON.stringify({ ...first.manifest, importerVersion: "2" }, null, 2)}\n`;
   const legacyDigest = createHash("sha256").update(legacy).digest("hex");
   await writeFile(join(providerRoot, "releases", `${legacyDigest}.json`), legacy);
   await writeFile(activePath, legacy);
@@ -171,7 +171,7 @@ it("reimports the same upstream release when the active importer version is olde
 
   const upgraded = await refreshOpenFoodFactsCatalog(directory, fetchExport);
   expect(upgraded.status).toBe("published");
-  expect(upgraded.manifest).toMatchObject({ source: first.manifest.source, importerVersion: "2" });
+  expect(upgraded.manifest).toMatchObject({ source: first.manifest.source, importerVersion: "3" });
   expect(requests).toEqual([
     { method: "HEAD", condition: undefined },
     { method: "GET", condition: etag },

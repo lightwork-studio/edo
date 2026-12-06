@@ -6,6 +6,7 @@ const product = {
   _id: "original-off-id",
   code: "0034000470693",
   product_name_en: "Oat drink",
+  serving_size: "1 Glas (125 ml)",
   last_modified_t: 1_700_000_000,
   nutrition: {
     aggregated_set: {
@@ -44,7 +45,9 @@ it("identifies the client, coalesces barcode aliases and keeps the exact returne
   expect(request.origin).toBe("https://world.openfoodfacts.org");
   expect(request.pathname).toBe("/api/v3.6/product/0034000470693");
   expect(request.searchParams.get("product_type")).toBe("food");
-  expect(request.searchParams.get("fields")?.split(",")).toContain("nutrition");
+  expect(request.searchParams.get("fields")?.split(",")).toEqual(
+    expect.arrayContaining(["nutrition", "serving_size"]),
+  );
   expect(new Headers(options?.headers).get("user-agent")).toContain("lightwork-studio/edo");
   expect(options?.credentials).toBe("omit");
   expect(options?.redirect).toBe("error");
@@ -56,7 +59,11 @@ it("identifies the client, coalesces barcode aliases and keeps the exact returne
       barcode: product.code,
       name: "Oat drink",
       release: "live-revision:1700000000",
-      nutrition: { basis: "per-100-ml", nutrients: { kcal: null, fatG: 0 } },
+      nutrition: {
+        basis: "per-100-ml",
+        portionSize: { amount: 125, unit: "ml" },
+        nutrients: { kcal: null, fatG: 0 },
+      },
     },
   });
   expect(results[1]).toEqual(results[0]);

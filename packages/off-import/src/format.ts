@@ -50,15 +50,42 @@ function readEnergy(values: Record<string, unknown>): number | null {
 }
 
 function measuredServing(value: unknown, rawUnit: unknown): MeasuredPortion | undefined {
-  const size = amount(value);
+  const numeric =
+    typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value.trim())
+      ? Number(value.trim())
+      : value;
+  const size = amount(numeric);
   if (!size) return undefined;
   const unit = text(rawUnit)?.toLowerCase();
   if (unit === "g" || unit === "ml") return { amount: size, unit };
+  if (unit === "cl" || unit === "dl") {
+    const ml = size * (unit === "cl" ? 10 : 100);
+    return Number.isFinite(ml) ? { amount: ml, unit: "ml" } : undefined;
+  }
   if (unit === "kg" || unit === "l") {
     const baseSize = size * 1000;
     if (Number.isFinite(baseSize)) return { amount: baseSize, unit: unit === "kg" ? "g" : "ml" };
   }
   return undefined;
+}
+
+function servingFromText(value: unknown): MeasuredPortion | undefined {
+  const label = text(value);
+  if (!label || label.length > 128) return undefined;
+  // Accept a metric measure alone or after a counted item, e.g. "1 Riegel (25 g)".
+  const counted = /^[1-9]\d*\s+(\p{L}+)\s*\(([^()]+)\)$/u.exec(label);
+  // A measure in the count position could contradict the parenthesized amount.
+  if (
+    counted &&
+    /^(?:x|mal|times|[mcdkµμ]?[gl]|oz|lbs?|pounds?|ounces?|pfund|(?:milli|centi|zenti|dezi|deci|kilo|micro|mikro)?(?:grams?|gramm[es]?|liters?|litres?|liter))$/iu.test(
+      counted[1] ?? "",
+    )
+  )
+    return undefined;
+  const measure = /^(\d+(?:[.,]\d+)?)\s*(kg|ml|cl|dl|g|l)$/i.exec(counted?.[2]?.trim() ?? label);
+  // Without a locale, "1,000 ml" can denote one or one thousand millilitres.
+  if (!measure || /^[1-9]\d{0,2}[.,]\d{3}$/.test(measure[1] ?? "")) return undefined;
+  return measuredServing(measure[1]?.replace(",", "."), measure[2]);
 }
 
 function foodNutrition(
@@ -98,21 +125,41 @@ function preparationOf(set: Record<string, unknown> | undefined): FoodPreparatio
   return "unknown";
 }
 
-function labeledServing(inputSets: unknown) {
-  if (!Array.isArray(inputSets)) return null;
-  let serving: { nutrition: FoodNutrition; preparation: FoodPreparation } | null = null;
-  for (const entry of inputSets) {
+function labeledServings(input: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(input)) return [];
+  return input.filter((entry) => {
     const set = asObject(entry);
-    if (set?.per !== "serving" || (set.source !== "packaging" && set.source !== "manufacturer")) {
+    return set?.per === "serving" && (set.source === "packaging" || set.source === "manufacturer");
+  });
+}
+
+function sameMeasure(a: MeasuredPortion, b: MeasuredPortion) {
+  return (
+    a.unit === b.unit &&
+    Math.abs(a.amount - b.amount) <= Number.EPSILON * Math.max(a.amount, b.amount)
+  );
+}
+
+function aggregateServing(
+  sets: Record<string, unknown>[],
+  preparation: FoodPreparation,
+  textSize: MeasuredPortion | undefined,
+) {
+  let compatible: MeasuredPortion | undefined;
+  let otherPreparation = false;
+  for (const set of sets) {
+    if (preparation === "unknown" || preparationOf(set) !== preparation) {
+      otherPreparation = true;
       continue;
     }
-    const nutrition = foodNutrition(set, measuredServing(set.per_quantity, set.per_unit));
-    if (!nutrition) continue;
-    // Multiple serving sets may refer to different portions or preparation states.
-    if (serving) return null;
-    serving = { nutrition, preparation: preparationOf(set) };
+    const measure = measuredServing(set.per_quantity, set.per_unit);
+    if (!measure) continue;
+    if (compatible && !sameMeasure(compatible, measure)) return undefined;
+    compatible = measure;
   }
-  return serving;
+  if (otherPreparation || preparation !== "as-sold") return compatible;
+  if (compatible && textSize && !sameMeasure(compatible, textSize)) return undefined;
+  return compatible ?? textSize;
 }
 
 /** Skip products outside the first market; reject malformed products inside it. */
@@ -141,12 +188,32 @@ export function readOpenFoodFactsProduct(
 
   const sourceNutrition = asObject(product.nutrition);
   const aggregate = asObject(sourceNutrition?.aggregated_set);
-  const aggregateNutrition = foodNutrition(
+  const sets = labeledServings(sourceNutrition?.input_sets);
+  const textSize = servingFromText(product.serving_size);
+  let preparation = preparationOf(aggregate);
+  const declaredSize = measuredServing(product.serving_quantity, product.serving_quantity_unit);
+  let nutrition = foodNutrition(
     aggregate,
-    measuredServing(product.serving_quantity, product.serving_quantity_unit),
+    declaredSize ?? aggregateServing(sets, preparation, textSize),
   );
-  const serving = aggregateNutrition ? null : labeledServing(sourceNutrition?.input_sets);
-  const nutrition = aggregateNutrition ?? serving?.nutrition ?? null;
+  if (!nutrition) {
+    const usable = sets.filter((set) => foodNutrition(set, undefined));
+    const serving = usable.length === 1 ? usable[0] : undefined;
+    if (serving) {
+      preparation = preparationOf(serving);
+      const productLabel =
+        sets.length === 1 &&
+        preparation === "as-sold" &&
+        textSize &&
+        (!declaredSize || sameMeasure(declaredSize, textSize))
+          ? textSize
+          : undefined;
+      nutrition = foodNutrition(
+        serving,
+        measuredServing(serving.per_quantity, serving.per_unit) ?? productLabel,
+      );
+    }
+  }
   return {
     barcode,
     lookupCode,
@@ -156,7 +223,7 @@ export function readOpenFoodFactsProduct(
       id: { provider: "open-food-facts", sourceId: text(product._id) ?? barcode },
       release,
       name,
-      preparation: serving?.preparation ?? preparationOf(aggregate),
+      preparation,
       nutrition: nutrition && sanitizePackagedNutrition(nutrition),
     },
   };

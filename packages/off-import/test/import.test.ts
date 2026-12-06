@@ -425,7 +425,7 @@ it("sanitizes the selected reference without guessing density or replacing the r
     },
   );
   const manifest = await publishOpenFoodFactsCatalog({ root, inputPath, release: "fixture-1" });
-  expect(manifest).toMatchObject({ importerVersion: "2", schemaVersion: 1 });
+  expect(manifest).toMatchObject({ importerVersion: "3", schemaVersion: 1 });
   using db = new DatabaseSync(
     join(root, provider, "artifacts", `${manifest.artifact.sha256}.sqlite`),
     { readOnly: true },
@@ -489,4 +489,122 @@ it("leaves a previous release intact after interrupted input and excludes delete
     { readOnly: true },
   );
   expect(previous.prepare("SELECT COUNT(*) AS count FROM food").get()).toEqual({ count: 2 });
+});
+
+it("retains serving measures with aggregate nutrients and avoids ambiguous conversions", async () => {
+  const aggregate = baseProduct.nutrition.aggregated_set;
+  const serving = {
+    per: "serving",
+    source: "packaging",
+    preparation: "as_sold",
+    per_quantity: "0.125",
+    per_unit: "l",
+  };
+  const unknownSize = { ...baseProduct, serving_quantity: undefined };
+  await exportRows(
+    {
+      ...unknownSize,
+      _id: "label",
+      nutrition: { aggregated_set: aggregate, input_sets: [serving] },
+    },
+    {
+      ...unknownSize,
+      _id: "other-state",
+      serving_size: "125 ml",
+      nutrition: {
+        aggregated_set: aggregate,
+        input_sets: [{ ...serving, preparation: "prepared" }],
+      },
+    },
+    {
+      ...unknownSize,
+      _id: "conflict",
+      serving_size: "150 ml",
+      nutrition: { aggregated_set: aggregate, input_sets: [serving] },
+    },
+    {
+      ...unknownSize,
+      _id: "cookie",
+      serving_size: "1 Keks (25 g)",
+      nutrition: {
+        input_sets: [
+          { ...serving, per_quantity: undefined, nutrients: { proteins: { value: 1, unit: "g" } } },
+        ],
+      },
+    },
+    { ...unknownSize, _id: "multiplier", serving_size: "2 x (25 g)" },
+    {
+      ...unknownSize,
+      _id: "prepared",
+      serving_size: "1 sachet (20 g)",
+      nutrition: { aggregated_set: { ...aggregate, preparation: "prepared" } },
+    },
+    {
+      ...baseProduct,
+      _id: "structured-grouping",
+      serving_quantity: "1,000",
+      serving_size: "1,000 ml",
+    },
+    { ...unknownSize, _id: "grouping", serving_size: "1,000 ml" },
+    { ...unknownSize, _id: "cl", serving_size: "25 cl" },
+    { ...unknownSize, _id: "range", serving_size: "100–150 ml", quantity: "1 l" },
+    { ...unknownSize, _id: "two-masses", serving_size: "2 kg (20 g)" },
+    {
+      ...unknownSize,
+      _id: "conflicting-sets",
+      serving_size: "125 ml",
+      nutrition: {
+        aggregated_set: aggregate,
+        input_sets: [serving, { ...serving, per_quantity: "0.5" }],
+      },
+    },
+    {
+      ...unknownSize,
+      _id: "compatible-sets",
+      nutrition: {
+        aggregated_set: aggregate,
+        input_sets: [
+          { ...serving, per_quantity: "1.001" },
+          { ...serving, per_quantity: "1001", per_unit: "ml" },
+          { ...serving, preparation: "prepared" },
+        ],
+      },
+    },
+    { ...unknownSize, _id: "decimal", serving_size: "0,25 l" },
+    { ...baseProduct, _id: "normalized", serving_quantity: "200", serving_size: "125 ml" },
+  );
+  const manifest = await publishOpenFoodFactsCatalog({ root, inputPath, release: "fixture-1" });
+  using db = new DatabaseSync(
+    join(root, provider, "artifacts", `${manifest.artifact.sha256}.sqlite`),
+    { readOnly: true },
+  );
+  const row = db.prepare("SELECT * FROM food WHERE source_id = ?");
+  expect(row.get("label")).toMatchObject({
+    nutrition_basis: "per-100-ml",
+    preparation: "as-sold",
+    kcal: 42,
+    portion_amount: 125,
+    portion_unit: "ml",
+  });
+  for (const id of [
+    "other-state",
+    "conflict",
+    "conflicting-sets",
+    "range",
+    "two-masses",
+    "multiplier",
+    "prepared",
+    "structured-grouping",
+    "grouping",
+  ])
+    expect(row.get(id)).toMatchObject({ portion_amount: null, kcal: 42 });
+  expect(row.get("compatible-sets")).toMatchObject({ portion_amount: 1001, portion_unit: "ml" });
+  expect(row.get("cookie")).toMatchObject({
+    nutrition_basis: "per-portion",
+    portion_amount: 25,
+    portion_unit: "g",
+  });
+  expect(row.get("cl")).toMatchObject({ portion_amount: 250, portion_unit: "ml" });
+  expect(row.get("decimal")).toMatchObject({ portion_amount: 250, portion_unit: "ml" });
+  expect(row.get("normalized")).toMatchObject({ portion_amount: 200, portion_unit: "ml" });
 });
