@@ -522,6 +522,18 @@ it("retains serving measures with aggregate nutrients and avoids ambiguous conve
       serving_size: "150 ml",
       nutrition: { aggregated_set: aggregate, input_sets: [serving] },
     },
+    {
+      ...unknownSize,
+      _id: "cookie",
+      serving_size: "1 Keks (25 g)",
+      nutrition: {
+        input_sets: [
+          { ...serving, per_quantity: undefined, nutrients: { proteins: { value: 1, unit: "g" } } },
+        ],
+      },
+    },
+    { ...unknownSize, _id: "grouping", serving_size: "1,000 ml" },
+    { ...unknownSize, _id: "cl", serving_size: "25 cl" },
     { ...unknownSize, _id: "range", serving_size: "100–150 ml", quantity: "1 l" },
     { ...unknownSize, _id: "two-masses", serving_size: "2 kg (20 g)" },
     {
@@ -561,9 +573,22 @@ it("retains serving measures with aggregate nutrients and avoids ambiguous conve
     portion_amount: 125,
     portion_unit: "ml",
   });
-  for (const id of ["other-state", "conflict", "conflicting-sets", "range", "two-masses"])
+  for (const id of [
+    "other-state",
+    "conflict",
+    "conflicting-sets",
+    "range",
+    "two-masses",
+    "grouping",
+  ])
     expect(row.get(id)).toMatchObject({ portion_amount: null, kcal: 42 });
   expect(row.get("compatible-sets")).toMatchObject({ portion_amount: 1001, portion_unit: "ml" });
+  expect(row.get("cookie")).toMatchObject({
+    nutrition_basis: "per-portion",
+    portion_amount: 25,
+    portion_unit: "g",
+  });
+  expect(row.get("cl")).toMatchObject({ portion_amount: 250, portion_unit: "ml" });
   expect(row.get("decimal")).toMatchObject({ portion_amount: 250, portion_unit: "ml" });
   expect(row.get("normalized")).toMatchObject({ portion_amount: 200, portion_unit: "ml" });
 });

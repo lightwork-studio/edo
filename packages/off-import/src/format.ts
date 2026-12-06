@@ -58,6 +58,10 @@ function measuredServing(value: unknown, rawUnit: unknown): MeasuredPortion | un
   if (!size) return undefined;
   const unit = text(rawUnit)?.toLowerCase();
   if (unit === "g" || unit === "ml") return { amount: size, unit };
+  if (unit === "cl" || unit === "dl") {
+    const ml = size * (unit === "cl" ? 10 : 100);
+    return Number.isFinite(ml) ? { amount: ml, unit: "ml" } : undefined;
+  }
   if (unit === "kg" || unit === "l") {
     const baseSize = size * 1000;
     if (Number.isFinite(baseSize)) return { amount: baseSize, unit: unit === "kg" ? "g" : "ml" };
@@ -69,16 +73,19 @@ function servingFromText(value: unknown): MeasuredPortion | undefined {
   const label = text(value);
   if (!label || label.length > 128) return undefined;
   // Accept a metric measure alone or after a counted item, e.g. "1 Riegel (25 g)".
-  const counted = /^\d+\s+(\p{L}+)\s*\(([^()]+)\)$/u.exec(label);
+  const counted = /^[1-9]\d*\s+(\p{L}+)\s*\(([^()]+)\)$/u.exec(label);
+  // A measure in the count position could contradict the parenthesized amount.
   if (
     counted &&
-    !/^(?:bars?|riegel|gl[aä]ser|glas|slices?|scheiben?|pieces?|stück|cups?|becher|portions?|portionen|servings?|bottles?|flaschen?|pots?|tubs?)$/iu.test(
+    /^(?:[mcdkµμ]?[gl]|oz|lbs?|pounds?|ounces?|pfund|(?:milli|centi|zenti|dezi|deci|kilo|micro|mikro)?(?:grams?|gramm[es]?|liters?|litres?|liter))$/iu.test(
       counted[1] ?? "",
     )
   )
     return undefined;
-  const measure = /^(\d+(?:[.,]\d+)?)\s*(kg|ml|g|l)$/i.exec(counted?.[2]?.trim() ?? label);
-  return measure ? measuredServing(measure[1], measure[2]) : undefined;
+  const measure = /^(\d+(?:[.,]\d+)?)\s*(kg|ml|cl|dl|g|l)$/i.exec(counted?.[2]?.trim() ?? label);
+  // Without a locale, "1,000 ml" can denote one or one thousand millilitres.
+  if (!measure || /^[1-9]\d{0,2}[.,]\d{3}$/.test(measure[1] ?? "")) return undefined;
+  return measuredServing(measure[1], measure[2]);
 }
 
 function foodNutrition(
@@ -194,7 +201,17 @@ export function readOpenFoodFactsProduct(
     const serving = usable.length === 1 ? usable[0] : undefined;
     if (serving) {
       preparation = preparationOf(serving);
-      nutrition = foodNutrition(serving, measuredServing(serving.per_quantity, serving.per_unit));
+      const productLabel =
+        sets.length === 1 &&
+        preparation === "as-sold" &&
+        textSize &&
+        (!declaredSize || sameMeasure(declaredSize, textSize))
+          ? textSize
+          : undefined;
+      nutrition = foodNutrition(
+        serving,
+        measuredServing(serving.per_quantity, serving.per_unit) ?? productLabel,
+      );
     }
   }
   return {
