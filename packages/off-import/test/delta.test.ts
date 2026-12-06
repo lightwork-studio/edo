@@ -64,6 +64,13 @@ async function setup() {
 test("applies all missed deltas in order, rebuilds search, and resumes at the committed checkpoint", async () => {
   const { root, activePath } = await setup();
   try {
+    // Start from the preceding importer, whose SQLite format is unchanged.
+    const previous = JSON.parse(await readFile(activePath, "utf8"));
+    previous.importerVersion = "2";
+    const raw = JSON.stringify(previous);
+    const digest = createHash("sha256").update(raw).digest("hex");
+    await writeFile(join(root, provider, "releases", `${digest}.json`), raw);
+    await writeFile(activePath, raw);
     const fetcher = feed([
       [
         second,
@@ -87,6 +94,7 @@ test("applies all missed deltas in order, rebuilds search, and resumes at the co
       status: "published",
       cursor: third,
       manifest: {
+        importerVersion: "3",
         source: {
           url: openFoodFactsCatalog.deltaIndexUrl,
           lastModified: new Date(third * 1000).toISOString(),

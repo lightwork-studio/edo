@@ -510,6 +510,7 @@ it("retains serving measures with aggregate nutrients and avoids ambiguous conve
     {
       ...unknownSize,
       _id: "other-state",
+      serving_size: "125 ml",
       nutrition: {
         aggregated_set: aggregate,
         input_sets: [{ ...serving, preparation: "prepared" }],
@@ -522,6 +523,28 @@ it("retains serving measures with aggregate nutrients and avoids ambiguous conve
       nutrition: { aggregated_set: aggregate, input_sets: [serving] },
     },
     { ...unknownSize, _id: "range", serving_size: "100–150 ml", quantity: "1 l" },
+    { ...unknownSize, _id: "two-masses", serving_size: "2 kg (20 g)" },
+    {
+      ...unknownSize,
+      _id: "conflicting-sets",
+      serving_size: "125 ml",
+      nutrition: {
+        aggregated_set: aggregate,
+        input_sets: [serving, { ...serving, per_quantity: "0.5" }],
+      },
+    },
+    {
+      ...unknownSize,
+      _id: "compatible-sets",
+      nutrition: {
+        aggregated_set: aggregate,
+        input_sets: [
+          { ...serving, per_quantity: "1.001" },
+          { ...serving, per_quantity: "1001", per_unit: "ml" },
+          { ...serving, preparation: "prepared" },
+        ],
+      },
+    },
     { ...unknownSize, _id: "decimal", serving_size: "0,25 l" },
     { ...baseProduct, _id: "normalized", serving_quantity: "200", serving_size: "125 ml" },
   );
@@ -538,8 +561,9 @@ it("retains serving measures with aggregate nutrients and avoids ambiguous conve
     portion_amount: 125,
     portion_unit: "ml",
   });
-  for (const id of ["other-state", "conflict", "range"])
+  for (const id of ["other-state", "conflict", "conflicting-sets", "range", "two-masses"])
     expect(row.get(id)).toMatchObject({ portion_amount: null, kcal: 42 });
+  expect(row.get("compatible-sets")).toMatchObject({ portion_amount: 1001, portion_unit: "ml" });
   expect(row.get("decimal")).toMatchObject({ portion_amount: 250, portion_unit: "ml" });
   expect(row.get("normalized")).toMatchObject({ portion_amount: 200, portion_unit: "ml" });
 });
