@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   barcodeLookupOrder,
   barcodeNotice,
+  barcodeNutritionSummary,
   expandUpcE,
   foodForPackagedProduct,
   lookupPackagedFood,
@@ -32,6 +33,27 @@ const product: PackagedFood = {
     nutrients: { kcal: 41, proteinG: 0, availableCarbohydratesG: null, fatG: null, fiberG: null },
   },
 };
+
+it("keeps calories tied to their reference and shows the measured barcode portion", () => {
+  if (!product.nutrition) throw new Error("Fixture requires nutrition");
+  const nutrients = product.nutrition.nutrients;
+  const summary = (basis: "per-100-g" | "per-100-ml" | "per-portion", unit: "g" | "ml") =>
+    barcodeNutritionSummary(
+      { ...product, nutrition: { basis, nutrients, portionSize: { amount: 25.75, unit } } },
+      strings.de,
+      "de-DE",
+    );
+  expect(summary("per-100-g", "g")).toBe(
+    "41 kcal · Pro 100 g · 1 Portion = 25,75 g · Wie verkauft",
+  );
+  expect(summary("per-100-ml", "ml")).toBe(
+    "41 kcal · Pro 100 ml · 1 Portion = 25,75 ml · Wie verkauft",
+  );
+  expect(summary("per-portion", "g")).toBe("41 kcal · Pro Portion (25,75 g) · Wie verkauft");
+  expect(barcodeNutritionSummary(product, strings.en, "en-GB")).toBe(
+    "41 kcal · Per 100 ml · As sold",
+  );
+});
 
 function testConnection(db: DatabaseSync): SqliteConnection {
   return {
