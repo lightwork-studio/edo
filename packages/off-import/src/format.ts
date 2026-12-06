@@ -50,7 +50,11 @@ function readEnergy(values: Record<string, unknown>): number | null {
 }
 
 function measuredServing(value: unknown, rawUnit: unknown): MeasuredPortion | undefined {
-  const size = amount(value);
+  const numeric =
+    typeof value === "string" && /^\d+(?:[.,]\d+)?$/.test(value.trim())
+      ? Number(value.trim().replace(",", "."))
+      : value;
+  const size = amount(numeric);
   if (!size) return undefined;
   const unit = text(rawUnit)?.toLowerCase();
   if (unit === "g" || unit === "ml") return { amount: size, unit };
@@ -59,6 +63,15 @@ function measuredServing(value: unknown, rawUnit: unknown): MeasuredPortion | un
     if (Number.isFinite(baseSize)) return { amount: baseSize, unit: unit === "kg" ? "g" : "ml" };
   }
   return undefined;
+}
+
+function servingFromText(value: unknown): MeasuredPortion | undefined {
+  const label = text(value);
+  if (!label || label.length > 128) return undefined;
+  // Accept a metric measure alone or after a counted item, e.g. "1 Riegel (25 g)".
+  const counted = /^\d+\s+\p{L}+\s*\(([^()]+)\)$/u.exec(label);
+  const measure = /^(\d+(?:[.,]\d+)?)\s*(kg|ml|g|l)$/i.exec(counted?.[1] ?? label);
+  return measure ? measuredServing(measure[1], measure[2]) : undefined;
 }
 
 function foodNutrition(
@@ -98,19 +111,18 @@ function preparationOf(set: Record<string, unknown> | undefined): FoodPreparatio
   return "unknown";
 }
 
-function labeledServing(inputSets: unknown) {
+function labeledServing(inputSets: unknown, requireNutrition: boolean) {
   if (!Array.isArray(inputSets)) return null;
-  let serving: { nutrition: FoodNutrition; preparation: FoodPreparation } | null = null;
+  let serving: Record<string, unknown> | null = null;
   for (const entry of inputSets) {
     const set = asObject(entry);
     if (set?.per !== "serving" || (set.source !== "packaging" && set.source !== "manufacturer")) {
       continue;
     }
-    const nutrition = foodNutrition(set, measuredServing(set.per_quantity, set.per_unit));
-    if (!nutrition) continue;
+    if (requireNutrition && !foodNutrition(set, undefined)) continue;
     // Multiple serving sets may refer to different portions or preparation states.
     if (serving) return null;
-    serving = { nutrition, preparation: preparationOf(set) };
+    serving = set;
   }
   return serving;
 }
@@ -141,12 +153,24 @@ export function readOpenFoodFactsProduct(
 
   const sourceNutrition = asObject(product.nutrition);
   const aggregate = asObject(sourceNutrition?.aggregated_set);
-  const aggregateNutrition = foodNutrition(
-    aggregate,
-    measuredServing(product.serving_quantity, product.serving_quantity_unit),
-  );
-  const serving = aggregateNutrition ? null : labeledServing(sourceNutrition?.input_sets);
-  const nutrition = aggregateNutrition ?? serving?.nutrition ?? null;
+  const aggregateNutrition = foodNutrition(aggregate, undefined);
+  const serving = labeledServing(sourceNutrition?.input_sets, !aggregateNutrition);
+  const preparation = preparationOf(aggregate);
+  const declaredSize = measuredServing(product.serving_quantity, product.serving_quantity_unit);
+  const textSize = servingFromText(product.serving_size);
+  const servingSize = measuredServing(serving?.per_quantity, serving?.per_unit);
+  const labeledSize =
+    preparationOf(serving ?? undefined) === preparation && preparation !== "unknown"
+      ? servingSize
+      : undefined;
+  const conflicting =
+    textSize &&
+    labeledSize &&
+    (textSize.amount !== labeledSize.amount || textSize.unit !== labeledSize.unit);
+  const portionSize = declaredSize ?? (conflicting ? undefined : (labeledSize ?? textSize));
+  const nutrition = aggregateNutrition
+    ? { ...aggregateNutrition, ...(portionSize && { portionSize }) }
+    : foodNutrition(serving ?? undefined, servingSize ?? textSize);
   return {
     barcode,
     lookupCode,
@@ -156,7 +180,7 @@ export function readOpenFoodFactsProduct(
       id: { provider: "open-food-facts", sourceId: text(product._id) ?? barcode },
       release,
       name,
-      preparation: serving?.preparation ?? preparationOf(aggregate),
+      preparation: aggregateNutrition ? preparation : preparationOf(serving ?? aggregate),
       nutrition: nutrition && sanitizePackagedNutrition(nutrition),
     },
   };
