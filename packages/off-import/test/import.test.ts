@@ -663,3 +663,37 @@ it("uses the as-sold label in the serving's unit when it preserves the known nut
     });
   }
 });
+
+it("scales a macro-only panel and preserves unreported energy", async () => {
+  await exportRows({
+    ...baseProduct,
+    serving_quantity: 10,
+    serving_quantity_unit: "ml",
+    nutrition: {
+      aggregated_set: {
+        per: "100g",
+        preparation: "as_sold",
+        nutrients: { fat: { value: 100, unit: "g" } },
+      },
+      input_sets: [
+        {
+          per: "100ml",
+          per_quantity: 100,
+          per_unit: "ml",
+          preparation: "as_sold",
+          source: "manufacturer",
+          nutrients: { fat: { value: 90, unit: "g" } },
+        },
+      ],
+    },
+  });
+  await publishOpenFoodFactsCatalog({ root, inputPath, release: "macro-only" });
+  using reader = await openOpenFoodFactsCatalog(root);
+  const nutrition = reader?.lookupBarcode(baseProduct.code)[0]?.nutrition;
+  if (!nutrition?.portionSize) throw new Error("Missing measured serving");
+  expect(nutrition.basis).toBe("per-100-ml");
+  expect(nutritionForPortion(nutrition, nutrition.portionSize)).toMatchObject({
+    kcal: null,
+    fatG: 9,
+  });
+});

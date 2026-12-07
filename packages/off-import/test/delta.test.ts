@@ -43,13 +43,24 @@ function feed(windows: [number, number, Buffer][]) {
   }) satisfies typeof fetch;
 }
 
+const legacyPanel = {
+  per: "100g",
+  preparation: "as_sold",
+  nutrients: { fat: { value: 100, unit: "g" } },
+};
+const measuredOil = {
+  serving_quantity: 10,
+  serving_quantity_unit: "ml",
+  nutrition: { aggregated_set: legacyPanel },
+};
+
 async function setup() {
   const root = await mkdtemp(join(tmpdir(), "edo-off-delta-test-"));
   const inputPath = join(root, "full.jsonl.gz");
   const before = [
-    product("10000000", "Original", first),
+    { ...product("10000000", "Original", first), ...measuredOil },
     product("10000001", "Leaving Germany", first),
-    product("10000002", "Untouched", first),
+    { ...product("10000002", "Untouched", first), ...measuredOil },
   ];
   await writeFile(inputPath, archive(before));
   await publishOpenFoodFactsCatalog({
@@ -76,7 +87,23 @@ test.each(["2", "3"])("replays and resumes deltas from v%s", async (version) => 
         second,
         third,
         archive([
-          product("10000000", "Latest", second + 300),
+          {
+            ...product("10000000", "Latest", second + 300),
+            ...measuredOil,
+            nutrition: {
+              aggregated_set: legacyPanel,
+              input_sets: [
+                {
+                  per: "100ml",
+                  per_quantity: 100,
+                  per_unit: "ml",
+                  source: "packaging",
+                  preparation: "as_sold",
+                  nutrients: { fat: { value: 90, unit: "g" } },
+                },
+              ],
+            },
+          },
           { _id: "", code: "", last_modified_t: second + 60 },
           product("10000003", "New", second + 300),
         ]),
@@ -111,10 +138,34 @@ test.each(["2", "3"])("replays and resumes deltas from v%s", async (version) => 
     );
     {
       using database = new DatabaseSync(databasePath, { readOnly: true });
-      expect(database.prepare("SELECT name FROM food ORDER BY source_id").all()).toEqual([
-        { name: "Latest" },
-        { name: "Untouched" },
-        { name: "New" },
+      expect(
+        database
+          .prepare(
+            "SELECT name, nutrition_basis, fat_g, portion_amount, portion_unit FROM food ORDER BY source_id",
+          )
+          .all(),
+      ).toEqual([
+        {
+          name: "Latest",
+          nutrition_basis: "per-100-ml",
+          fat_g: 90,
+          portion_amount: 10,
+          portion_unit: "ml",
+        },
+        {
+          name: "Untouched",
+          nutrition_basis: "per-100-g",
+          fat_g: 100,
+          portion_amount: 10,
+          portion_unit: "ml",
+        },
+        {
+          name: "New",
+          nutrition_basis: null,
+          fat_g: null,
+          portion_amount: null,
+          portion_unit: null,
+        },
       ]);
       expect(
         database

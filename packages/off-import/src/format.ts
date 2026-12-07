@@ -145,7 +145,7 @@ function withServingBasis(aggregate: FoodNutrition, input: unknown): FoodNutriti
   const panel = foodNutrition(label, size);
   if (!panel) return aggregate;
   const candidate = sanitizePackagedNutrition(panel);
-  if (candidate.nutrients.kcal === null) return aggregate;
+  if (Object.values(candidate.nutrients).every((value) => value === null)) return aggregate;
   for (const key of Object.keys(aggregate.nutrients) as (keyof FoodNutrition["nutrients"])[]) {
     if (aggregate.nutrients[key] !== null && candidate.nutrients[key] === null) return aggregate;
   }
