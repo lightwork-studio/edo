@@ -195,6 +195,39 @@ function aggregateServing(
   return compatible ?? textSize;
 }
 
+// Keep a measured product label when none of the tracked nutrients are reported.
+function portionOnlyNutrition(
+  aggregate: unknown,
+  input: unknown,
+  declaredSize: MeasuredPortion | undefined,
+  textSize: MeasuredPortion | undefined,
+): FoodNutrition | null {
+  const size = declaredSize ?? textSize;
+  if (!size || (declaredSize && textSize && !sameMeasure(declaredSize, textSize))) return null;
+  if (input != null && !Array.isArray(input)) return null;
+  const panels = input ?? [];
+  const consistent = (value: unknown) => {
+    const panel = asObject(value);
+    if (panel?.preparation !== "as_sold" || foodNutrition(panel, undefined)) return false;
+    if (panel.per !== "serving" || (panel.per_quantity == null && panel.per_unit == null))
+      return true;
+    const measure = measuredServing(panel.per_quantity, panel.per_unit);
+    return measure !== undefined && sameMeasure(measure, size);
+  };
+  if ((aggregate != null && !consistent(aggregate)) || !panels.every(consistent)) return null;
+  return {
+    basis: "per-portion",
+    portionSize: size,
+    nutrients: {
+      kcal: null,
+      proteinG: null,
+      availableCarbohydratesG: null,
+      fatG: null,
+      fiberG: null,
+    },
+  };
+}
+
 /** Skip products outside the first market; reject malformed products inside it. */
 export function readOpenFoodFactsProduct(
   value: unknown,
@@ -246,6 +279,18 @@ export function readOpenFoodFactsProduct(
         measuredServing(serving.per_quantity, serving.per_unit) ?? productLabel,
       );
     }
+  }
+  if (!nutrition) {
+    const input = sourceNutrition?.input_sets;
+    nutrition = portionOnlyNutrition(
+      sourceNutrition?.aggregated_set,
+      input,
+      declaredSize,
+      textSize,
+    );
+    // The fallback accepts only as-sold panels. A standalone product label has no such evidence.
+    if (nutrition && !aggregate && Array.isArray(input) && input.length > 0)
+      preparation = "as-sold";
   }
   if (nutrition) {
     nutrition = sanitizePackagedNutrition(nutrition);
