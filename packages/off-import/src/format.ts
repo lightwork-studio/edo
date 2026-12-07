@@ -138,6 +138,9 @@ function withServingBasis(aggregate: FoodNutrition, input: unknown): FoodNutriti
         (set.source === "packaging" || set.source === "manufacturer"),
     );
   const perHundred = labels.filter((set) => set?.per === `100${size.unit}`);
+  // A mass-based serving can be checked against its declared grams. A volume-only
+  // serving may repeat the per-100-g values without a usable mass reference.
+  if (!perHundred.length && size.unit !== "g") return aggregate;
   const candidates = perHundred.length
     ? perHundred
     : labels.filter((set) => set?.per === "serving");

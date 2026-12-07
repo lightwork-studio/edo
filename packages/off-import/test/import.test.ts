@@ -635,12 +635,6 @@ it("uses the as-sold label in the serving's unit when it preserves the known nut
     per_unit: "ml",
     nutrients: { "energy-kcal": { value: 810, unit: "kcal" }, fat: { value: 90, unit: "g" } },
   };
-  const serving = {
-    ...label,
-    per: "serving",
-    per_quantity: 10,
-    nutrients: { "energy-kcal": { value: 80, unit: "kcal" }, fat: { value: 8, unit: "g" } },
-  };
   const row = (id: string, input_sets: unknown[], servingUnit = "ml") => ({
     ...baseProduct,
     _id: id,
@@ -649,11 +643,7 @@ it("uses the as-sold label in the serving's unit when it preserves the known nut
     nutrition: { aggregated_set: aggregate, input_sets },
   });
   await exportRows(
-    row("oil", [label, serving]),
-    row("measured-serving", [serving]),
-    row("different-serving", [{ ...serving, per_quantity: 15 }]),
-    row("multiple-servings", [serving, serving]),
-    row("incomplete-serving", [{ ...serving, nutrients: { fat: serving.nutrients.fat } }]),
+    row("oil", [label]),
     row("weight", [label], "g"),
     row("ambiguous", [label, { ...label, source: "manufacturer" }]),
     row("wrong-state", [{ ...label, preparation: "prepared" }]),
@@ -672,17 +662,72 @@ it("uses the as-sold label in the serving's unit when it preserves the known nut
   expect(oil?.portionSize).toEqual({ amount: 10, unit: "ml" });
   if (!oil?.portionSize) throw new Error("Missing measured serving");
   expect(nutritionForPortion(oil, oil.portionSize)).toMatchObject({ kcal: 81, fatG: 9 });
-  const measured = products.find((p) => p.id.sourceId === "measured-serving")?.nutrition;
-  if (!measured?.portionSize) throw new Error("Missing labeled serving");
-  expect(measured.basis).toBe("per-portion");
-  expect(nutritionForPortion(measured, measured.portionSize)).toMatchObject({ kcal: 80, fatG: 8 });
-  const retained = products.filter((p) => !["oil", "measured-serving"].includes(p.id.sourceId));
-  expect(retained).toHaveLength(10);
+  const retained = products.filter((p) => p.id.sourceId !== "oil");
+  expect(retained).toHaveLength(7);
   for (const product of retained) {
     expect(product.nutrition).toMatchObject({
       basis: "per-100-g",
       nutrients: { kcal: 900, fatG: 100 },
     });
+  }
+});
+
+it("uses a single complete serving panel whose nutrients can be checked against its mass", async () => {
+  const aggregate = {
+    ...baseProduct.nutrition.aggregated_set,
+    nutrients: { fat: { value: 20, unit: "g" } },
+  };
+  const serving = {
+    preparation: "as_sold",
+    source: "packaging",
+    per: "serving",
+    per_quantity: 10,
+    per_unit: "g",
+    nutrients: { fat: { value: 2, unit: "g" }, "energy-kcal": { value: 18, unit: "kcal" } },
+  };
+  const row = (id: string, input_sets: unknown[]) => ({
+    ...baseProduct,
+    _id: id,
+    serving_quantity: 10,
+    serving_quantity_unit: "g",
+    nutrition: { aggregated_set: aggregate, input_sets },
+  });
+  await exportRows(
+    row("measured", [serving]),
+    row("different", [{ ...serving, per_quantity: 15 }]),
+    row("duplicate", [serving, serving]),
+    row("incomplete", [
+      { ...serving, nutrients: { "energy-kcal": serving.nutrients["energy-kcal"] } },
+    ]),
+    row("outlier", [{ ...serving, nutrients: { fat: { value: 69, unit: "g" } } }]),
+    {
+      ...row("volume", []),
+      serving_quantity_unit: "ml",
+      nutrition: {
+        aggregated_set: { ...aggregate, per: "100g" },
+        input_sets: [{ ...serving, per_unit: "ml", nutrients: { fat: { value: 69, unit: "g" } } }],
+      },
+    },
+  );
+  await publishOpenFoodFactsCatalog({ root, inputPath, release: "measured-mass" });
+  using reader = await openOpenFoodFactsCatalog(root);
+  const products = reader?.lookupBarcode(baseProduct.code) ?? [];
+  expect(products).toHaveLength(6);
+  for (const product of products) {
+    const n = product.nutrition;
+    if (product.id.sourceId === "measured") {
+      expect(n).toMatchObject({ basis: "per-portion", portionSize: { amount: 10, unit: "g" } });
+      if (!n) throw new Error("Missing measured serving");
+      expect(nutritionForPortion(n, { amount: 0.5, unit: "portion" })).toMatchObject({
+        kcal: 9,
+        fatG: 1,
+      });
+    } else {
+      expect(n).toMatchObject({
+        basis: product.id.sourceId === "volume" ? "per-100-g" : "per-100-ml",
+        nutrients: { fatG: 20 },
+      });
+    }
   }
 });
 
