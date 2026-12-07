@@ -72,7 +72,7 @@ async function setup() {
   return { root, activePath: join(root, provider, "active.json") };
 }
 
-test.each(["2", "3", "4"])("replays and resumes deltas from v%s", async (version) => {
+test.each(["2", "3", "4", "5"])("replays and resumes deltas from v%s", async (version) => {
   const { root, activePath } = await setup();
   try {
     // Start from the preceding importer, whose SQLite format is unchanged.
