@@ -434,7 +434,7 @@ it("sanitizes the selected reference without guessing density or replacing the r
     },
   );
   const manifest = await publishOpenFoodFactsCatalog({ root, inputPath, release: "fixture-1" });
-  expect(manifest).toMatchObject({ importerVersion: "5", schemaVersion: 1 });
+  expect(manifest).toMatchObject({ importerVersion: "6", schemaVersion: 1 });
   using db = new DatabaseSync(
     join(root, provider, "artifacts", `${manifest.artifact.sha256}.sqlite`),
     { readOnly: true },
@@ -635,6 +635,12 @@ it("uses the as-sold label in the serving's unit when it preserves the known nut
     per_unit: "ml",
     nutrients: { "energy-kcal": { value: 810, unit: "kcal" }, fat: { value: 90, unit: "g" } },
   };
+  const serving = {
+    ...label,
+    per: "serving",
+    per_quantity: 10,
+    nutrients: { "energy-kcal": { value: 80, unit: "kcal" }, fat: { value: 8, unit: "g" } },
+  };
   const row = (id: string, input_sets: unknown[], servingUnit = "ml") => ({
     ...baseProduct,
     _id: id,
@@ -643,7 +649,11 @@ it("uses the as-sold label in the serving's unit when it preserves the known nut
     nutrition: { aggregated_set: aggregate, input_sets },
   });
   await exportRows(
-    row("oil", [label]),
+    row("oil", [label, serving]),
+    row("measured-serving", [serving]),
+    row("different-serving", [{ ...serving, per_quantity: 15 }]),
+    row("multiple-servings", [serving, serving]),
+    row("incomplete-serving", [{ ...serving, nutrients: { fat: serving.nutrients.fat } }]),
     row("weight", [label], "g"),
     row("ambiguous", [label, { ...label, source: "manufacturer" }]),
     row("wrong-state", [{ ...label, preparation: "prepared" }]),
@@ -662,8 +672,12 @@ it("uses the as-sold label in the serving's unit when it preserves the known nut
   expect(oil?.portionSize).toEqual({ amount: 10, unit: "ml" });
   if (!oil?.portionSize) throw new Error("Missing measured serving");
   expect(nutritionForPortion(oil, oil.portionSize)).toMatchObject({ kcal: 81, fatG: 9 });
-  const retained = products.filter((p) => p.id.sourceId !== "oil");
-  expect(retained).toHaveLength(7);
+  const measured = products.find((p) => p.id.sourceId === "measured-serving")?.nutrition;
+  if (!measured?.portionSize) throw new Error("Missing labeled serving");
+  expect(measured.basis).toBe("per-portion");
+  expect(nutritionForPortion(measured, measured.portionSize)).toMatchObject({ kcal: 80, fatG: 8 });
+  const retained = products.filter((p) => !["oil", "measured-serving"].includes(p.id.sourceId));
+  expect(retained).toHaveLength(10);
   for (const product of retained) {
     expect(product.nutrition).toMatchObject({
       basis: "per-100-g",

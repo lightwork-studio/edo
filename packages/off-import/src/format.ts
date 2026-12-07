@@ -134,13 +134,18 @@ function withServingBasis(aggregate: FoodNutrition, input: unknown): FoodNutriti
     .map(asObject)
     .filter(
       (set) =>
-        set?.per === `100${size.unit}` &&
-        set.preparation === "as_sold" &&
+        set?.preparation === "as_sold" &&
         (set.source === "packaging" || set.source === "manufacturer"),
     );
-  const label = labels.length === 1 ? labels[0] : undefined;
+  const perHundred = labels.filter((set) => set?.per === `100${size.unit}`);
+  const candidates = perHundred.length
+    ? perHundred
+    : labels.filter((set) => set?.per === "serving");
+  const label = candidates.length === 1 ? candidates[0] : undefined;
   const reference = measuredServing(label?.per_quantity, label?.per_unit);
-  if (reference?.unit !== size.unit || reference.amount !== 100) return aggregate;
+  if (!reference || reference.unit !== size.unit) return aggregate;
+  if (label?.per === "serving" ? !sameMeasure(reference, size) : reference.amount !== 100)
+    return aggregate;
 
   const panel = foodNutrition(label, size);
   if (!panel) return aggregate;

@@ -171,7 +171,7 @@ it("reimports the same upstream release when the active importer version is olde
 
   const upgraded = await refreshOpenFoodFactsCatalog(directory, fetchExport);
   expect(upgraded.status).toBe("published");
-  expect(upgraded.manifest).toMatchObject({ source: first.manifest.source, importerVersion: "5" });
+  expect(upgraded.manifest).toMatchObject({ source: first.manifest.source, importerVersion: "6" });
   expect(requests).toEqual([
     { method: "HEAD", condition: undefined },
     { method: "GET", condition: etag },

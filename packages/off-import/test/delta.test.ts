@@ -122,7 +122,7 @@ test.each(["2", "3", "4"])("replays and resumes deltas from v%s", async (version
       status: "published",
       cursor: third,
       manifest: {
-        importerVersion: "5",
+        importerVersion: "6",
         source: {
           url: openFoodFactsCatalog.deltaIndexUrl,
           lastModified: new Date(third * 1000).toISOString(),
