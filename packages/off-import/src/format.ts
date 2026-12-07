@@ -197,7 +197,7 @@ function aggregateServing(
 
 // Keep a measured product label when none of the tracked nutrients are reported.
 function portionOnlyNutrition(
-  aggregate: Record<string, unknown> | undefined,
+  aggregate: unknown,
   input: unknown,
   declaredSize: MeasuredPortion | undefined,
   textSize: MeasuredPortion | undefined,
@@ -208,13 +208,13 @@ function portionOnlyNutrition(
   const panels = input ?? [];
   const consistent = (value: unknown) => {
     const panel = asObject(value);
-    if (panel?.preparation !== "as_sold") return false;
+    if (panel?.preparation !== "as_sold" || foodNutrition(panel, undefined)) return false;
     if (panel.per !== "serving" || (panel.per_quantity == null && panel.per_unit == null))
       return true;
     const measure = measuredServing(panel.per_quantity, panel.per_unit);
     return measure !== undefined && sameMeasure(measure, size);
   };
-  if ((aggregate && !consistent(aggregate)) || !panels.every(consistent)) return null;
+  if ((aggregate != null && !consistent(aggregate)) || !panels.every(consistent)) return null;
   return {
     basis: "per-portion",
     portionSize: size,
@@ -282,7 +282,12 @@ export function readOpenFoodFactsProduct(
   }
   if (!nutrition) {
     const input = sourceNutrition?.input_sets;
-    nutrition = portionOnlyNutrition(aggregate, input, declaredSize, textSize);
+    nutrition = portionOnlyNutrition(
+      sourceNutrition?.aggregated_set,
+      input,
+      declaredSize,
+      textSize,
+    );
     // The fallback accepts only as-sold panels. A standalone product label has no such evidence.
     if (nutrition && !aggregate && Array.isArray(input) && input.length > 0)
       preparation = "as-sold";

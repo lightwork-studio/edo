@@ -732,6 +732,26 @@ it("retains a labeled serving without inventing nutrient values", async () => {
   };
   await exportRows(
     product,
+    {
+      ...product,
+      _id: "tracked-input",
+      nutrition: {
+        ...product.nutrition,
+        input_sets: [
+          {
+            ...panel,
+            per: "100g",
+            per_quantity: 100,
+            nutrients: { proteins: { value: 8, unit: "g" } },
+          },
+        ],
+      },
+    },
+    {
+      ...product,
+      _id: "invalid-aggregate",
+      nutrition: { aggregated_set: [{ ...panel, preparation: "prepared" }], input_sets: [panel] },
+    },
     { ...product, _id: "matching-panel", nutrition: { ...product.nutrition, input_sets: [panel] } },
     {
       ...product,
@@ -789,6 +809,8 @@ it("retains a labeled serving without inventing nutrient values", async () => {
     "other-panel",
     "other-aggregate",
     "partial-panel-measure",
+    "tracked-input",
+    "invalid-aggregate",
   ])
     expect(items.find((row) => row.id.sourceId === id)?.nutrition).toBeNull();
 });
