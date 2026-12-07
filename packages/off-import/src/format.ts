@@ -195,6 +195,38 @@ function aggregateServing(
   return compatible ?? textSize;
 }
 
+// Keep a measured product label when none of the tracked nutrients are reported.
+function portionOnlyNutrition(
+  aggregate: Record<string, unknown> | undefined,
+  input: unknown,
+  declaredSize: MeasuredPortion | undefined,
+  textSize: MeasuredPortion | undefined,
+): FoodNutrition | null {
+  const size = declaredSize ?? textSize;
+  if (!size || (declaredSize && textSize && !sameMeasure(declaredSize, textSize))) return null;
+  if (input != null && !Array.isArray(input)) return null;
+  const panels = input ?? [];
+  const consistent = (value: unknown) => {
+    const panel = asObject(value);
+    if (panel?.preparation !== "as_sold") return false;
+    if (panel.per !== "serving") return true;
+    const measure = measuredServing(panel.per_quantity, panel.per_unit);
+    return measure !== undefined && sameMeasure(measure, size);
+  };
+  if ((aggregate && !consistent(aggregate)) || !panels.every(consistent)) return null;
+  return {
+    basis: "per-portion",
+    portionSize: size,
+    nutrients: {
+      kcal: null,
+      proteinG: null,
+      availableCarbohydratesG: null,
+      fatG: null,
+      fiberG: null,
+    },
+  };
+}
+
 /** Skip products outside the first market; reject malformed products inside it. */
 export function readOpenFoodFactsProduct(
   value: unknown,
@@ -247,37 +279,12 @@ export function readOpenFoodFactsProduct(
       );
     }
   }
-  // The product label can establish a portion even when no tracked nutrient was reported.
-  // Keep the label separate from prepared or competing serving panels.
-  if (
-    !nutrition &&
-    (!aggregate || preparation === "as-sold") &&
-    (!declaredSize || !textSize || sameMeasure(declaredSize, textSize))
-  ) {
-    const panels = sourceNutrition?.input_sets;
-    const size = declaredSize ?? textSize;
-    if (
-      size &&
-      (panels == null ||
-        (Array.isArray(panels) &&
-          panels.every(
-            (panel) =>
-              asObject(panel)?.preparation === "as_sold" && asObject(panel)?.per !== "serving",
-          )))
-    ) {
-      nutrition = {
-        basis: "per-portion",
-        portionSize: size,
-        nutrients: {
-          kcal: null,
-          proteinG: null,
-          availableCarbohydratesG: null,
-          fatG: null,
-          fiberG: null,
-        },
-      };
-    }
-  }
+  nutrition ??= portionOnlyNutrition(
+    aggregate,
+    sourceNutrition?.input_sets,
+    declaredSize,
+    textSize,
+  );
   if (nutrition) {
     nutrition = sanitizePackagedNutrition(nutrition);
     if (preparation === "as-sold")

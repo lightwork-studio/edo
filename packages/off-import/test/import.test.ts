@@ -722,8 +722,27 @@ it("retains a labeled serving without inventing nutrient values", async () => {
       },
     },
   };
+  const panel = {
+    source: "packaging",
+    preparation: "as_sold",
+    per: "serving",
+    per_quantity: 25,
+    per_unit: "g",
+    nutrients: { salt: { value: 1, unit: "g" } },
+  };
   await exportRows(
     product,
+    { ...product, _id: "matching-panel", nutrition: { ...product.nutrition, input_sets: [panel] } },
+    {
+      ...product,
+      _id: "other-panel",
+      nutrition: { ...product.nutrition, input_sets: [{ ...panel, per_quantity: 35 }] },
+    },
+    {
+      ...product,
+      _id: "other-aggregate",
+      nutrition: { aggregated_set: { ...panel, per_quantity: 35 } },
+    },
     { ...product, _id: "conflicting", serving_size: "35 g" },
     {
       ...product,
@@ -749,6 +768,7 @@ it("retains a labeled serving without inventing nutrient values", async () => {
   });
   if (!nutrition) throw new Error("Missing measured serving");
   expect(nutritionForPortion(nutrition, { amount: 50, unit: "g" })).toEqual(unknown);
-  for (const id of ["conflicting", "prepared"])
+  expect(items.find((row) => row.id.sourceId === "matching-panel")?.nutrition).toEqual(nutrition);
+  for (const id of ["conflicting", "prepared", "other-panel", "other-aggregate"])
     expect(items.find((row) => row.id.sourceId === id)?.nutrition).toBeNull();
 });
