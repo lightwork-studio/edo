@@ -119,6 +119,39 @@ function foodNutrition(
   return { basis, nutrients, ...(portionSize && { portionSize }) };
 }
 
+// A product can carry separate weight and volume panels. Use the complete panel
+// for the measured serving without combining fields or converting between units.
+function withServingBasis(aggregate: FoodNutrition, input: unknown): FoodNutrition {
+  const size = aggregate.portionSize;
+  if (
+    !size ||
+    !Array.isArray(input) ||
+    aggregate.basis === "per-portion" ||
+    aggregate.basis === `per-100-${size.unit}`
+  )
+    return aggregate;
+  const labels = input
+    .map(asObject)
+    .filter(
+      (set) =>
+        set?.per === `100${size.unit}` &&
+        set.preparation === "as_sold" &&
+        (set.source === "packaging" || set.source === "manufacturer"),
+    );
+  const label = labels.length === 1 ? labels[0] : undefined;
+  const reference = measuredServing(label?.per_quantity, label?.per_unit);
+  if (reference?.unit !== size.unit || reference.amount !== 100) return aggregate;
+
+  const panel = foodNutrition(label, size);
+  if (!panel) return aggregate;
+  const candidate = sanitizePackagedNutrition(panel);
+  if (Object.values(candidate.nutrients).every((value) => value === null)) return aggregate;
+  for (const key of Object.keys(aggregate.nutrients) as (keyof FoodNutrition["nutrients"])[]) {
+    if (aggregate.nutrients[key] !== null && candidate.nutrients[key] === null) return aggregate;
+  }
+  return candidate;
+}
+
 function preparationOf(set: Record<string, unknown> | undefined): FoodPreparation {
   if (set?.preparation === "as_sold") return "as-sold";
   if (set?.preparation === "prepared") return "prepared";
@@ -214,6 +247,11 @@ export function readOpenFoodFactsProduct(
       );
     }
   }
+  if (nutrition) {
+    nutrition = sanitizePackagedNutrition(nutrition);
+    if (preparation === "as-sold")
+      nutrition = withServingBasis(nutrition, sourceNutrition?.input_sets);
+  }
   return {
     barcode,
     lookupCode,
@@ -224,7 +262,7 @@ export function readOpenFoodFactsProduct(
       release,
       name,
       preparation,
-      nutrition: nutrition && sanitizePackagedNutrition(nutrition),
+      nutrition,
     },
   };
 }
