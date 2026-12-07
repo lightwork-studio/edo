@@ -237,9 +237,9 @@ export async function refreshOpenFoodFactsDeltas(
     await rm(scratch, { recursive: true, force: true });
     const current = await readCatalogManifestFile(join(providerRoot, "active.json"));
     const baseline = compatibleOpenFoodFactsManifest(JSON.parse(current.toString("utf8")));
-    // Versions 2 through 4 use the same schema and nutrition checks. Untouched rows keep
+    // Versions 2 through 5 use the same schema and nutrition checks. Untouched rows keep
     // their previous serving sizes and nutrition bases until the next full import.
-    if (!baseline || !["2", "3", "4", importerVersion].includes(baseline.importerVersion)) {
+    if (!baseline || !["2", "3", "4", "5", importerVersion].includes(baseline.importerVersion)) {
       throw new Error("A verified Open Food Facts baseline from the current importer is required");
     }
     const parent = digest(current);

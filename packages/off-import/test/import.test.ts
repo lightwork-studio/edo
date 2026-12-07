@@ -434,7 +434,7 @@ it("sanitizes the selected reference without guessing density or replacing the r
     },
   );
   const manifest = await publishOpenFoodFactsCatalog({ root, inputPath, release: "fixture-1" });
-  expect(manifest).toMatchObject({ importerVersion: "5", schemaVersion: 1 });
+  expect(manifest).toMatchObject({ importerVersion: "6", schemaVersion: 1 });
   using db = new DatabaseSync(
     join(root, provider, "artifacts", `${manifest.artifact.sha256}.sqlite`),
     { readOnly: true },
@@ -669,6 +669,65 @@ it("uses the as-sold label in the serving's unit when it preserves the known nut
       basis: "per-100-g",
       nutrients: { kcal: 900, fatG: 100 },
     });
+  }
+});
+
+it("uses a single complete serving panel whose nutrients can be checked against its mass", async () => {
+  const aggregate = {
+    ...baseProduct.nutrition.aggregated_set,
+    nutrients: { fat: { value: 20, unit: "g" } },
+  };
+  const serving = {
+    preparation: "as_sold",
+    source: "packaging",
+    per: "serving",
+    per_quantity: 10,
+    per_unit: "g",
+    nutrients: { fat: { value: 2, unit: "g" }, "energy-kcal": { value: 18, unit: "kcal" } },
+  };
+  const row = (id: string, input_sets: unknown[]) => ({
+    ...baseProduct,
+    _id: id,
+    serving_quantity: 10,
+    serving_quantity_unit: "g",
+    nutrition: { aggregated_set: aggregate, input_sets },
+  });
+  await exportRows(
+    row("measured", [serving]),
+    row("different", [{ ...serving, per_quantity: 15 }]),
+    row("duplicate", [serving, serving]),
+    row("incomplete", [
+      { ...serving, nutrients: { "energy-kcal": serving.nutrients["energy-kcal"] } },
+    ]),
+    row("outlier", [{ ...serving, nutrients: { fat: { value: 69, unit: "g" } } }]),
+    {
+      ...row("volume", []),
+      serving_quantity_unit: "ml",
+      nutrition: {
+        aggregated_set: { ...aggregate, per: "100g" },
+        input_sets: [{ ...serving, per_unit: "ml", nutrients: { fat: { value: 69, unit: "g" } } }],
+      },
+    },
+  );
+  await publishOpenFoodFactsCatalog({ root, inputPath, release: "measured-mass" });
+  using reader = await openOpenFoodFactsCatalog(root);
+  const products = reader?.lookupBarcode(baseProduct.code) ?? [];
+  expect(products).toHaveLength(6);
+  for (const product of products) {
+    const n = product.nutrition;
+    if (product.id.sourceId === "measured") {
+      expect(n).toMatchObject({ basis: "per-portion", portionSize: { amount: 10, unit: "g" } });
+      if (!n) throw new Error("Missing measured serving");
+      expect(nutritionForPortion(n, { amount: 0.5, unit: "portion" })).toMatchObject({
+        kcal: 9,
+        fatG: 1,
+      });
+    } else {
+      expect(n).toMatchObject({
+        basis: product.id.sourceId === "volume" ? "per-100-g" : "per-100-ml",
+        nutrients: { fatG: 20 },
+      });
+    }
   }
 });
 
