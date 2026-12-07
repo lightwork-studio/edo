@@ -209,7 +209,8 @@ function portionOnlyNutrition(
   const consistent = (value: unknown) => {
     const panel = asObject(value);
     if (panel?.preparation !== "as_sold") return false;
-    if (panel.per !== "serving") return true;
+    if (panel.per !== "serving" || (panel.per_quantity == null && panel.per_unit == null))
+      return true;
     const measure = measuredServing(panel.per_quantity, panel.per_unit);
     return measure !== undefined && sameMeasure(measure, size);
   };
@@ -279,12 +280,13 @@ export function readOpenFoodFactsProduct(
       );
     }
   }
-  nutrition ??= portionOnlyNutrition(
-    aggregate,
-    sourceNutrition?.input_sets,
-    declaredSize,
-    textSize,
-  );
+  if (!nutrition) {
+    const input = sourceNutrition?.input_sets;
+    nutrition = portionOnlyNutrition(aggregate, input, declaredSize, textSize);
+    // The fallback accepts only as-sold panels. A standalone product label has no such evidence.
+    if (nutrition && !aggregate && Array.isArray(input) && input.length > 0)
+      preparation = "as-sold";
+  }
   if (nutrition) {
     nutrition = sanitizePackagedNutrition(nutrition);
     if (preparation === "as-sold")
