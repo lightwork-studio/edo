@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { gzipSync } from "node:zlib";
 import { publishCatalog } from "@edo/catalog-import";
+import { nutritionForPortion } from "@edo/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   createBarcodeLookup,
@@ -425,7 +426,7 @@ it("sanitizes the selected reference without guessing density or replacing the r
     },
   );
   const manifest = await publishOpenFoodFactsCatalog({ root, inputPath, release: "fixture-1" });
-  expect(manifest).toMatchObject({ importerVersion: "3", schemaVersion: 1 });
+  expect(manifest).toMatchObject({ importerVersion: "4", schemaVersion: 1 });
   using db = new DatabaseSync(
     join(root, provider, "artifacts", `${manifest.artifact.sha256}.sqlite`),
     { readOnly: true },
@@ -607,4 +608,58 @@ it("retains serving measures with aggregate nutrients and avoids ambiguous conve
   expect(row.get("cl")).toMatchObject({ portion_amount: 250, portion_unit: "ml" });
   expect(row.get("decimal")).toMatchObject({ portion_amount: 250, portion_unit: "ml" });
   expect(row.get("normalized")).toMatchObject({ portion_amount: 200, portion_unit: "ml" });
+});
+
+it("uses the as-sold label in the serving's unit when it preserves the known nutrients", async () => {
+  const aggregate = {
+    preparation: "as_sold",
+    per: "100g",
+    nutrients: {
+      "energy-kcal": { value: 900, unit: "kcal" },
+      fat: { value: 100, unit: "g" },
+    },
+  };
+  const label = {
+    preparation: "as_sold",
+    source: "packaging",
+    per: "100ml",
+    per_quantity: 100,
+    per_unit: "ml",
+    nutrients: { "energy-kcal": { value: 810, unit: "kcal" }, fat: { value: 90, unit: "g" } },
+  };
+  const row = (id: string, input_sets: unknown[], servingUnit = "ml") => ({
+    ...baseProduct,
+    _id: id,
+    serving_quantity: 10,
+    serving_quantity_unit: servingUnit,
+    nutrition: { aggregated_set: aggregate, input_sets },
+  });
+  await exportRows(
+    row("oil", [label]),
+    row("weight", [label], "g"),
+    row("ambiguous", [label, { ...label, source: "manufacturer" }]),
+    row("wrong-state", [{ ...label, preparation: "prepared" }]),
+    row("untrusted", [{ ...label, source: "estimate" }]),
+    row("wrong-reference", [{ ...label, per_quantity: 10 }]),
+    row("wrong-unit", [{ ...label, per_unit: "g" }]),
+    row("missing-field", [
+      { ...label, nutrients: { "energy-kcal": label.nutrients["energy-kcal"] } },
+    ]),
+  );
+  await publishOpenFoodFactsCatalog({ root, inputPath, release: "serving-basis" });
+  using reader = await openOpenFoodFactsCatalog(root);
+  const products = reader?.lookupBarcode(baseProduct.code) ?? [];
+  const oil = products.find((p) => p.id.sourceId === "oil")?.nutrition;
+  expect(oil?.basis).toBe("per-100-ml");
+  expect(oil?.portionSize).toEqual({ amount: 10, unit: "ml" });
+  if (!oil?.portionSize) throw new Error("Missing measured serving");
+  expect(nutritionForPortion(oil, oil.portionSize)).toMatchObject({ kcal: 81, fatG: 9 });
+  const retained = products.filter((p) => p.id.sourceId !== "oil");
+  expect(retained).toHaveLength(7);
+  for (const product of retained) {
+    expect(product.nutrition).toMatchObject({
+      basis: "per-100-g",
+      nutrients: { kcal: 900, fatG: 100 },
+    });
+  }
 });
