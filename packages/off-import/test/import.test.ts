@@ -132,7 +132,15 @@ it("opens a verified release and preserves exact and alternate barcode candidate
         nutrients: { kcal: 42, proteinG: 0, fatG: null },
       },
     },
-    { barcode: alternate.code, id: { provider, sourceId: alternate._id }, nutrition: null },
+    {
+      barcode: alternate.code,
+      id: { provider, sourceId: alternate._id },
+      nutrition: {
+        basis: "per-portion",
+        portionSize: { amount: 200, unit: "ml" },
+        nutrients: { kcal: null },
+      },
+    },
   ]);
   expect(old?.lookupBarcode(alternate.code).map((candidate) => candidate.barcode)).toEqual([
     alternate.code,
@@ -298,7 +306,7 @@ it("preserves volume, leading zeros and candidates and indexes both display name
   ]);
   expect(query.all("Mohrensaft")).toHaveLength(1);
   expect(query.all("Packung")).toMatchObject([
-    { source_id: "0034000470693", nutrition_basis: null, kcal: null },
+    { source_id: "0034000470693", nutrition_basis: "per-portion", kcal: null },
   ]);
 });
 
@@ -324,7 +332,7 @@ it("leaves nutrition unknown when the source only gives bounds or an estimate", 
     join(root, provider, "artifacts", `${manifest.artifact.sha256}.sqlite`),
   );
   expect(db.prepare("SELECT nutrition_basis, kcal FROM food").get()).toEqual({
-    nutrition_basis: null,
+    nutrition_basis: "per-portion",
     kcal: null,
   });
 });
@@ -426,7 +434,7 @@ it("sanitizes the selected reference without guessing density or replacing the r
     },
   );
   const manifest = await publishOpenFoodFactsCatalog({ root, inputPath, release: "fixture-1" });
-  expect(manifest).toMatchObject({ importerVersion: "4", schemaVersion: 1 });
+  expect(manifest).toMatchObject({ importerVersion: "5", schemaVersion: 1 });
   using db = new DatabaseSync(
     join(root, provider, "artifacts", `${manifest.artifact.sha256}.sqlite`),
     { readOnly: true },
@@ -696,4 +704,51 @@ it("scales a macro-only panel and preserves unreported energy", async () => {
     kcal: null,
     fatG: 9,
   });
+});
+
+it("retains a labeled serving without inventing nutrient values", async () => {
+  const product = {
+    ...baseProduct,
+    serving_quantity: 25,
+    serving_quantity_unit: "g",
+    serving_size: "25 g",
+    nutrition: {
+      aggregated_set: {
+        per: "100g",
+        preparation: "as_sold",
+        nutrients: {
+          "added-sugars": { value: 0, unit: "g", modifier: "~" },
+        },
+      },
+    },
+  };
+  await exportRows(
+    product,
+    { ...product, _id: "conflicting", serving_size: "35 g" },
+    {
+      ...product,
+      _id: "prepared",
+      nutrition: { input_sets: [{ preparation: "prepared", per: "100g" }] },
+    },
+  );
+  await publishOpenFoodFactsCatalog({ root, inputPath, release: "serving-only" });
+  using reader = await openOpenFoodFactsCatalog(root);
+  const items = reader?.lookupBarcode(product.code) ?? [];
+  const nutrition = items.find((row) => row.id.sourceId === product._id)?.nutrition;
+  const unknown = {
+    kcal: null,
+    proteinG: null,
+    availableCarbohydratesG: null,
+    fatG: null,
+    fiberG: null,
+  };
+  expect(nutrition).toEqual({
+    basis: "per-portion",
+    portionSize: { amount: 25, unit: "g" },
+    nutrients: unknown,
+  });
+  if (!nutrition) throw new Error("Missing measured serving");
+  expect(nutritionForPortion(nutrition, { amount: 50, unit: "g" })).toEqual(unknown);
+  for (const id of ["conflicting", "prepared"])
+    expect(items.find((row) => row.id.sourceId === id)?.nutrition).toBeNull();
 });

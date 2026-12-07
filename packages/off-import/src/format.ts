@@ -247,6 +247,37 @@ export function readOpenFoodFactsProduct(
       );
     }
   }
+  // The product label can establish a portion even when no tracked nutrient was reported.
+  // Keep the label separate from prepared or competing serving panels.
+  if (
+    !nutrition &&
+    (!aggregate || preparation === "as-sold") &&
+    (!declaredSize || !textSize || sameMeasure(declaredSize, textSize))
+  ) {
+    const panels = sourceNutrition?.input_sets;
+    const size = declaredSize ?? textSize;
+    if (
+      size &&
+      (panels == null ||
+        (Array.isArray(panels) &&
+          panels.every(
+            (panel) =>
+              asObject(panel)?.preparation === "as_sold" && asObject(panel)?.per !== "serving",
+          )))
+    ) {
+      nutrition = {
+        basis: "per-portion",
+        portionSize: size,
+        nutrients: {
+          kcal: null,
+          proteinG: null,
+          availableCarbohydratesG: null,
+          fatG: null,
+          fiberG: null,
+        },
+      };
+    }
+  }
   if (nutrition) {
     nutrition = sanitizePackagedNutrition(nutrition);
     if (preparation === "as-sold")
