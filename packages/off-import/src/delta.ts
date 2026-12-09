@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { pipeline } from "node:stream/promises";
 import { type CatalogManifest, publishCatalog } from "@edo/catalog-import";
 import { copyVerifiedCatalog, readCatalogManifestFile } from "./catalog-snapshot.ts";
-import { readOpenFoodFactsProduct } from "./format.ts";
+import { localizedProductName, readOpenFoodFactsProduct } from "./format.ts";
 import {
   compatibleOpenFoodFactsManifest,
   insertOpenFoodFactsProduct,
@@ -208,6 +208,9 @@ async function applyWindows(
         if (ids.has(id)) throw new Error("Open Food Facts delta contains duplicate product IDs");
         ids.add(id);
         const product = readOpenFoodFactsProduct(row, release);
+        if (!product && localizedProductName(row) === undefined) {
+          throw new Error("Unreadable localized name in Open Food Facts delta product");
+        }
         removeBarcode.run(id);
         removeFood.run(id);
         if (product === "outside-scope") skipped += 1;

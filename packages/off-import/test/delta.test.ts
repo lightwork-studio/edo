@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { gzipSync } from "node:zlib";
 import { expect, test } from "vitest";
 import { refreshOpenFoodFactsDeltas } from "../src/delta.ts";
-import { publishOpenFoodFactsCatalog } from "../src/index.ts";
+import { openOpenFoodFactsCatalog, publishOpenFoodFactsCatalog } from "../src/index.ts";
 import { openFoodFactsCatalog, restoreOpenFoodFactsRelease } from "../src/publish.ts";
 
 const first = 1_790_000_000;
@@ -311,6 +311,23 @@ test("rejects old bootstrap windows, incomplete products, and invalid UTF-8 with
         now,
       }),
     ).rejects.toThrow("product ID or timestamp");
+    for (const malformed of [
+      { product_name_fr: {} },
+      { product_name_languages: { nl: "bad\0name" } },
+    ]) {
+      await expect(
+        refreshOpenFoodFactsDeltas(root, {
+          bootstrapFrom: first,
+          fetcher: feed([
+            [first, second, archive([{ ...changed, product_name_de: "", ...malformed }])],
+          ]),
+          now,
+        }),
+      ).rejects.toThrow("Unreadable localized name");
+      expect(await readFile(activePath)).toEqual(initial);
+      using retained = await openOpenFoodFactsCatalog(root);
+      expect(retained?.lookupBarcode("10000000")[0]?.name).toBe("Original");
+    }
     const encoded = Buffer.from(JSON.stringify(product("10000000", "_", first + 60)));
     encoded[encoded.indexOf('"_",') + 1] = 0xff;
     await expect(
