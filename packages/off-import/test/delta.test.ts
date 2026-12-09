@@ -105,6 +105,7 @@ test.each(["2", "3", "4", "5", "6"])("replays and resumes deltas from v%s", asyn
             },
           },
           { _id: "", code: "", last_modified_t: second + 60 },
+          { ...product("123", "Unsupported barcode", second + 60), product_name_fr: {} },
           product("10000003", "New", second + 300),
         ]),
       ],
@@ -127,7 +128,7 @@ test.each(["2", "3", "4", "5", "6"])("replays and resumes deltas from v%s", asyn
           url: openFoodFactsCatalog.deltaIndexUrl,
           lastModified: new Date(third * 1000).toISOString(),
         },
-        counts: { accepted: 3, rejected: 1, skipped: 1 },
+        counts: { accepted: 3, rejected: 2, skipped: 1 },
       },
     });
     const databasePath = join(
