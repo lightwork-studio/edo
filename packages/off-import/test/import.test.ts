@@ -434,7 +434,7 @@ it("sanitizes the selected reference without guessing density or replacing the r
     },
   );
   const manifest = await publishOpenFoodFactsCatalog({ root, inputPath, release: "fixture-1" });
-  expect(manifest).toMatchObject({ importerVersion: "6", schemaVersion: 1 });
+  expect(manifest).toMatchObject({ importerVersion: "7", schemaVersion: 1 });
   using db = new DatabaseSync(
     join(root, provider, "artifacts", `${manifest.artifact.sha256}.sqlite`),
     { readOnly: true },
@@ -872,4 +872,21 @@ it("retains a labeled serving without inventing nutrient values", async () => {
     "invalid-aggregate",
   ])
     expect(items.find((row) => row.id.sourceId === id)?.nutrition).toBeNull();
+});
+
+it("indexes a localized product name when preferred names are empty", async () => {
+  await exportRows({
+    ...baseProduct,
+    product_name_de: "",
+    product_name_en: null,
+    product_name_fr: "Jus de carotte",
+    product_name_ar: " ",
+    product_name_es: "Zumo de zanahoria",
+    product_name_fr_debug: "metadata",
+    product_name_aa: "invalid\u0000name",
+  });
+  const result = await publishOpenFoodFactsCatalog({ root, inputPath, release: "localized" });
+  expect(result.counts.accepted).toBe(1);
+  using reader = await openOpenFoodFactsCatalog(root);
+  expect(reader.lookupBarcode(baseProduct.code)[0]?.name).toBe("Zumo de zanahoria");
 });

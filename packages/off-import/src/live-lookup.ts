@@ -12,6 +12,7 @@ const fields = [
   "product_name",
   "product_name_de",
   "product_name_en",
+  "product_name_languages",
   "serving_size",
   "serving_quantity",
   "serving_quantity_unit",
