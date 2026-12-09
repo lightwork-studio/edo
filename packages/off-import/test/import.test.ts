@@ -888,5 +888,5 @@ it("indexes a localized product name when preferred names are empty", async () =
   const result = await publishOpenFoodFactsCatalog({ root, inputPath, release: "localized" });
   expect(result.counts.accepted).toBe(1);
   using reader = await openOpenFoodFactsCatalog(root);
-  expect(reader.lookupBarcode(baseProduct.code)[0]?.name).toBe("Zumo de zanahoria");
+  expect(reader?.lookupBarcode(baseProduct.code)[0]?.name).toBe("Zumo de zanahoria");
 });
