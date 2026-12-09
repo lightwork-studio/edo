@@ -105,7 +105,11 @@ test.each(["2", "3", "4", "5", "6"])("replays and resumes deltas from v%s", asyn
             },
           },
           { _id: "", code: "", last_modified_t: second + 60 },
-          { ...product("123", "Unsupported barcode", second + 60), product_name_fr: {} },
+          {
+            ...product("123", "", second + 60),
+            product_name: "Unsupported barcode",
+            product_name_fr: {},
+          },
           product("10000003", "New", second + 300),
         ]),
       ],
