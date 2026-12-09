@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { pipeline } from "node:stream/promises";
 import { type CatalogManifest, publishCatalog } from "@edo/catalog-import";
 import { copyVerifiedCatalog, readCatalogManifestFile } from "./catalog-snapshot.ts";
-import { readOpenFoodFactsProduct } from "./format.ts";
+import { localizedProductName, normalizeLookupCode, readOpenFoodFactsProduct } from "./format.ts";
 import {
   compatibleOpenFoodFactsManifest,
   insertOpenFoodFactsProduct,
@@ -208,6 +208,14 @@ async function applyWindows(
         if (ids.has(id)) throw new Error("Open Food Facts delta contains duplicate product IDs");
         ids.add(id);
         const product = readOpenFoodFactsProduct(row, release);
+        if (
+          !product &&
+          typeof row.code === "string" &&
+          normalizeLookupCode(row.code.trim()) &&
+          localizedProductName(row) === undefined
+        ) {
+          throw new Error("Unreadable localized name in Open Food Facts delta product");
+        }
         removeBarcode.run(id);
         removeFood.run(id);
         if (product === "outside-scope") skipped += 1;
@@ -237,9 +245,12 @@ export async function refreshOpenFoodFactsDeltas(
     await rm(scratch, { recursive: true, force: true });
     const current = await readCatalogManifestFile(join(providerRoot, "active.json"));
     const baseline = compatibleOpenFoodFactsManifest(JSON.parse(current.toString("utf8")));
-    // Versions 2 through 5 use the same schema and nutrition checks. Untouched rows keep
+    // Versions 2 through 6 use the same schema and nutrition checks. Untouched rows keep
     // their previous serving sizes and nutrition bases until the next full import.
-    if (!baseline || !["2", "3", "4", "5", importerVersion].includes(baseline.importerVersion)) {
+    if (
+      !baseline ||
+      !["2", "3", "4", "5", "6", importerVersion].includes(baseline.importerVersion)
+    ) {
       throw new Error("A verified Open Food Facts baseline from the current importer is required");
     }
     const parent = digest(current);

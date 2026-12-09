@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { gzipSync } from "node:zlib";
 import { expect, test } from "vitest";
 import { refreshOpenFoodFactsDeltas } from "../src/delta.ts";
-import { publishOpenFoodFactsCatalog } from "../src/index.ts";
+import { openOpenFoodFactsCatalog, publishOpenFoodFactsCatalog } from "../src/index.ts";
 import { openFoodFactsCatalog, restoreOpenFoodFactsRelease } from "../src/publish.ts";
 
 const first = 1_790_000_000;
@@ -72,7 +72,7 @@ async function setup() {
   return { root, activePath: join(root, provider, "active.json") };
 }
 
-test.each(["2", "3", "4", "5"])("replays and resumes deltas from v%s", async (version) => {
+test.each(["2", "3", "4", "5", "6"])("replays and resumes deltas from v%s", async (version) => {
   const { root, activePath } = await setup();
   try {
     // Start from the preceding importer, whose SQLite format is unchanged.
@@ -105,6 +105,11 @@ test.each(["2", "3", "4", "5"])("replays and resumes deltas from v%s", async (ve
             },
           },
           { _id: "", code: "", last_modified_t: second + 60 },
+          {
+            ...product("123", "", second + 60),
+            product_name: "Unsupported barcode",
+            product_name_fr: {},
+          },
           product("10000003", "New", second + 300),
         ]),
       ],
@@ -122,12 +127,12 @@ test.each(["2", "3", "4", "5"])("replays and resumes deltas from v%s", async (ve
       status: "published",
       cursor: third,
       manifest: {
-        importerVersion: "6",
+        importerVersion: "7",
         source: {
           url: openFoodFactsCatalog.deltaIndexUrl,
           lastModified: new Date(third * 1000).toISOString(),
         },
-        counts: { accepted: 3, rejected: 1, skipped: 1 },
+        counts: { accepted: 3, rejected: 2, skipped: 1 },
       },
     });
     const databasePath = join(
@@ -311,6 +316,23 @@ test("rejects old bootstrap windows, incomplete products, and invalid UTF-8 with
         now,
       }),
     ).rejects.toThrow("product ID or timestamp");
+    for (const malformed of [
+      { product_name_fr: {} },
+      { product_name_languages: { nl: "bad\0name" } },
+    ]) {
+      await expect(
+        refreshOpenFoodFactsDeltas(root, {
+          bootstrapFrom: first,
+          fetcher: feed([
+            [first, second, archive([{ ...changed, product_name_de: "", ...malformed }])],
+          ]),
+          now,
+        }),
+      ).rejects.toThrow("Unreadable localized name");
+      expect(await readFile(activePath)).toEqual(initial);
+      using retained = await openOpenFoodFactsCatalog(root);
+      expect(retained?.lookupBarcode("10000000")[0]?.name).toBe("Original");
+    }
     const encoded = Buffer.from(JSON.stringify(product("10000000", "_", first + 60)));
     encoded[encoded.indexOf('"_",') + 1] = 0xff;
     await expect(

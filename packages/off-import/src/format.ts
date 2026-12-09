@@ -27,6 +27,30 @@ function text(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
+// OFF exports use product_name_<language>; the live API also offers a language map.
+// A missing name is null. An unreadable fallback is undefined so deltas can abort safely.
+export function localizedProductName(product: Record<string, unknown>): string | null | undefined {
+  const names = new Map<string, string>();
+  const languageMap = asObject(product.product_name_languages);
+  let malformed = product.product_name_languages != null && !languageMap;
+  function add(language: string, value: unknown) {
+    if (!/^[a-z]{2,3}$/.test(language) || value == null) return;
+    if (typeof value !== "string" || value.includes("\0") || /[\uD800-\uDFFF]/u.test(value)) {
+      malformed = true;
+      return;
+    }
+    const name = text(value);
+    if (name) names.set(language, name);
+  }
+  for (const [language, value] of Object.entries(languageMap ?? {})) add(language, value);
+  for (const field of Object.keys(product)) {
+    if (field.startsWith("product_name_")) add(field.slice("product_name_".length), product[field]);
+  }
+  if (!names.size) return malformed ? undefined : null;
+  // Sorting makes the final fallback independent of the order of the source fields.
+  return names.get("de") ?? names.get("en") ?? names.get([...names.keys()].sort()[0] ?? "");
+}
+
 function amount(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
@@ -257,7 +281,7 @@ export function readOpenFoodFactsProduct(
   const lookupCode = normalizeLookupCode(barcode);
   const nameDe = text(product.product_name_de);
   const nameEn = text(product.product_name_en);
-  const name = nameDe ?? nameEn ?? text(product.product_name);
+  const name = nameDe ?? nameEn ?? text(product.product_name) ?? localizedProductName(product);
   if (!lookupCode || !name) return null;
 
   const sourceNutrition = asObject(product.nutrition);

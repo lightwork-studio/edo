@@ -220,3 +220,22 @@ it("pauses other lookups when the rate-limit headers arrive", async () => {
   }
   await expect(first).resolves.toEqual({ status: "rate-limited" });
 });
+
+it("reads localized names from the projected OFF language map", async () => {
+  const lookup = createOpenFoodFactsLiveLookup(async (url) => {
+    expect(new URL(String(url)).searchParams.get("fields")?.split(",")).toContain(
+      "product_name_languages",
+    );
+    return Response.json({
+      product: {
+        ...product,
+        product_name_en: "",
+        product_name_languages: { fr: "Jus de carotte" },
+      },
+    });
+  });
+  await expect(lookup(product.code)).resolves.toMatchObject({
+    status: "found",
+    product: { name: "Jus de carotte" },
+  });
+});
