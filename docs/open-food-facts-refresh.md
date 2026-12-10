@@ -108,7 +108,7 @@ The command reads the public manifest and exits nonzero when the source is stale
 is missing or in the future, or the manifest cannot be read.
 
 The **Check published Open Food Facts freshness** workflow runs the same read-only
-check at 13:43 UTC and on demand from `main`. It can surface a stale release even if
+check every three hours starting at 01:43 UTC and on demand from `main`. It can surface a stale release even if
 the publisher did not run. It uses the public endpoint without Cloudflare or R2
 credentials and records the source age, release and artifact in the Actions summary.
 

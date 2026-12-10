@@ -5,7 +5,7 @@ import {
   type PackagedFood,
 } from "@edo/core";
 import type { DiaryStore, MyFoodsStore, PackagedFoodCache } from "@edo/storage";
-import { addDays } from "./diary-view";
+import { addDays, nutrientValue } from "./diary-view";
 import type { Strings } from "./strings";
 
 export type BarcodeResult =
@@ -37,6 +37,35 @@ export function barcodeNotice(
     "rate-limited": t.barcodeRateLimited,
   };
   return { text: copy[status], canSearch: status !== "invalid" };
+}
+
+const basisLabels = {
+  "per-100-g": "per100g",
+  "per-100-ml": "per100ml",
+  "per-portion": "perPortion",
+} as const;
+
+export function barcodeNutritionSummary(food: PackagedFood, t: Strings, locale: string): string {
+  const nutrition = food.nutrition;
+  if (!nutrition) return t.barcodeNutritionUnavailable;
+  const { basis, nutrients, portionSize } = nutrition;
+  const details = [
+    nutrients.kcal === null
+      ? t.barcodeCaloriesUnavailable
+      : nutrientValue(nutrients.kcal, locale, "kcal"),
+    t[basisLabels[basis]],
+  ];
+  if (portionSize) {
+    const amount = new Intl.NumberFormat(locale, { maximumSignificantDigits: 15 }).format(
+      portionSize.amount,
+    );
+    const size = `${amount} ${portionSize.unit}`;
+    if (basis === "per-portion") details[1] += ` (${size})`;
+    else details.push(`${t.foodDetailPortions("1", 1)} = ${size}`);
+  }
+  if (food.preparation === "prepared") details.push(t.barcodePrepared);
+  if (food.preparation === "as-sold") details.push(t.barcodeAsSold);
+  return details.join(" · ");
 }
 
 const freshnessMs = 7 * 24 * 60 * 60 * 1000;
@@ -135,9 +164,10 @@ export function readPackagedSelection(
   try {
     const [row] = cache.findByIds([food.id.sourceId], now);
     if (!row || row.product.id.sourceId !== food.id.sourceId) return fallback;
-    return isFresh(row.checkedAt, now)
-      ? { food: foodForPackagedProduct(row.product), recheck: null }
-      : { food, recheck: row.product };
+    return {
+      food: foodForPackagedProduct(row.product),
+      recheck: isFresh(row.checkedAt, now) ? null : row.product,
+    };
   } catch {
     return fallback;
   }

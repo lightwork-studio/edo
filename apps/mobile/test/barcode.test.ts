@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   barcodeLookupOrder,
   barcodeNotice,
+  barcodeNutritionSummary,
   expandUpcE,
   foodForPackagedProduct,
   lookupPackagedFood,
@@ -32,6 +33,32 @@ const product: PackagedFood = {
     nutrients: { kcal: 41, proteinG: 0, availableCarbohydratesG: null, fatG: null, fiberG: null },
   },
 };
+
+it("keeps calories tied to their reference and shows the measured barcode portion", () => {
+  if (!product.nutrition) throw new Error("Fixture requires nutrition");
+  const nutrients = product.nutrition.nutrients;
+  const summary = (
+    basis: "per-100-g" | "per-100-ml" | "per-portion",
+    unit: "g" | "ml",
+    amount = 25.75,
+  ) =>
+    barcodeNutritionSummary(
+      { ...product, nutrition: { basis, nutrients, portionSize: { amount, unit } } },
+      strings.de,
+      "de-DE",
+    );
+  expect(summary("per-100-g", "g")).toBe(
+    "41 kcal · Pro 100 g · 1 Portion = 25,75 g · Wie verkauft",
+  );
+  expect(summary("per-100-ml", "ml")).toBe(
+    "41 kcal · Pro 100 ml · 1 Portion = 25,75 ml · Wie verkauft",
+  );
+  expect(summary("per-100-ml", "ml", 1.1 * 100)).toContain("1 Portion = 110 ml");
+  expect(summary("per-portion", "g")).toBe("41 kcal · Pro Portion (25,75 g) · Wie verkauft");
+  expect(barcodeNutritionSummary(product, strings.en, "en-GB")).toBe(
+    "41 kcal · Per 100 ml · As sold",
+  );
+});
 
 function testConnection(db: DatabaseSync): SqliteConnection {
   return {
@@ -391,7 +418,7 @@ it("refreshes only the selected source and keeps both diary snapshots after cach
   cache.saveBarcodeCandidates(barcode, [sibling], now, [id.sourceId, sibling.id.sourceId]);
   expect(cache.lookupBarcode(barcode, now)).toEqual([{ product: sibling, checkedAt: now }]);
   const stale = readPackagedSelection(prior, cache, now);
-  expect(stale.food).toBe(prior);
+  expect(stale.food).toEqual(prior);
   const selected = stale.recheck;
   expect(selected).toEqual(product);
   if (!selected) throw new Error("Expected an older selected product");
@@ -411,15 +438,18 @@ it("refreshes only the selected source and keeps both diary snapshots after cach
   // The row shown before the recheck can still be tapped after the cache changes.
   const selection = readPackagedSelection(prior, cache, now);
   expect(selection).toEqual({ food: foodForPackagedProduct(current), recheck: null });
+  const later = now + 8 * 86400000;
+  const offlineSelection = readPackagedSelection(prior, cache, later);
+  expect(offlineSelection).toEqual({ food: foodForPackagedProduct(current), recheck: current });
   saveFood(
     diary,
-    { ...first, food: selection.food, occurredAt: first.occurredAt + 3600000 },
+    { ...first, food: offlineSelection.food, occurredAt: first.occurredAt + 3600000 },
     { amount: 50, unit: "g" },
     nextId,
   );
 
   cache.prune([]);
-  expect(cache.findByIds([id.sourceId], now)).toEqual([]);
+  expect(cache.findByIds([id.sourceId], later)).toEqual([]);
   const reopened = await openDiary(options);
   const items = reopened.listMeals(day).flatMap((meal) => meal.items);
   expect(items).toMatchObject([

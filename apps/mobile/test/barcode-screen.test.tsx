@@ -8,7 +8,7 @@ import { strings } from "../src/strings";
 const state = vi.hoisted(() => ({
   values: [] as unknown[],
   next: 0,
-  effect: undefined as (() => void) | undefined,
+  effect: undefined as (() => undefined | (() => void)) | undefined,
   request: vi.fn<typeof fetch>(),
 }));
 
@@ -25,7 +25,7 @@ vi.mock("react", async (importOriginal) => ({
     ];
   },
   useRef: (initial: unknown) => ({ current: initial }),
-  useEffect: (effect: () => void) => {
+  useEffect: (effect: () => undefined | (() => void)) => {
     state.effect = effect;
   },
   useEffectEvent: (callback: unknown) => callback,
@@ -160,18 +160,35 @@ it("treats editing a restored scan as manual entry, even when the digits are re-
   expect(onSubmit).toHaveBeenCalledExactlyOnceWith("01234558", "manual");
 });
 
-it.each(["Today", "Add Food"])(
-  "offers name search from %s while the barcode cache is still opening",
-  (entryPoint) => {
-    const onSearch = vi.fn();
-    const onBack = vi.fn();
+it.each([
+  { entryPoint: "Today", cacheOpening: true },
+  { entryPoint: "Add Food", cacheOpening: true },
+  { entryPoint: "Today", cacheOpening: false },
+  { entryPoint: "Add Food", cacheOpening: false },
+] as const)(
+  "offers name search from $entryPoint while pending with cache opening $cacheOpening",
+  ({ entryPoint, cacheOpening }) => {
+    let cleanup: (() => void) | undefined;
+    const leave = () => cleanup?.();
+    const onSearch = vi.fn(leave);
+    const onBack = vi.fn(leave);
+    state.request.mockImplementationOnce(() => new Promise<Response>(() => {}));
     const entryProps: Parameters<typeof BarcodeEntry>[0] = {
       t: strings.en,
       locale: "en-GB",
       date: "",
       today: "2026-12-01",
       diary: { listFavorites: () => [], listCapturedPackagedFoodIds: () => [] },
-      cache: undefined,
+      cache: cacheOpening
+        ? undefined
+        : {
+            lookupBarcode: vi.fn(() => []),
+            findByIds: vi.fn(),
+            prune: vi.fn(),
+            save: vi.fn(),
+            saveBarcodeCandidates: vi.fn(),
+            search: vi.fn(),
+          },
       initial: { code: "", result: null },
       onPick: vi.fn(),
       onBack,
@@ -184,14 +201,27 @@ it.each(["Today", "Add Food"])(
     entry().onSubmit("01234558", "camera");
     const pending = entry();
     expect(pending.pending).toBe(true);
+    cleanup = state.effect?.();
 
-    state.values.length = 0;
-    state.next = 0;
-    const notice = find(BarcodeScreen(pending), (element) => element.type === "Notice");
-    expect(notice?.props.action?.label).toBe(strings.en.search);
-    notice?.props.action?.onPress();
-    expect(entryPoint === "Today" ? onSearch : onBack).toHaveBeenCalledOnce();
-    expect(entryPoint === "Today" ? onBack : onSearch).not.toHaveBeenCalled();
+    try {
+      expect(state.request).toHaveBeenCalledTimes(cacheOpening ? 0 : 1);
+      const signal = state.request.mock.calls[0]?.[1]?.signal;
+      if (!cacheOpening) expect(signal?.aborted).toBe(false);
+
+      state.values.length = 0;
+      state.next = 0;
+      const notice = find(
+        BarcodeScreen(pending),
+        (element) => element.props.text === strings.en.lookingUpBarcode,
+      );
+      expect(notice?.props.action?.label).toBe(strings.en.search);
+      notice?.props.action?.onPress();
+      expect(entryPoint === "Today" ? onSearch : onBack).toHaveBeenCalledOnce();
+      expect(entryPoint === "Today" ? onBack : onSearch).not.toHaveBeenCalled();
+      if (!cacheOpening) expect(signal?.aborted).toBe(true);
+    } finally {
+      cleanup?.();
+    }
   },
 );
 
@@ -206,13 +236,19 @@ const packaged = {
 } satisfies PackagedFood;
 
 it.each([
-  { httpStatus: 404, resultStatus: "not-found", canReopen: true },
-  { httpStatus: 503, resultStatus: "unavailable", canReopen: true },
-  { httpStatus: 200, resultStatus: "found", canReopen: false },
-  { httpStatus: 429, resultStatus: "rate-limited", canReopen: false },
+  { httpStatus: 404, resultStatus: "not-found", afterReopen: "hit" },
+  { httpStatus: 503, resultStatus: "unavailable", afterReopen: "hit" },
+  { httpStatus: 200, resultStatus: "found", afterReopen: "unused" },
+  { httpStatus: 429, resultStatus: "rate-limited", afterReopen: "hit" },
+  { httpStatus: 429, resultStatus: "rate-limited", afterReopen: "miss" },
 ] as const)(
-  "handles a cache read failure with catalog HTTP $httpStatus",
-  async ({ httpStatus, resultStatus, canReopen }) => {
+  "handles a cache failure with catalog HTTP $httpStatus and a reopened cache $afterReopen",
+  async ({ httpStatus, resultStatus, afterReopen }) => {
+    const upcE = httpStatus === 429 && afterReopen === "hit";
+    const code = upcE ? "01234558" : packaged.barcode;
+    const source = upcE ? "camera-upc-e" : "camera";
+    const cacheKey = upcE ? "012345000058" : code;
+    const cachedProduct = { ...packaged, barcode: cacheKey };
     const response =
       httpStatus === 200 ? { status: "found", products: [packaged] } : { status: resultStatus };
     state.request.mockResolvedValueOnce(Response.json(response, { status: httpStatus }));
@@ -228,12 +264,14 @@ it.each([
     };
     const recovered = {
       ...broken,
-      lookupBarcode: vi.fn((_code: string, checkedAt: number) => [
-        { product: packaged, checkedAt },
-      ]),
+      lookupBarcode: vi.fn((queried: string, checkedAt: number) =>
+        queried === cacheKey && afterReopen === "hit"
+          ? [{ product: cachedProduct, checkedAt: httpStatus === 429 ? 0 : checkedAt }]
+          : [],
+      ),
     };
     type EntryProps = Parameters<typeof BarcodeEntry>[0];
-    let cache: EntryProps["cache"] = broken;
+    let cache: EntryProps["cache"] = upcE ? null : broken;
     const onCacheRetry = vi.fn(() => {
       cache = undefined;
     });
@@ -255,7 +293,7 @@ it.each([
       state.next = 0;
       return BarcodeEntry({ ...entryProps, cache }).props as Parameters<typeof BarcodeScreen>[0];
     };
-    entry().onSubmit(packaged.barcode, "camera");
+    entry().onSubmit(code, source);
     entry();
     state.effect?.();
     await vi.waitFor(() => expect(entry().result?.status).toBe(resultStatus));
@@ -268,17 +306,23 @@ it.each([
       (element) => element.props.text === strings.en.favoriteCacheUnavailable,
     );
     state.values = entryState;
-    expect(Boolean(notice?.props.action)).toBe(canReopen);
-    if (canReopen) {
+    expect(Boolean(notice?.props.action)).toBe(afterReopen !== "unused");
+    if (afterReopen !== "unused") {
       notice?.props.action?.onPress();
       expect(onCacheRetry).toHaveBeenCalledOnce();
-      expect(entry()).toMatchObject({ pending: true, source: "camera", code: packaged.barcode });
+      expect(entry()).toMatchObject({ pending: true, source, code });
       cache = recovered;
       entry();
       state.effect?.();
       await vi.waitFor(() =>
-        expect(entry().result).toEqual({ status: "found", products: [packaged], cached: true }),
+        expect(entry().result).toEqual(
+          afterReopen === "hit"
+            ? { status: "found", products: [cachedProduct], cached: true }
+            : { status: "rate-limited" },
+        ),
       );
+      expect(recovered.lookupBarcode).toHaveBeenCalledExactlyOnceWith(cacheKey, expect.any(Number));
+      expect(entry().onCacheRetry).toBeUndefined();
     }
     expect(state.request).toHaveBeenCalledOnce();
   },

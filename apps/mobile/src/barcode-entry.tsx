@@ -50,7 +50,7 @@ export function BarcodeEntry({
   const [submitted, setSubmitted] = useState<{
     code: string;
     source: BarcodeReadSource;
-    cacheRetry?: true;
+    offlineRetry?: true;
   } | null>(null);
   const [resolved, setResolved] = useState<{
     submit: NonNullable<typeof submitted>;
@@ -64,7 +64,7 @@ export function BarcodeEntry({
     let cacheReadFailed = false;
     void lookupPackagedFood({
       ...barcodeLookupOrder(submitted.code, submitted.source),
-      origin: packagedCatalogOrigin,
+      origin: submitted.offlineRetry ? null : packagedCatalogOrigin,
       cache,
       keep: () => retainedProducts(diary, today),
       signal: controller.signal,
@@ -73,8 +73,13 @@ export function BarcodeEntry({
         cacheReadFailed = true;
       },
     }).then((result) => {
+      // An offline miss after a rate limit does not replace the catalog's response.
+      const displayedResult =
+        submitted.offlineRetry && result.status === "unavailable"
+          ? ({ status: "rate-limited" } as const)
+          : result;
       if (!controller.signal.aborted)
-        setResolved({ submit: submitted, cache, result, cacheReadFailed });
+        setResolved({ submit: submitted, cache, result: displayedResult, cacheReadFailed });
     });
     return () => controller.abort();
   }, [submitted, cache, diary, today]);
@@ -90,7 +95,7 @@ export function BarcodeEntry({
           setSubmitted({
             code,
             source,
-            cacheRetry: true,
+            ...(result?.status === "rate-limited" && { offlineRetry: true }),
           });
           reopenCache();
         }
@@ -104,7 +109,6 @@ export function BarcodeEntry({
       source={source}
       result={result}
       pending={pending}
-      searchWhilePending={pending && (cache === undefined || submitted.cacheRetry === true)}
       onSubmit={(code, source) => setSubmitted({ code, source })}
       onPick={(food) => onPick(food, { code, result, source })}
       onBack={onBack}

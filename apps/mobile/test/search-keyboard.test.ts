@@ -161,6 +161,7 @@ function renderSearch(overrides: Partial<SearchProps> = {}) {
     onScopeChange,
     onRecentRetry: vi.fn(),
     packagedCache: null,
+    onPackagedCacheRetry: vi.fn(),
     onBarcode: vi.fn(),
     onMyFoods: vi.fn(),
     onCreateFood: vi.fn(),
@@ -300,8 +301,6 @@ test.each([
         personalFoodError: source === "personal foods",
         packagedCache:
           source === "packaged cache" ? (status === "failed" ? "error" : null) : emptyCache,
-        onPackagedCacheRetry:
-          source === "packaged cache" && status === "failed" ? vi.fn() : undefined,
       });
       const results = find(
         screen,
@@ -338,7 +337,7 @@ test.each([
   },
 );
 
-test("can retry a failed BLS query without hiding a cached match for the same search", async () => {
+test.each(["BLS", "packaged cache"])("recovers a failed %s search", async (source) => {
   vi.useFakeTimers();
   try {
     const packaged = {
@@ -374,10 +373,19 @@ test("can retry a failed BLS query without hiding a cached match for the same se
       save: vi.fn(),
       saveBarcodeCandidates: vi.fn(),
     };
-    component.searchBls
-      .mockReset()
-      .mockRejectedValueOnce(new Error("Fixture query failed"))
-      .mockResolvedValueOnce([bls]);
+    const cacheFailed = source === "packaged cache";
+    const failedCache = {
+      ...packagedCache,
+      search: vi.fn(() => {
+        throw new Error("Unreadable fixture cache");
+      }),
+    };
+    let activeCache: SearchProps["packagedCache"] = cacheFailed ? failedCache : packagedCache;
+    const reopenCache = vi.fn(() => {
+      activeCache = null;
+    });
+    component.searchBls.mockReset().mockResolvedValue([bls]);
+    if (!cacheFailed) component.searchBls.mockRejectedValueOnce(new Error("Fixture query failed"));
     component.state.length = 0;
     const query = "juice";
     const screen = renderSearch({
@@ -385,7 +393,8 @@ test("can retry a failed BLS query without hiding a cached match for the same se
       query,
       scope: "all",
       personalRecipes: [],
-      packagedCache,
+      packagedCache: activeCache,
+      onPackagedCacheRetry: reopenCache,
     });
     const results = find(
       screen,
@@ -399,7 +408,8 @@ test("can retry a failed BLS query without hiding a cached match for the same se
     function renderList() {
       component.nextState = 0;
       component.effects.length = 0;
-      const foodResults = renderResults(resultProps);
+      const props = { ...resultProps, packagedCache: activeCache };
+      const foodResults = renderResults(props);
       if (!isValidElement<NodeProps>(foodResults) || typeof foodResults.type !== "function")
         throw new Error("Missing food results list");
       for (const [index, { effect, dependencies }] of component.effects.entries()) {
@@ -422,21 +432,26 @@ test("can retry a failed BLS query without hiding a cached match for the same se
       {
         key: "catalog",
         title: strings.de.databaseFoods,
-        data: [expect.objectContaining({ id: packaged.id })],
+        data: cacheFailed ? [bls] : [expect.objectContaining({ id: packaged.id })],
       },
     ]);
-    const retry = find(
-      failed.ListHeaderComponent,
-      (node) => node.props.text === strings.de.searchError,
-    );
+    const failureNotice = cacheFailed
+      ? strings.de.packagedCacheSearchError
+      : strings.de.searchError;
+    const retry = find(failed.ListHeaderComponent, (node) => node.props.text === failureNotice);
     expect(retry?.props.action?.label).toBe(strings.de.retry);
     retry?.props.action?.onPress();
+    expect(reopenCache).toHaveBeenCalledTimes(cacheFailed ? 1 : 0);
 
     const pending = renderList();
     expect(pending.sections).toEqual(failed.sections);
     expect(
       find(pending.ListHeaderComponent, (node) => node.props.text === strings.de.loading),
     ).toBeDefined();
+    if (cacheFailed) {
+      activeCache = packagedCache;
+      renderList();
+    }
     await vi.advanceTimersByTimeAsync(150);
     const completed = renderList();
     expect(completed.sections).toEqual([
@@ -449,12 +464,14 @@ test("can retry a failed BLS query without hiding a cached match for the same se
     expect(
       find(
         completed.ListHeaderComponent,
-        (node) =>
-          node.props.text === strings.de.searchError || node.props.text === strings.de.loading,
+        (node) => node.props.text === failureNotice || node.props.text === strings.de.loading,
       ),
     ).toBeUndefined();
     expect(packagedCache.search).toHaveBeenCalledExactlyOnceWith(query, expect.any(Number));
-    expect(component.searchBls.mock.calls.map((call) => call[1])).toEqual([query, query]);
+    expect(failedCache.search).toHaveBeenCalledTimes(cacheFailed ? 1 : 0);
+    expect(component.searchBls.mock.calls.map((call) => call[1])).toEqual(
+      cacheFailed ? [query] : [query, query],
+    );
   } finally {
     vi.useRealTimers();
   }

@@ -16,21 +16,16 @@ import {
   type BarcodeReadSource,
   type BarcodeResult,
   barcodeNotice,
+  barcodeNutritionSummary,
   openFoodFactsLicenseUrl,
 } from "./barcode";
 import type { Strings } from "./strings";
-import { colors, DetailHeader, displayNumber, Notice, nutrientValue, styles } from "./ui";
+import { colors, DetailHeader, Notice, styles } from "./ui";
 
 const productCodes: BarcodeSettings = {
   barcodeTypes: ["ean13", "ean8", "upc_a", "upc_e", "itf14"],
 };
 const candidatePageSize = 100;
-const basisLabels = {
-  "per-100-g": "per100g",
-  "per-100-ml": "per100ml",
-  "per-portion": "perPortion",
-} as const;
-
 export function BarcodeScreen({
   t,
   locale,
@@ -39,7 +34,6 @@ export function BarcodeScreen({
   source,
   result,
   pending,
-  searchWhilePending,
   onSubmit,
   onPick,
   onBack,
@@ -54,7 +48,6 @@ export function BarcodeScreen({
   source: BarcodeReadSource;
   result: BarcodeResult | null;
   pending: boolean;
-  searchWhilePending?: boolean;
   onSubmit: (code: string, source: BarcodeReadSource) => void;
   onPick: (food: PackagedFood) => void;
   onBack: () => void;
@@ -243,7 +236,7 @@ export function BarcodeScreen({
           <Notice
             text={t.lookingUpBarcode}
             pending
-            action={searchWhilePending ? { label: t.search, onPress: searchByName } : undefined}
+            action={{ label: t.search, onPress: searchByName }}
           />
         )}
         {!pending && currentResult && (
@@ -257,7 +250,9 @@ export function BarcodeScreen({
         )}
         {!pending &&
           onCacheRetry &&
-          (currentResult?.status === "unavailable" || currentResult?.status === "not-found") && (
+          (currentResult?.status === "unavailable" ||
+            currentResult?.status === "not-found" ||
+            currentResult?.status === "rate-limited") && (
             <Notice
               text={t.favoriteCacheUnavailable}
               action={{ label: t.retry, onPress: retryCache }}
@@ -308,7 +303,7 @@ function BarcodeResults({
           {food.alternateName && food.alternateName !== food.name && (
             <Text style={styles.body}>{food.alternateName}</Text>
           )}
-          <Text style={styles.meta}>{nutritionSummary(food, t, locale)}</Text>
+          <Text style={styles.meta}>{barcodeNutritionSummary(food, t, locale)}</Text>
           <Text style={styles.meta}>
             {t.productBarcode} {food.barcode}
           </Text>
@@ -343,24 +338,6 @@ function BarcodeResults({
       </View>
     </>
   );
-}
-
-function nutritionSummary(food: PackagedFood, t: Strings, locale: string): string {
-  const nutrition = food.nutrition;
-  if (!nutrition) return t.barcodeNutritionUnavailable;
-  const { basis, nutrients, portionSize } = nutrition;
-  const details = [
-    nutrients.kcal === null
-      ? t.barcodeCaloriesUnavailable
-      : nutrientValue(nutrients.kcal, locale, "kcal"),
-    t[basisLabels[basis]],
-  ];
-  if (basis === "per-portion" && portionSize) {
-    details[1] += ` (${displayNumber(portionSize.amount, locale)} ${portionSize.unit})`;
-  }
-  if (food.preparation === "prepared") details.push(t.barcodePrepared);
-  if (food.preparation === "as-sold") details.push(t.barcodeAsSold);
-  return details.join(" · ");
 }
 
 const local = StyleSheet.create({
