@@ -68,6 +68,21 @@ function previewNutrition(
   }
 }
 
+// Canonical decimal product for comparing the quantities on either side of a unit conversion.
+function decimalProduct(factors: readonly number[]): string {
+  let coefficient = 1n;
+  let exponent = 0;
+  for (const factor of factors) {
+    const [digits, power] = factor.toExponential().split("e");
+    if (digits === undefined) throw new RangeError("Invalid decimal factor");
+    coefficient *= BigInt(digits.replace(".", ""));
+    exponent += Number(power) - (digits.includes(".") ? digits.length - 2 : 0);
+  }
+  const digits = coefficient.toString();
+  const significant = digits.replace(/0+$/, "");
+  return `${significant}e${exponent + digits.length - significant.length}`;
+}
+
 function convertedPortionAmount(food: Food, from: Portion, unit: Portion["unit"]): number | null {
   if (from.unit === unit) return from.amount;
   const { portionSize, gramsPerMilliliter } = food.nutrition;
@@ -78,7 +93,18 @@ function convertedPortionAmount(food: Food, from: Portion, unit: Portion["unit"]
     const servings = from.unit === "portion" ? from.amount : 1;
     const amount =
       (amountInUnit(source, target.unit, gramsPerMilliliter) / target.amount) * servings;
-    return amount > 0 && amount <= Number.MAX_SAFE_INTEGER ? amount : null;
+    if (!(amount > 0 && amount <= Number.MAX_SAFE_INTEGER)) return null;
+
+    const shorter = Number(amount.toPrecision(15));
+    if (shorter === amount) return amount;
+
+    // Accept the shorter display only if it represents the exact decimal conversion.
+    const sourceFactors = [source.amount, servings];
+    const targetFactors = [shorter, target.amount];
+    if (source.unit !== target.unit && gramsPerMilliliter !== undefined) {
+      (target.unit === "g" ? sourceFactors : targetFactors).push(gramsPerMilliliter);
+    }
+    return decimalProduct(sourceFactors) === decimalProduct(targetFactors) ? shorter : amount;
   } catch {
     return null;
   }
