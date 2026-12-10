@@ -254,3 +254,20 @@ test.each([
     );
   },
 );
+
+test("keeps a serving conversion just below 100 g when saving", () => {
+  const onSave = vi.fn();
+  const render = renderFoodDetail(
+    {
+      ...yogurt,
+      nutrition: { ...yogurt.nutrition, portionSize: { amount: 100.000001, unit: "g" } },
+    },
+    onSave,
+  );
+  pressUnit(render(), "Portion");
+  input(render())?.onChangeText?.("0,99999999");
+  pressUnit(render(), "g");
+  expect(input(render())?.value).toBe("99,99999999999999");
+  save(render())?.onPress?.();
+  expect(onSave).toHaveBeenCalledExactlyOnceWith({ amount: 99.99999999999999, unit: "g" }, false);
+});
