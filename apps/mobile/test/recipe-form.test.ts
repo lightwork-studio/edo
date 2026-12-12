@@ -165,7 +165,7 @@ it("captures an offline packaged ingredient independently of later cache refresh
   cache.save([product], 100, []);
   const results = searchCachedPackagedFoods(cache, "tomatens", 101);
   expect(results).toHaveLength(1);
-  const selected = results[0];
+  const selected = results?.[0];
   if (!selected) throw new Error("Expected the cached packaged ingredient");
   const draft = newRecipeIngredient("ingredient", selected);
   expect(draft.original.portion).toEqual({ amount: 100, unit: "ml" });
@@ -177,7 +177,7 @@ it("captures an offline packaged ingredient independently of later cache refresh
   expect(recipe.portion.nutrients.kcal).toBe(25);
 
   cache.save([{ ...product, name: "Tomato nectar", release: "catalog-revised" }], 102, []);
-  expect(searchCachedPackagedFoods(cache, "nectar", 103)[0]?.release).toBe("catalog-revised");
+  expect(searchCachedPackagedFoods(cache, "nectar", 103)?.[0]?.release).toBe("catalog-revised");
   const evictedCache = openPackagedFoodCache(cacheConnection, 0);
   evictedCache.prune([]);
   expect(searchCachedPackagedFoods(evictedCache, "tomatens", 104)).toEqual([]);
@@ -190,12 +190,17 @@ it("captures an offline packaged ingredient independently of later cache refresh
   });
 });
 
-it("allows other ingredient sources to remain usable if the packaged cache cannot be queried", () => {
-  const brokenCache = {
-    search() {
-      throw new Error("Cache unavailable");
+it("distinguishes a packaged lookup failure from a later successful miss", () => {
+  let lockHeld = true;
+  const cache = {
+    search(query: string) {
+      expect(query).toBe("tomato");
+      if (lockHeld) throw new Error("Cache unavailable");
+      return [];
     },
   };
-  expect(searchCachedPackagedFoods(brokenCache, "tomato", 100)).toEqual([]);
-  expect(searchCachedPackagedFoods(null, "tomato", 100)).toEqual([]);
+  expect(searchCachedPackagedFoods(cache, "tomato", 100)).toBeNull();
+  lockHeld = false;
+  expect(searchCachedPackagedFoods(cache, "tomato", 101)).toEqual([]);
+  expect(searchCachedPackagedFoods(null, "tomato", 101)).toEqual([]);
 });

@@ -8,6 +8,8 @@ import { blsSeedSchemaVersion, createBlsCatalogBuilder } from "./seed.ts";
 import { blsAttribution } from "./workbook.ts";
 
 const blsRelease = "4.0-2025";
+// Version 2 records the preparation rules used by the bundled seed.
+const blsImporterVersion = "2";
 const blsSourceSha256 = "12b7a6ba62807ec9b301eb276f897dc85f99b2292311618dec3749a12d984c91";
 const blsFoodCount = 7140;
 
@@ -51,7 +53,7 @@ export async function publishBlsCatalog(inputPath: string, root: string) {
     {
       provider: "bls",
       schemaVersion: blsSeedSchemaVersion,
-      importerVersion: "1",
+      importerVersion: blsImporterVersion,
       root,
       inputPath,
       source: { release: blsRelease, url: blsAttribution.sourceUrl },

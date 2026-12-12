@@ -8,12 +8,13 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   barcodeLookupOrder,
   barcodeNotice,
+  barcodeNutritionSummary,
   expandUpcE,
   foodForPackagedProduct,
   lookupPackagedFood,
+  readPackagedSelection,
   retainedProducts,
   revalidatePackagedSelection,
-  stalePackagedSelection,
 } from "../src/barcode";
 import { httpsOrigin } from "../src/catalog-origin";
 import { saveFood } from "../src/diary-view";
@@ -33,6 +34,32 @@ const product: PackagedFood = {
   },
 };
 
+it("keeps calories tied to their reference and shows the measured barcode portion", () => {
+  if (!product.nutrition) throw new Error("Fixture requires nutrition");
+  const nutrients = product.nutrition.nutrients;
+  const summary = (
+    basis: "per-100-g" | "per-100-ml" | "per-portion",
+    unit: "g" | "ml",
+    amount = 25.75,
+  ) =>
+    barcodeNutritionSummary(
+      { ...product, nutrition: { basis, nutrients, portionSize: { amount, unit } } },
+      strings.de,
+      "de-DE",
+    );
+  expect(summary("per-100-g", "g")).toBe(
+    "41 kcal · Pro 100 g · 1 Portion = 25,75 g · Wie verkauft",
+  );
+  expect(summary("per-100-ml", "ml")).toBe(
+    "41 kcal · Pro 100 ml · 1 Portion = 25,75 ml · Wie verkauft",
+  );
+  expect(summary("per-100-ml", "ml", 1.1 * 100)).toContain("1 Portion = 110 ml");
+  expect(summary("per-portion", "g")).toBe("41 kcal · Pro Portion (25,75 g) · Wie verkauft");
+  expect(barcodeNutritionSummary(product, strings.en, "en-GB")).toBe(
+    "41 kcal · Per 100 ml · As sold",
+  );
+});
+
 function testConnection(db: DatabaseSync): SqliteConnection {
   return {
     exec: (sql) => db.exec(sql),
@@ -49,6 +76,11 @@ function jsonResponse(data: unknown, status: number) {
     status,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+function jsonStream(body: ReadableStream<Uint8Array>): Response {
+  const response = new Response(null, { headers: { "Content-Type": "application/json" } });
+  return Object.defineProperty(response, "body", { value: body });
 }
 
 afterEach(() => {
@@ -247,6 +279,55 @@ it("keeps a known barcode available when a response is too large or has duplicat
   await expect(lookupPackagedFood({ ...input, request: limited })).resolves.toEqual(expected);
 });
 
+it("preserves the cache after malformed UTF-8 but accepts valid Unicode product names", async () => {
+  using db = new DatabaseSync(":memory:");
+  const cache = openPackagedFoodCache(testConnection(db));
+  cache.save([product], 0, []);
+  const now = 8 * 86400000;
+  const input = {
+    code: product.barcode,
+    origin: "https://example.test",
+    cache,
+    keep: () => [],
+    now: () => now,
+    signal: new AbortController().signal,
+  };
+  const incoming = {
+    status: "found",
+    source: "catalog",
+    releaseManifestSha256: "a".repeat(64),
+    products: [{ ...product, name: "M~hrensaft" }],
+  };
+  const bytes = new TextEncoder().encode(JSON.stringify(incoming));
+  bytes[bytes.indexOf(0x7e)] = 0xff;
+  const request = async () =>
+    jsonStream(
+      new ReadableStream<Uint8Array>({
+        start(stream) {
+          stream.enqueue(bytes);
+          stream.close();
+        },
+      }),
+    );
+  await expect(lookupPackagedFood({ ...input, request })).resolves.toEqual({
+    status: "found",
+    products: [product],
+    cached: true,
+  });
+  expect(cache.findByIds([product.id.sourceId], now)).toEqual([{ product, checkedAt: 0 }]);
+
+  const updated = { ...product, name: "Möhrensaft �" };
+  const valid = async () => jsonResponse({ ...incoming, products: [updated] }, 200);
+  await expect(lookupPackagedFood({ ...input, request: valid })).resolves.toEqual({
+    status: "found",
+    products: [updated],
+    cached: false,
+  });
+  expect(cache.findByIds([product.id.sourceId], now)).toEqual([
+    { product: updated, checkedAt: now },
+  ]);
+});
+
 it("keeps a complete barcode group with over 100 products available offline", async () => {
   const aliasBarcode = `0${product.barcode}`;
   const aliases = Array.from({ length: 100 }, (_, position) => ({
@@ -330,13 +411,15 @@ it("refreshes only the selected source and keeps both diary snapshots after cach
   const nextId = () => ids.next().value ?? "";
   saveFood(diary, first, { amount: 100, unit: "ml" }, nextId);
   cache.save([product], 0, retainedProducts(diary, day));
-  expect(stalePackagedSelection(prior, cache, 1)).toBeNull();
+  expect(readPackagedSelection(prior, cache, 1)).toEqual({ food: prior, recheck: null });
 
   const now = 8 * 86400000;
   // A complete lookup sees only a fresh sibling while the diary has retained the selected row.
   cache.saveBarcodeCandidates(barcode, [sibling], now, [id.sourceId, sibling.id.sourceId]);
   expect(cache.lookupBarcode(barcode, now)).toEqual([{ product: sibling, checkedAt: now }]);
-  const selected = stalePackagedSelection(prior, cache, now);
+  const stale = readPackagedSelection(prior, cache, now);
+  expect(stale.food).toEqual(prior);
+  const selected = stale.recheck;
   expect(selected).toEqual(product);
   if (!selected) throw new Error("Expected an older selected product");
   const request = vi.fn(async () =>
@@ -352,17 +435,21 @@ it("refreshes only the selected source and keeps both diary snapshots after cach
   });
   expect(request).toHaveBeenCalledTimes(1);
   expect(resolved).toEqual(foodForPackagedProduct(current));
-  expect(stalePackagedSelection(prior, cache, now)).toBeNull();
-  if (!resolved) throw new Error("Expected fresh nutrition for the selected source");
+  // The row shown before the recheck can still be tapped after the cache changes.
+  const selection = readPackagedSelection(prior, cache, now);
+  expect(selection).toEqual({ food: foodForPackagedProduct(current), recheck: null });
+  const later = now + 8 * 86400000;
+  const offlineSelection = readPackagedSelection(prior, cache, later);
+  expect(offlineSelection).toEqual({ food: foodForPackagedProduct(current), recheck: current });
   saveFood(
     diary,
-    { ...first, food: resolved, occurredAt: first.occurredAt + 3600000 },
+    { ...first, food: offlineSelection.food, occurredAt: first.occurredAt + 3600000 },
     { amount: 50, unit: "g" },
     nextId,
   );
 
   cache.prune([]);
-  expect(cache.findByIds([id.sourceId], now)).toEqual([]);
+  expect(cache.findByIds([id.sourceId], later)).toEqual([]);
   const reopened = await openDiary(options);
   const items = reopened.listMeals(day).flatMap((meal) => meal.items);
   expect(items).toMatchObject([
@@ -377,6 +464,19 @@ it("refreshes only the selected source and keeps both diary snapshots after cach
       nutrients: { kcal: 71 },
     },
   ]);
+});
+
+it("keeps the tapped snapshot when the packaged cache cannot confirm its identity", () => {
+  const food = foodForPackagedProduct(product);
+  const findByIds = vi.fn(() => [
+    { product: { ...product, id: { ...product.id, sourceId: "another-product" } }, checkedAt: 1 },
+  ]);
+  expect(readPackagedSelection(food, { findByIds }, 1)).toEqual({ food, recheck: null });
+  findByIds.mockImplementationOnce(() => {
+    throw new Error("Cache unavailable");
+  });
+  expect(readPackagedSelection(food, { findByIds }, 1)).toEqual({ food, recheck: null });
+  expect(readPackagedSelection(food, null, 1)).toEqual({ food, recheck: null });
 });
 
 it("keeps the selected local product when the refresh is unavailable, missing or canceled", async () => {
@@ -506,6 +606,71 @@ it("stops a timed-out lookup and leaves the cached candidate available", async (
   expect(request.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
 });
 
+it("returns the cached candidate at the deadline even if fetch resolves after abort", async () => {
+  vi.useFakeTimers();
+  using db = new DatabaseSync(":memory:");
+  const cache = openPackagedFoodCache(testConnection(db));
+  cache.save([product], 0, []);
+  const now = 8 * 86400000;
+  const bodyCancelled = vi.fn();
+  let respond!: (response: Response) => void;
+  const request = vi.fn<typeof fetch>(
+    () =>
+      new Promise<Response>((resolve) => {
+        respond = resolve;
+      }),
+  );
+  const onResult = vi.fn();
+  const lookup = lookupPackagedFood({
+    code: product.barcode,
+    origin: "https://example.test",
+    cache,
+    keep: () => [],
+    now: () => now,
+    signal: new AbortController().signal,
+    request,
+  }).then(onResult);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(onResult).toHaveBeenCalledWith({ status: "found", products: [product], cached: true });
+
+  const body = new ReadableStream<Uint8Array>({
+    start(stream) {
+      stream.enqueue(
+        new TextEncoder().encode(
+          JSON.stringify({
+            status: "found",
+            products: [{ ...product, name: "Late product" }],
+          }),
+        ),
+      );
+    },
+    cancel: bodyCancelled,
+  });
+  respond(jsonStream(body));
+  await lookup;
+  await vi.advanceTimersByTimeAsync(0);
+  expect(bodyCancelled).toHaveBeenCalledOnce();
+  expect(cache.findByIds([product.id.sourceId], now)).toEqual([{ product, checkedAt: 0 }]);
+});
+
+it("cancels a stalled response body at the lookup deadline", async () => {
+  vi.useFakeTimers();
+  const bodyCancelled = vi.fn();
+  const body = new ReadableStream<Uint8Array>({ cancel: bodyCancelled });
+  const onResult = vi.fn();
+  void lookupPackagedFood({
+    code: product.barcode,
+    origin: "https://example.test",
+    cache: null,
+    keep: () => [],
+    signal: new AbortController().signal,
+    request: async () => jsonStream(body),
+  }).then(onResult);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(onResult).toHaveBeenCalledWith({ status: "unavailable" });
+  expect(bodyCancelled).toHaveBeenCalledOnce();
+});
+
 it("saves a selected barcode portion with the captured day, offset, and nutrient snapshot", async () => {
   using privateDb = new DatabaseSync(":memory:");
   const open = () =>
@@ -562,13 +727,48 @@ it("falls back to a cached UPC-E product that was previously entered verbatim", 
   cache.save([literal], 10, []);
   await expect(
     lookupPackagedFood({
-      ...barcodeLookupOrder(literal.barcode, true),
+      ...barcodeLookupOrder(literal.barcode, "camera-upc-e"),
       cache,
       keep: () => [],
       origin: null,
       signal: new AbortController().signal,
     }),
   ).resolves.toEqual({ status: "found", products: [literal], cached: true });
+});
+
+it("keeps a camera-identified EAN-8 separate from an ambiguous UPC-E alias", async () => {
+  using db = new DatabaseSync(":memory:");
+  const cache = openPackagedFoodCache(testConnection(db));
+  // Both the printed EAN-8 and its possible UPC-E expansion have valid check digits.
+  const printed = "01234558";
+  const expanded = { ...product, barcode: "012345000058" };
+  cache.save([expanded], Date.now(), []);
+  const request = vi.fn(async (url: string) =>
+    url.endsWith(expanded.barcode)
+      ? jsonResponse({ status: "found", products: [expanded] }, 200)
+      : jsonResponse({ status: "not-found" }, 404),
+  );
+  const lookup = {
+    ...barcodeLookupOrder(printed, "camera"),
+    keep: () => [],
+    signal: new AbortController().signal,
+    request,
+  };
+
+  await expect(
+    lookupPackagedFood({ ...lookup, origin: "https://example.test", cache: null }),
+  ).resolves.toEqual({ status: "not-found" });
+  expect(request.mock.calls.map(([url]) => url.split("/").at(-1))).toEqual([printed]);
+  await expect(lookupPackagedFood({ ...lookup, origin: null, cache })).resolves.toEqual({
+    status: "unavailable",
+  });
+  const direct = { ...product, id: { ...product.id, sourceId: "ean-8" }, barcode: printed };
+  cache.save([direct], Date.now(), []);
+  await expect(lookupPackagedFood({ ...lookup, origin: null, cache })).resolves.toEqual({
+    status: "found",
+    products: [direct],
+    cached: true,
+  });
 });
 
 it("uses the printed code first for manual entry and finds an expanded UPC-E online or offline", async () => {
@@ -582,7 +782,7 @@ it("uses the printed code first for manual entry and finds an expanded UPC-E onl
       : jsonResponse({ status: "not-found" }, 404),
   );
   const lookup = {
-    ...barcodeLookupOrder(printed, false),
+    ...barcodeLookupOrder(printed, "manual"),
     cache,
     keep: () => [],
     signal: new AbortController().signal,
@@ -619,7 +819,7 @@ it("reports that an expanded-code lookup is rate-limited after a printed-code mi
       : jsonResponse({ status: "rate-limited" }, 429);
   await expect(
     lookupPackagedFood({
-      ...barcodeLookupOrder(printed, false),
+      ...barcodeLookupOrder(printed, "manual"),
       origin: "https://example.test",
       cache: null,
       keep: () => [],
@@ -628,6 +828,49 @@ it("reports that an expanded-code lookup is rate-limited after a printed-code mi
     }),
   ).resolves.toEqual({ status: "rate-limited" });
 });
+
+it.each([false, true])(
+  "shares one deadline across the printed and expanded code requests (cached: %s)",
+  async (hasCache) => {
+    vi.useFakeTimers();
+    using db = new DatabaseSync(":memory:");
+    const cache = openPackagedFoodCache(testConnection(db));
+    const printed = "01234558";
+    const expanded = { ...product, barcode: "012345000058" };
+    if (hasCache) cache.save([expanded], 0, []);
+
+    const alternateCancelled = vi.fn();
+    const body = new ReadableStream<Uint8Array>({ cancel: alternateCancelled });
+    const request = vi.fn<typeof fetch>(async (url) => {
+      if (String(url).endsWith(printed)) {
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+        return jsonResponse({ status: "not-found" }, 404);
+      }
+      return jsonStream(body);
+    });
+    const onResult = vi.fn();
+    void lookupPackagedFood({
+      ...barcodeLookupOrder(printed, "manual"),
+      origin: "https://example.test",
+      cache,
+      keep: () => [],
+      signal: new AbortController().signal,
+      now: () => 8 * 86400000,
+      request,
+    }).then(onResult);
+
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(onResult).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onResult).toHaveBeenCalledWith(
+      hasCache
+        ? { status: "found", products: [expanded], cached: true }
+        : { status: "unavailable" },
+    );
+    expect(alternateCancelled).toHaveBeenCalledOnce();
+  },
+);
 
 it("offers the last captured favorite after the disposable catalog cache is lost", async () => {
   using privateDb = new DatabaseSync(":memory:");
@@ -807,12 +1050,16 @@ it("keeps a cache miss distinct from an unreadable diary day so the favorite can
   expect(result.failedProviders.has("open-food-facts")).toBe(false);
 });
 
-it("shows a catalog rate limit as its own notice and asks the catalog again next time", async () => {
+it("offers local search during a catalog rate limit and can retry the original barcode", async () => {
   expect(barcodeNotice("rate-limited", strings.en)).toEqual({
     text: "Too many product lookups. Try again in a moment.",
-    canSearch: false,
+    canSearch: true,
   });
-  expect(barcodeNotice("rate-limited", strings.de).text).toBe(strings.de.barcodeRateLimited);
+  expect(barcodeNotice("rate-limited", strings.de)).toEqual({
+    text: strings.de.barcodeRateLimited,
+    canSearch: true,
+  });
+  expect(barcodeNotice("invalid", strings.en).canSearch).toBe(false);
   expect(barcodeNotice("not-found", strings.en).text).toBe(strings.en.barcodeNotFound);
   expect(barcodeNotice("unavailable", strings.en).text).toBe(strings.en.barcodeUnavailable);
 

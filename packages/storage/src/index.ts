@@ -7,11 +7,18 @@ export {
   type SyncDiaryStore,
   type SyncMealStore,
 } from "./diary.ts";
-export type { DiaryProgressStore, NutritionTargetRecord } from "./diary-progress.ts";
+export {
+  type DiaryProgressStore,
+  type NutritionTargetRecord,
+  readNutritionTargetSnapshot,
+} from "./diary-progress.ts";
 export {
   type MyFoodsStore,
   mealFromTemplate,
+  readCustomFood as readCustomFoodSnapshot,
+  readFavoriteSnapshot,
   readRecipe as readRecipeSnapshot,
+  readTemplate as readMealTemplateSnapshot,
   type SavedFoodName,
   type SavedMealTemplate,
 } from "./my-foods.ts";

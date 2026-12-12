@@ -9,6 +9,10 @@
 - The bundled [BLS food catalog](apps/mobile/assets/bls.sqlite) is an adaptation of the Max
   Rubner-Institut's BLS 4.0 dataset under [CC BY 4.0](LICENSES/CC-BY-4.0.txt). The
   [catalog import documentation](packages/bls-import/README.md#attribution) records the changes.
+- The bundled [USDA fallback pilot](apps/mobile/assets/usda-fallback-pilot.json) contains
+  selected FoodData Central records from SR Legacy and Foundation Foods under
+  [CC0 1.0](LICENSES/CC0-1.0.txt). Edo's aliases and packaging use MPL-2.0. The
+  [USDA import documentation](packages/usda-import/README.md#offline-search-pilot) describes the pilot.
 - The bundled [Inter fonts](apps/mobile/assets/fonts/) are from the Inter
   Project Authors and use the [SIL Open Font License 1.1](LICENSES/OFL-1.1.txt).
 

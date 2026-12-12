@@ -3,7 +3,7 @@ import { createDiaryItem, type Food } from "@edo/core";
 import { type DiaryMeal, openDiary } from "@edo/storage";
 import { expect, it } from "vitest";
 import { quickKcalFood, quickKcalPortion } from "../src/quick-kcal.ts";
-import { recentDiaryFoods } from "../src/recent-foods.ts";
+import { recentDiaryFoods, recentShortcutDay, recentShortcutFoods } from "../src/recent-foods.ts";
 
 function openFixture(db: DatabaseSync) {
   return openDiary({
@@ -48,6 +48,28 @@ function meal(
     ),
   };
 }
+
+it("shows only the two newest distinct captured foods on a readable Today", async () => {
+  using db = new DatabaseSync(":memory:");
+  const diary = await openFixture(db);
+  const today = "2026-11-28";
+  const start = Date.parse(`${today}T14:00:00Z`);
+  const apple = food("bls", "apple", "Apple");
+  const yogurt = food("local", "yogurt", "Yogurt");
+  const beet = food("bls", "beet", "Beet");
+  for (const [index, item] of [beet, yogurt, apple, apple].entries()) {
+    diary.saveMeal(meal(today, start + index, [item]));
+  }
+  expect(recentShortcutDay("search", today, today, true)).toBeNull();
+  expect(recentShortcutDay("diary", "2026-11-27", today, true)).toBeNull();
+  expect(recentShortcutDay("diary", "2026-11-29", today, true)).toBeNull();
+  expect(recentShortcutDay("diary", today, today, false)).toBeNull();
+  const selected = recentShortcutDay("diary", today, today, true);
+  expect(selected).toBe(today);
+  if (!selected) throw new Error("Expected Today shortcut eligibility");
+  expect(recentShortcutFoods(diary, selected)).toEqual([apple, yogurt]);
+  expect(recentDiaryFoods(diary, selected)).toEqual([apple, yogurt, beet]);
+});
 
 it("orders persisted snapshots by capture time and widens the date range for travel", async () => {
   using db = new DatabaseSync(":memory:");

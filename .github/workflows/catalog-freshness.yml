@@ -2,7 +2,7 @@ name: Check published Open Food Facts freshness
 
 on:
   schedule:
-    - cron: "43 13 * * *"
+    - cron: "43 1-22/3 * * *"
   workflow_dispatch:
 
 permissions:
