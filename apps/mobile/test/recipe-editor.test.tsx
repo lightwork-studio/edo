@@ -74,10 +74,14 @@ type Props = {
   accessibilityActions?: { name: string; label: string }[];
   onAccessibilityAction?: (event: { nativeEvent: { actionName: string } }) => void;
   deleteRevealed?: boolean;
+  onDeleteActionsBottom?: (pageBottom: number) => void;
+  onMoveShouldSetResponder?: (event: { nativeEvent: TouchPoint }) => boolean;
+  onTouchStartCapture?: (event: { nativeEvent: { touches: unknown[] } }) => void;
+  ref?: { current: unknown };
+  onLayout?: (event: { nativeEvent: { layout: { y: number; height: number } } }) => void;
   label?: string;
   onTouchStart?: (event: { nativeEvent: TouchPoint }) => void;
   onTouchEnd?: (event: { nativeEvent: TouchPoint }) => void;
-  onLayout?: (event: { nativeEvent: { layout: { y: number; height: number } } }) => void;
   onScroll?: (event: { nativeEvent: { contentOffset: { y: number } } }) => void;
   action?: { onPress: () => void };
   children?: ReactNode;
@@ -415,4 +419,74 @@ it("reveals Delete on a left swipe, hides it on Cancel and deletes only that ing
     ["item-1", 101],
     ["item-2", 102],
   ]);
+});
+
+it("ignores a swipe joined by a second finger or finished by another touch", () => {
+  const { editor, rows, swipe } = reorderEditor(["Tomato", "Onion"]);
+  const touch = (pageX: number, identifier: number, touches: number) => ({
+    nativeEvent: { pageX, pageY: 100, identifier, touches: Array.from({ length: touches }) },
+  });
+  const screen = editor();
+  const rowElement = findAll(
+    screen,
+    (element) => typeof element.type === "function" && element.type.name === "IngredientRow",
+  )[0];
+  if (typeof rowElement?.type !== "function") throw new Error("Missing ingredient row");
+  const Row = rowElement.type as (props: Props) => ReactNode;
+  const name = () =>
+    find(
+      render([], () => Row(rowElement.props)),
+      (element) => element.props.onTouchStart !== undefined,
+    )?.props;
+  const outer = find(screen, (element) => element.props.onTouchStartCapture !== undefined)?.props;
+
+  // A second finger lands elsewhere in the editor during the swipe.
+  const first = name();
+  first?.onTouchStart?.(touch(200, 1, 1));
+  outer?.onTouchStartCapture?.({ nativeEvent: { touches: [{}, {}] } });
+  first?.onTouchEnd?.(touch(100, 1, 0));
+  // The swipe starts with two fingers.
+  const second = name();
+  second?.onTouchStart?.(touch(200, 1, 2));
+  second?.onTouchEnd?.(touch(100, 1, 0));
+  // A different touch ends than the one that started.
+  const third = name();
+  third?.onTouchStart?.(touch(200, 1, 1));
+  third?.onTouchEnd?.(touch(100, 2, 0));
+  expect(rows(editor()).map((row) => row.deleteRevealed)).toEqual([false, false]);
+
+  swipe(0, -100);
+  expect(rows(editor()).map((row) => row.deleteRevealed)).toEqual([true, false]);
+});
+
+it("claims a sideways move from the scroll view but leaves vertical scrolling alone", () => {
+  const { row } = reorderEditor(["Tomato", "Onion"]);
+  const name = find(row(0), (element) => element.props.onTouchStart !== undefined)?.props;
+  const at = (pageX: number, pageY: number, touches = 1) => ({
+    nativeEvent: { pageX, pageY, identifier: 1, touches: Array.from({ length: touches }) },
+  });
+  name?.onTouchStart?.(at(200, 100));
+  expect(name?.onMoveShouldSetResponder?.(at(185, 106))).toBe(true);
+  expect(name?.onMoveShouldSetResponder?.(at(195, 100))).toBe(false);
+  expect(name?.onMoveShouldSetResponder?.(at(188, 112))).toBe(false);
+  expect(name?.onMoveShouldSetResponder?.(at(185, 106, 2))).toBe(false);
+});
+
+it("scrolls Cancel and Delete into view when they open below the visible area", () => {
+  const { editor, rows } = reorderEditor(["Tomato", "Onion"]);
+  const screen = editor();
+  const scroll = find(screen, (element) => element.type === "ScrollView")?.props;
+  const scrollTo = vi.fn();
+  if (scroll?.ref) {
+    scroll.ref.current = {
+      scrollTo,
+      measure: (done: (...values: number[]) => void) => done(0, 0, 0, 0, 0, 100),
+    };
+  }
+  scroll?.onLayout?.({ nativeEvent: { layout: { y: 0, height: 500 } } });
+  const actions = rows(screen)[1]?.onDeleteActionsBottom;
+  actions?.(590);
+  expect(scrollTo).not.toHaveBeenCalled();
+  actions?.(700);
+  expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ y: 108, animated: true });
 });

@@ -339,6 +339,15 @@ export function RecipeEditor({
     }
   }
 
+  // Swiping a low row opens Cancel and Delete under it. Bring them into view.
+  function showDeleteActions(pageBottom: number) {
+    const frame = scrollFrame.current;
+    const overflow = pageBottom + 8 - (frame.top + frame.height);
+    if (frame.height > 0 && overflow > 0) {
+      editorScroll.current?.scrollTo({ y: frame.offset + overflow, animated: true });
+    }
+  }
+
   function finishDrag(id: string, pageY?: number) {
     const active = drag.current;
     if (active?.id !== id) return;
@@ -507,6 +516,7 @@ export function RecipeEditor({
                     }
                     deleteRevealed={deleteRevealed === id}
                     swipeVersion={swipeVersion}
+                    onDeleteActionsBottom={showDeleteActions}
                     onDeleteReveal={(revealed) =>
                       setDeleteRevealed((active) => {
                         if (revealed) return id;
@@ -627,6 +637,7 @@ function IngredientRow({
   deleteRevealed,
   swipeVersion,
   onDeleteReveal,
+  onDeleteActionsBottom,
   onChange,
   onRemove,
 }: {
@@ -640,10 +651,12 @@ function IngredientRow({
   deleteRevealed: boolean;
   swipeVersion: RefObject<number>;
   onDeleteReveal: (revealed: boolean) => void;
+  onDeleteActionsBottom: (pageBottom: number) => void;
   onChange: (changes: PortionChanges) => void;
   onRemove: () => void;
 }) {
   const [unitOpen, setUnitOpen] = useState(false);
+  const deleteActions = useRef<ComponentRef<typeof View>>(null);
   const swipeStart = useRef<{
     x: number;
     y: number;
@@ -717,6 +730,15 @@ function IngredientRow({
                   ? { x: pageX, y: pageY, identifier, version: swipeVersion.current }
                   : null;
             }}
+            // Claim a clearly sideways move. Android's scroll view would otherwise take the
+            // touch after a few points of vertical drift and cancel the swipe.
+            onMoveShouldSetResponder={({ nativeEvent: { pageX, pageY, touches } }) => {
+              const origin = swipeStart.current;
+              if (!origin || touches.length !== 1) return false;
+              const dx = Math.abs(pageX - origin.x);
+              return dx > 10 && dx > Math.abs(pageY - origin.y) * 1.5;
+            }}
+            onResponderTerminationRequest={() => false}
             onTouchCancel={() => {
               swipeStart.current = null;
             }}
@@ -737,7 +759,7 @@ function IngredientRow({
               );
               if (revealed !== deleteRevealed) onDeleteReveal(revealed);
             }}
-            style={styles.stretch}
+            style={[styles.stretch, local.swipeArea]}
           >
             <Text style={styles.body}>{name}</Text>
             {original.food.id.provider === "open-food-facts" && (
@@ -798,7 +820,15 @@ function IngredientRow({
         </View>
       )}
       {deleteRevealed && (
-        <View style={local.swipeActions}>
+        <View
+          ref={deleteActions}
+          onLayout={() =>
+            deleteActions.current?.measure((_x, _y, _width, height, _pageX, pageY) =>
+              onDeleteActionsBottom(pageY + height),
+            )
+          }
+          style={local.swipeActions}
+        >
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={words.cancelDeleteLabel(name)}
@@ -1042,6 +1072,7 @@ const local = StyleSheet.create({
   swipeDelete: { backgroundColor: "#C9433F" },
   swipeDeleteText: { color: "#FFFFFF", textAlign: "center", fontSize: 13, fontWeight: "700" },
   removePlaceholder: { width: 44, height: 44 },
+  swipeArea: { minHeight: 44, justifyContent: "center" },
   draggedIngredient: { backgroundColor: colors.field, zIndex: 1 },
   ingredient: {
     paddingHorizontal: 8,
