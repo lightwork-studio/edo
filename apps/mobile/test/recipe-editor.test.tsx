@@ -1,12 +1,14 @@
 import type { CatalogDatabase } from "@edo/catalog-import/bls-search";
-import type { Food, PackagedFood } from "@edo/core";
+import type { Food, PackagedFood, Recipe } from "@edo/core";
 import type { PackagedFoodCache } from "@edo/storage";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { expect, it, vi } from "vitest";
 import { RecipeEditor } from "../src/recipe-editor";
+import { newRecipeIngredient } from "../src/recipe-form";
 import { strings } from "../src/strings";
 
 const hooks = vi.hoisted(() => ({
+  window: { width: 390, fontScale: 1 },
   values: [] as unknown[],
   next: 0,
   effects: [] as (() => unknown)[],
@@ -31,6 +33,12 @@ vi.mock("react", async (importOriginal) => ({
 }));
 
 vi.mock("react-native", () => ({
+  Animated: {
+    Value: class {
+      setValue() {}
+    },
+    View: "Animated.View",
+  },
   Keyboard: { dismiss: vi.fn() },
   Pressable: "Pressable",
   ScrollView: "ScrollView",
@@ -38,7 +46,7 @@ vi.mock("react-native", () => ({
   Text: "Text",
   TextInput: "TextInput",
   View: "View",
-  useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
+  useWindowDimensions: () => hooks.window,
 }));
 
 vi.mock("@edo/catalog-import/bls-search", () => ({ searchBls: hooks.searchBls }));
@@ -54,6 +62,19 @@ vi.mock("../src/ui", () => ({
 
 type Props = {
   accessibilityLabel?: string;
+  draft?: { original: { id: string; portion: { amount: number } } };
+  reorder?: {
+    step: (direction: -1 | 1) => void;
+    start: (pageY: number) => boolean;
+    move: (pageY: number) => void;
+    end: (pageY?: number) => void;
+  };
+  compact?: boolean;
+  accessibilityRole?: string;
+  accessibilityActions?: { name: string; label: string }[];
+  onAccessibilityAction?: (event: { nativeEvent: { actionName: string } }) => void;
+  onLayout?: (event: { nativeEvent: { layout: { y: number; height: number } } }) => void;
+  onScroll?: (event: { nativeEvent: { contentOffset: { y: number } } }) => void;
   action?: { onPress: () => void };
   children?: ReactNode;
   onChangeText?: (text: string) => void;
@@ -74,6 +95,15 @@ function find(
   }
   if (!isValidElement<Props>(node)) return undefined;
   return matches(node) ? node : find(node.props.children, matches);
+}
+
+function findAll(
+  node: ReactNode,
+  matches: (element: ReactElement<Props>) => boolean,
+): ReactElement<Props>[] {
+  if (Array.isArray(node)) return node.flatMap((child) => findAll(child, matches));
+  if (!isValidElement<Props>(node)) return [];
+  return [...(matches(node) ? [node] : []), ...findAll(node.props.children, matches)];
 }
 
 function render(values: unknown[], component: () => ReactNode) {
@@ -192,4 +222,135 @@ it("reopens the packaged cache from the ingredient picker without clearing the s
   } finally {
     vi.useRealTimers();
   }
+});
+
+function reorderEditor(names: string[]) {
+  const state: unknown[] = [];
+  const ingredients = names.map((name, index) => {
+    const original = newRecipeIngredient(`item-${index}`, { ...blsFood, name }).original;
+    return { ...original, portion: { ...original.portion, amount: 100 + index } };
+  });
+  const onSave = vi.fn();
+  const editor = () =>
+    render(state, () =>
+      RecipeEditor({
+        language: "en",
+        locale: "en-GB",
+        current: { id: "recipe", name: "Soup", servings: 2, ingredients },
+        customFoods: [],
+        catalog: {} as CatalogDatabase,
+        packagedCache: null,
+        onPackagedCacheRetry: vi.fn(),
+        onCatalogRetry: vi.fn(),
+        prepareIngredient: (food) => ({ food, refresh: null }),
+        newItemId: () => "new",
+        onBack: vi.fn(),
+        onSave,
+      }),
+    );
+  const rows = (node: ReactNode) =>
+    findAll(
+      node,
+      (element) => typeof element.type === "function" && element.type.name === "IngredientRow",
+    ).map(({ props }) => props);
+  const order = () => rows(editor()).map(({ draft }) => draft?.original.id);
+  const grip = (index: number) => {
+    const row = findAll(
+      editor(),
+      (element) => typeof element.type === "function" && element.type.name === "IngredientRow",
+    )[index];
+    if (typeof row?.type !== "function") throw new Error("Missing ingredient row");
+    const Row = row.type as (props: Props) => ReactNode;
+    return find(
+      render([], () => Row(row.props)),
+      (element) => element.props.accessibilityRole === "adjustable",
+    )?.props;
+  };
+  return { editor, rows, order, grip, onSave };
+}
+
+it("moves an ingredient with the screen-reader actions and saves that order", () => {
+  const { editor, rows, order, onSave } = reorderEditor(["Tomato", "Tomato", "Onion"]);
+  expect(order()).toEqual(["item-0", "item-1", "item-2"]);
+  rows(editor())[0]?.reorder?.step(1);
+  expect(order()).toEqual(["item-1", "item-0", "item-2"]);
+  rows(editor())[2]?.reorder?.step(-1);
+  expect(order()).toEqual(["item-1", "item-2", "item-0"]);
+  // The last row cannot move further down.
+  rows(editor())[2]?.reorder?.step(1);
+  expect(order()).toEqual(["item-1", "item-2", "item-0"]);
+
+  find(editor(), (element) => element.type === "PrimaryButton")?.props.onPress?.();
+  const saved = onSave.mock.calls[0]?.[0] as Recipe;
+  expect(saved.ingredients.map(({ id, portion }) => [id, portion.amount])).toEqual([
+    ["item-1", 101],
+    ["item-2", 102],
+    ["item-0", 100],
+  ]);
+});
+
+it("maps the adjustable increment and decrement actions to moving down and up", () => {
+  const { order, grip } = reorderEditor(["Tomato", "Tomato", "Onion"]);
+  expect(grip(0)?.accessibilityActions?.map(({ name, label }) => [name, label])).toEqual([
+    ["increment", "Move down"],
+  ]);
+  grip(0)?.onAccessibilityAction?.({ nativeEvent: { actionName: "increment" } });
+  expect(order()).toEqual(["item-1", "item-0", "item-2"]);
+  grip(2)?.onAccessibilityAction?.({ nativeEvent: { actionName: "decrement" } });
+  expect(order()).toEqual(["item-1", "item-2", "item-0"]);
+});
+
+it("wraps ingredient rows below the approved width whatever the ingredient count", () => {
+  const cases = [
+    { width: 390, fontScale: 1, compact: false },
+    { width: 375, fontScale: 1, compact: true },
+    { width: 430, fontScale: 1.2, compact: true },
+  ];
+  try {
+    for (const { width, fontScale, compact } of cases) {
+      hooks.window = { width, fontScale };
+      for (const names of [["Tomato"], ["Tomato", "Onion"]]) {
+        const { editor, rows } = reorderEditor(names);
+        expect(rows(editor()).map((row) => row.compact)).toEqual(names.map(() => compact));
+      }
+    }
+  } finally {
+    hooks.window = { width: 390, fontScale: 1 };
+  }
+});
+
+it("offers no grip for a single ingredient", () => {
+  const { editor, rows } = reorderEditor(["Tomato"]);
+  expect(rows(editor())[0]?.reorder).toBeUndefined();
+});
+
+it("drops a dragged ingredient after edge scrolling even when the finger returns to its start", () => {
+  const { editor, rows, order } = reorderEditor(["Tomato", "Tomato"]);
+  const screen = editor();
+  findAll(screen, (element) => element.type === "Animated.View").forEach((row, index) => {
+    row.props.onLayout?.({ nativeEvent: { layout: { y: index * 60, height: 60 } } });
+  });
+  const scroll = find(screen, (element) => element.type === "ScrollView")?.props;
+  const grip = rows(screen)[0]?.reorder;
+  expect(grip?.start(400)).toBe(true);
+  grip?.move(600);
+  scroll?.onScroll?.({ nativeEvent: { contentOffset: { y: 70 } } });
+  grip?.move(403);
+  grip?.end(403);
+  expect(order()).toEqual(["item-1", "item-0"]);
+});
+
+it("leaves the order alone when a held grip never moves", () => {
+  const { editor, rows, order } = reorderEditor(["Tomato", "Onion"]);
+  const screen = editor();
+  findAll(screen, (element) => element.type === "Animated.View").forEach((row, index) => {
+    row.props.onLayout?.({ nativeEvent: { layout: { y: index * 60, height: 60 } } });
+  });
+  const scroll = find(screen, (element) => element.type === "ScrollView")?.props;
+  const grip = rows(screen)[0]?.reorder;
+  expect(grip?.start(400)).toBe(true);
+  scroll?.onScroll?.({ nativeEvent: { contentOffset: { y: 90 } } });
+  grip?.move(404);
+  grip?.end(404);
+  expect(order()).toEqual(["item-0", "item-1"]);
 });

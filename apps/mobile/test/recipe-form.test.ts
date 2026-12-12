@@ -4,12 +4,18 @@ import { openDiary, openPackagedFoodCache, type SqliteConnection } from "@edo/st
 import { expect, it } from "vitest";
 import { searchCachedPackagedFoods } from "../src/packaged-food-search.ts";
 import {
+  ingredientDragBounds,
+  ingredientDragDisplacement,
+  ingredientDropIndex,
+  ingredientEdgeScroll,
   ingredientUnitChange,
   ingredientUnits,
+  moveRecipeIngredient,
   newRecipeIngredient,
   previewRecipe,
   recipeIngredient,
   recipeIngredientNutrition,
+  trackIngredientPointer,
 } from "../src/recipe-form.ts";
 
 const baseFood = {
@@ -137,6 +143,124 @@ function sqliteConnection(db: DatabaseSync): SqliteConnection {
     all: (sql, ...parameters) => db.prepare(sql).all(...parameters),
   };
 }
+
+it("can drag past uneven endpoint centers and scroll within the actual viewport bounds", () => {
+  const first = { y: 0, height: 96 };
+  const last = { y: 96, height: 54 };
+  const positions = new Map([
+    ["first", first],
+    ["last", last],
+  ]);
+  const items = [newRecipeIngredient("first", baseFood), newRecipeIngredient("last", baseFood)];
+  expect(ingredientDropIndex(items, positions, "first", 54)).toBe(0);
+  expect(
+    ingredientDropIndex(items, positions, "first", ingredientDragBounds(first, first, last).max),
+  ).toBe(1);
+  expect(
+    ingredientDropIndex(items, positions, "last", ingredientDragBounds(last, first, last).min),
+  ).toBe(0);
+
+  const frame = { top: 80, height: 500, offset: 200, contentHeight: 1_000 };
+  expect(ingredientEdgeScroll(frame, 330, 95)).toBe(180);
+  expect(ingredientEdgeScroll(frame, 95, 330)).toBe(200);
+  expect(ingredientEdgeScroll(frame, 330, 565)).toBe(220);
+  expect(ingredientEdgeScroll({ ...frame, offset: 3 }, 330, 95)).toBe(0);
+  expect(ingredientEdgeScroll({ ...frame, offset: 493 }, 330, 565)).toBe(500);
+  expect(ingredientEdgeScroll({ ...frame, height: 0 }, 330, 565)).toBe(200);
+});
+
+it("does not scroll a viewport edge until the drag handle moves beyond touch jitter", () => {
+  const frame = { top: 80, height: 500, offset: 200, contentHeight: 1_000 };
+  expect(ingredientEdgeScroll(frame, 95, 95)).toBe(200);
+  expect(ingredientEdgeScroll(frame, 565, 565)).toBe(200);
+  expect(ingredientEdgeScroll(frame, 95, 91)).toBe(200);
+  expect(ingredientEdgeScroll(frame, 565, 570)).toBe(200);
+  expect(ingredientEdgeScroll(frame, 95, 87)).toBe(180);
+  expect(ingredientEdgeScroll(frame, 565, 573)).toBe(220);
+});
+
+it("keeps scroll distance once a drag has moved, even when the finger returns near its start", () => {
+  const drag = {
+    id: "a",
+    startY: 400,
+    pointerY: 400,
+    startOffset: 0,
+    min: -1_000,
+    max: 1_000,
+    moved: false,
+  };
+  trackIngredientPointer(drag, 404);
+  expect(ingredientDragDisplacement(drag, 0)).toBe(0);
+  trackIngredientPointer(drag, 600);
+  // Edge scrolling carried the list 500 points while the finger moved back up.
+  trackIngredientPointer(drag, 403);
+  expect(drag.moved).toBe(true);
+  expect(ingredientDragDisplacement(drag, 500)).toBe(503);
+  expect(ingredientDragDisplacement({ ...drag, max: 120 }, 500)).toBe(120);
+});
+
+it("scrolls an edge only in the direction the finger moved", () => {
+  const frame = { top: 80, height: 500, offset: 200, contentHeight: 1_000 };
+  // A grip pressed inside the top zone and dragged down stays put until the bottom zone.
+  expect(ingredientEdgeScroll(frame, 90, 110)).toBe(200);
+  expect(ingredientEdgeScroll(frame, 570, 560)).toBe(200);
+  // After a moved drag returns near its start, the edge still follows the finger.
+  expect(ingredientEdgeScroll(frame, 95, 93, true)).toBe(180);
+  expect(ingredientEdgeScroll(frame, 95, 93)).toBe(200);
+});
+
+it("moves duplicate names by ingredient identity and saves order without changing portions", async () => {
+  using db = new DatabaseSync(":memory:");
+  const options = {
+    connection: sqliteConnection(db),
+    async backupBeforeMigration() {
+      throw new Error("The test diary is blank or current");
+    },
+  };
+  const diary = await openDiary(options);
+  const items = [
+    { ...newRecipeIngredient("first", baseFood), amount: "125,5" },
+    newRecipeIngredient("beans", { ...baseFood, name: "Beans" }),
+    { ...newRecipeIngredient("second", baseFood), amount: "50" },
+  ];
+  const layouts = new Map([
+    ["first", { y: 0, height: 52 }],
+    ["beans", { y: 52, height: 96 }],
+    ["second", { y: 148, height: 60 }],
+  ]);
+  const preview = (draft: typeof items) => {
+    const valid = draft.map(recipeIngredient).filter((item) => item !== null);
+    const result = previewRecipe("Bean sauce", valid, 2, undefined);
+    if (!result || valid.length !== draft.length) throw new Error("Expected a valid recipe");
+    return result;
+  };
+  const original = preview(items);
+  diary.saveRecipe({ ...original.draft, id: "recipe" });
+
+  expect(ingredientDropIndex(items, layouts, "first", 12)).toBe(0);
+  expect(ingredientDropIndex(items, layouts, "first", 95)).toBe(1);
+  const target = ingredientDropIndex(items, layouts, "first", 160);
+  expect(target).toBe(2);
+  const moved = moveRecipeIngredient(items, "first", target ?? -1);
+  expect(moved.map(({ original }) => original.id)).toEqual(["beans", "second", "first"]);
+  expect(ingredientDropIndex(moved, layouts, "beans", 65)).toBeNull();
+  expect(moveRecipeIngredient(moved, "unknown", 2)).toBe(moved);
+  expect(moveRecipeIngredient(moved, "beans", -1)).toBe(moved);
+  expect(moveRecipeIngredient(moved, "first", 0)).toEqual(items);
+  expect(diary.listRecipes()[0]?.ingredients).toEqual(original.draft.ingredients);
+
+  const revised = preview(moved);
+  expect(revised.batch.kcal).toBeCloseTo(original.batch.kcal ?? 0);
+  diary.saveRecipe({ ...revised.draft, id: "recipe" });
+  const reopened = await openDiary(options);
+  expect(
+    reopened.listRecipes()[0]?.ingredients.map(({ id, portion }) => [id, portion.amount]),
+  ).toEqual([
+    ["beans", 100],
+    ["second", 50],
+    ["first", 125.5],
+  ]);
+});
 
 it("captures an offline packaged ingredient independently of later cache refresh and eviction", async () => {
   using publicDb = new DatabaseSync(":memory:");
