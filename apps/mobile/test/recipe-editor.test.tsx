@@ -73,6 +73,10 @@ type Props = {
   accessibilityRole?: string;
   accessibilityActions?: { name: string; label: string }[];
   onAccessibilityAction?: (event: { nativeEvent: { actionName: string } }) => void;
+  deleteRevealed?: boolean;
+  label?: string;
+  onTouchStart?: (event: { nativeEvent: TouchPoint }) => void;
+  onTouchEnd?: (event: { nativeEvent: TouchPoint }) => void;
   onLayout?: (event: { nativeEvent: { layout: { y: number; height: number } } }) => void;
   onScroll?: (event: { nativeEvent: { contentOffset: { y: number } } }) => void;
   action?: { onPress: () => void };
@@ -96,6 +100,8 @@ function find(
   if (!isValidElement<Props>(node)) return undefined;
   return matches(node) ? node : find(node.props.children, matches);
 }
+
+type TouchPoint = { pageX: number; pageY: number; identifier: number; touches: unknown[] };
 
 function findAll(
   node: ReactNode,
@@ -266,7 +272,28 @@ function reorderEditor(names: string[]) {
       (element) => element.props.accessibilityRole === "adjustable",
     )?.props;
   };
-  return { editor, rows, order, grip, onSave };
+  const row = (index: number) => {
+    const element = findAll(
+      editor(),
+      (element) => typeof element.type === "function" && element.type.name === "IngredientRow",
+    )[index];
+    if (typeof element?.type !== "function") throw new Error("Missing ingredient row");
+    const Row = element.type as (props: Props) => ReactNode;
+    return render([], () => Row(element.props));
+  };
+  const swipe = (index: number, dx: number, dy = 0) => {
+    const name = find(row(index), (element) => element.props.onTouchStart !== undefined)?.props;
+    name?.onTouchStart?.({ nativeEvent: { pageX: 200, pageY: 100, identifier: 1, touches: [{}] } });
+    name?.onTouchEnd?.({
+      nativeEvent: { pageX: 200 + dx, pageY: 100 + dy, identifier: 1, touches: [] },
+    });
+  };
+  const button = (index: number, label: string) =>
+    find(
+      row(index),
+      (element) => element.props.accessibilityLabel === label || element.props.label === label,
+    )?.props;
+  return { editor, rows, order, grip, row, swipe, button, onSave };
 }
 
 it("moves an ingredient with the screen-reader actions and saves that order", () => {
@@ -353,4 +380,39 @@ it("leaves the order alone when a held grip never moves", () => {
   grip?.move(404);
   grip?.end(404);
   expect(order()).toEqual(["item-0", "item-1"]);
+});
+
+it("reveals Delete on a left swipe, hides it on Cancel and deletes only that ingredient", () => {
+  const { editor, rows, order, swipe, button, onSave } = reorderEditor([
+    "Tomato",
+    "Tomato",
+    "Onion",
+  ]);
+  // The remove button stays available without swiping.
+  expect(button(1, "Remove Tomato")).toBeDefined();
+  swipe(1, -30);
+  expect(rows(editor())[1]?.deleteRevealed).toBe(false);
+  swipe(1, -80, 70);
+  expect(rows(editor())[1]?.deleteRevealed).toBe(false);
+  swipe(1, -80, 10);
+  expect(rows(editor()).map((row) => row.deleteRevealed)).toEqual([false, true, false]);
+  expect(button(1, "Remove Tomato")).toBeUndefined();
+  button(1, "Hide delete for Tomato")?.onPress?.();
+  expect(rows(editor())[1]?.deleteRevealed).toBe(false);
+  expect(order()).toEqual(["item-0", "item-1", "item-2"]);
+
+  swipe(1, -80);
+  swipe(0, -80);
+  // Only one row shows Delete at a time.
+  expect(rows(editor()).map((row) => row.deleteRevealed)).toEqual([true, false, false]);
+  button(0, "Delete Tomato")?.onPress?.();
+  expect(order()).toEqual(["item-1", "item-2"]);
+  expect(rows(editor()).map((row) => row.deleteRevealed)).toEqual([false, false]);
+
+  find(editor(), (element) => element.type === "PrimaryButton")?.props.onPress?.();
+  const saved = onSave.mock.calls[0]?.[0] as Recipe;
+  expect(saved.ingredients.map(({ id, portion }) => [id, portion.amount])).toEqual([
+    ["item-1", 101],
+    ["item-2", 102],
+  ]);
 });

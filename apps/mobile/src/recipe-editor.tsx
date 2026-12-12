@@ -1,9 +1,10 @@
 import { type CatalogDatabase, searchBls } from "@edo/catalog-import/bls-search";
 import { type Food, type Portion, type Recipe, roundNutritionForDisplay } from "@edo/core";
 import type { PackagedFoodCache } from "@edo/storage";
-import { type ComponentRef, useEffect, useRef, useState } from "react";
+import { type ComponentRef, type RefObject, useEffect, useRef, useState } from "react";
 import {
   Animated,
+  type GestureResponderEvent,
   Keyboard,
   Pressable,
   ScrollView,
@@ -22,6 +23,7 @@ import {
   type IngredientDrag,
   type IngredientLayout,
   type IngredientScrollFrame,
+  ingredientDeleteReveal,
   ingredientDragBounds,
   ingredientDragDisplacement,
   ingredientDropIndex,
@@ -63,6 +65,10 @@ const copy = {
     close: "Close ingredient search",
     search: "Search ingredients",
     remove: (name: string) => `Remove ${name}`,
+    deleteIngredient: "Delete",
+    deleteIngredientLabel: (name: string) => `Delete ${name}`,
+    cancelDelete: "Cancel",
+    cancelDeleteLabel: (name: string) => `Hide delete for ${name}`,
     reorder: (name: string) => `Reorder ${name}`,
     position: (position: number, total: number) => `${position} of ${total}`,
     moveUp: "Move up",
@@ -93,6 +99,10 @@ const copy = {
     close: "Zutatensuche schließen",
     search: "Zutaten suchen",
     remove: (name: string) => `${name} entfernen`,
+    deleteIngredient: "Löschen",
+    deleteIngredientLabel: (name: string) => `${name} löschen`,
+    cancelDelete: "Abbrechen",
+    cancelDeleteLabel: (name: string) => `Löschen für ${name} ausblenden`,
     reorder: (name: string) => `${name} verschieben`,
     position: (position: number, total: number) => `${position} von ${total}`,
     moveUp: "Nach oben",
@@ -175,6 +185,8 @@ export function RecipeEditor({
   const [saveFailed, setSaveFailed] = useState(false);
   const [addFailed, setAddFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [deleteRevealed, setDeleteRevealed] = useState<string | null>(null);
+  const swipeVersion = useRef(0);
   const [dragged, setDragged] = useState<string>();
   const [dragOffset] = useState(() => new Animated.Value(0));
   const layouts = useRef(new Map<string, IngredientLayout>());
@@ -347,7 +359,13 @@ export function RecipeEditor({
   }
 
   return (
-    <>
+    <View
+      style={styles.stretch}
+      onTouchStartCapture={({ nativeEvent }) => {
+        // A second contact can target another field in the editor on iOS.
+        if (nativeEvent.touches.length > 1) swipeVersion.current += 1;
+      }}
+    >
       <View style={styles.header}>
         <IconButton label={t.back} glyph="‹" onPress={onBack} />
         <Text accessibilityRole="header" style={styles.title}>
@@ -487,6 +505,14 @@ export function RecipeEditor({
                           }
                         : undefined
                     }
+                    deleteRevealed={deleteRevealed === id}
+                    swipeVersion={swipeVersion}
+                    onDeleteReveal={(revealed) =>
+                      setDeleteRevealed((active) => {
+                        if (revealed) return id;
+                        return active === id ? null : active;
+                      })
+                    }
                     onChange={(changes) =>
                       setIngredients((items) =>
                         items.map((item) =>
@@ -496,6 +522,7 @@ export function RecipeEditor({
                     }
                     onRemove={() => {
                       layouts.current.delete(id);
+                      setDeleteRevealed((active) => (active === id ? null : active));
                       setIngredients((items) => items.filter((item) => item.original.id !== id));
                     }}
                   />
@@ -547,7 +574,7 @@ export function RecipeEditor({
         )}
         <PrimaryButton title={words.save} onPress={submit} disabled={refreshing} />
       </View>
-    </>
+    </View>
   );
 }
 
@@ -597,6 +624,9 @@ function IngredientRow({
   compact,
   textScale,
   reorder,
+  deleteRevealed,
+  swipeVersion,
+  onDeleteReveal,
   onChange,
   onRemove,
 }: {
@@ -607,10 +637,19 @@ function IngredientRow({
   compact: boolean;
   textScale: number;
   reorder?: IngredientReorder;
+  deleteRevealed: boolean;
+  swipeVersion: RefObject<number>;
+  onDeleteReveal: (revealed: boolean) => void;
   onChange: (changes: PortionChanges) => void;
   onRemove: () => void;
 }) {
   const [unitOpen, setUnitOpen] = useState(false);
+  const swipeStart = useRef<{
+    x: number;
+    y: number;
+    version: number;
+    identifier: GestureResponderEvent["nativeEvent"]["identifier"];
+  } | null>(null);
   const { original, unit } = draft;
   const name = original.food.name;
   const t = strings[language];
@@ -671,7 +710,35 @@ function IngredientRow({
               </Text>
             </View>
           )}
-          <View style={styles.stretch}>
+          <View
+            onTouchStart={({ nativeEvent: { pageX, pageY, identifier, touches } }) => {
+              swipeStart.current =
+                touches.length === 1
+                  ? { x: pageX, y: pageY, identifier, version: swipeVersion.current }
+                  : null;
+            }}
+            onTouchCancel={() => {
+              swipeStart.current = null;
+            }}
+            onTouchEnd={({ nativeEvent: { pageX, pageY, identifier, touches } }) => {
+              const origin = swipeStart.current;
+              swipeStart.current = null;
+              if (
+                !origin ||
+                touches.length !== 0 ||
+                origin.identifier !== identifier ||
+                origin.version !== swipeVersion.current
+              )
+                return;
+              const revealed = ingredientDeleteReveal(
+                deleteRevealed,
+                pageX - origin.x,
+                pageY - origin.y,
+              );
+              if (revealed !== deleteRevealed) onDeleteReveal(revealed);
+            }}
+            style={styles.stretch}
+          >
             <Text style={styles.body}>{name}</Text>
             {original.food.id.provider === "open-food-facts" && (
               <Text style={styles.meta}>{t.openFoodFactsCredit}</Text>
@@ -704,7 +771,11 @@ function IngredientRow({
         <Text style={[styles.meta, styles.numbers, local.ingredientCalories]}>
           {nutrientValue(kcal, locale, "kcal")}
         </Text>
-        <IconButton label={words.remove(name)} glyph="×" onPress={onRemove} />
+        {deleteRevealed ? (
+          <View style={local.removePlaceholder} />
+        ) : (
+          <IconButton label={words.remove(name)} glyph="×" onPress={onRemove} />
+        )}
       </View>
       {unitOpen && (
         <View style={local.units}>
@@ -724,6 +795,30 @@ function IngredientRow({
               </Text>
             </Pressable>
           ))}
+        </View>
+      )}
+      {deleteRevealed && (
+        <View style={local.swipeActions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={words.cancelDeleteLabel(name)}
+            onPress={() => onDeleteReveal(false)}
+            style={({ pressed }) => [local.swipeAction, pressed && styles.pressed]}
+          >
+            <Text style={styles.actionText}>{words.cancelDelete}</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={words.deleteIngredientLabel(name)}
+            onPress={onRemove}
+            style={({ pressed }) => [
+              local.swipeAction,
+              local.swipeDelete,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Text style={local.swipeDeleteText}>{words.deleteIngredient}</Text>
+          </Pressable>
         </View>
       )}
     </View>
@@ -930,6 +1025,23 @@ const local = StyleSheet.create({
   macroGroup: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
   macro: { alignItems: "center", gap: 2 },
   ingredients: { backgroundColor: colors.surface, borderRadius: 16 },
+  swipeActions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "flex-end",
+    gap: 8,
+    paddingBottom: 8,
+  },
+  swipeAction: {
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 16,
+    borderRadius: 12,
+  },
+  swipeDelete: { backgroundColor: "#C9433F" },
+  swipeDeleteText: { color: "#FFFFFF", textAlign: "center", fontSize: 13, fontWeight: "700" },
+  removePlaceholder: { width: 44, height: 44 },
   draggedIngredient: { backgroundColor: colors.field, zIndex: 1 },
   ingredient: {
     paddingHorizontal: 8,
