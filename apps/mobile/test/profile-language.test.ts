@@ -41,6 +41,8 @@ type ProfileInput = {
   t: (typeof strings)["en" | "de"];
   locale: string;
   target: null;
+  fiberGoal: null;
+  syncNotice: null;
   languagePreference: LanguagePreference;
   onLanguageChange: (choice: LanguagePreference) => boolean;
   onTargets: () => void;
@@ -78,6 +80,8 @@ function profile(language: "en" | "de", onLanguageChange: (choice: LanguagePrefe
       t: strings[language],
       locale: language === "en" ? "en-GB" : "de-DE",
       target: null,
+      fiberGoal: null,
+      syncNotice: null,
       languagePreference: "system",
       onLanguageChange,
       onTargets: () => {},
