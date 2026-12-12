@@ -19,6 +19,12 @@ SPDX-FileCopyrightText = "2025 Max Rubner-Institut"
 SPDX-License-Identifier = "CC-BY-4.0"
 
 [[annotations]]
+path = "apps/mobile/assets/usda-fallback-pilot.json"
+precedence = "closest"
+SPDX-FileCopyrightText = "Edo contributors (aliases and packaging)"
+SPDX-License-Identifier = "CC0-1.0 AND MPL-2.0"
+
+[[annotations]]
 path = ["apps/mobile/assets/fonts/Inter*.ttf", "apps/mobile/assets/fonts/Inter-*.otf", "apps/mobile/assets/fonts/inter_license.json"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2016 The Inter Project Authors"

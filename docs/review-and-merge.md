@@ -32,7 +32,8 @@ after review.
     overlap. Compare the lists from `git diff --no-renames --name-only <ancestor> <head-sha>` and
     `git diff --no-renames --name-only <ancestor> <base-sha>`.
   - Neither side changes a published wire fixture covered by the
-    [data compatibility standard](data-compatibility.md).
+    [data compatibility standard](data-compatibility.md), a frozen sync release under
+    `packages/contract/frozen` or `packages/contract/history`, or `frozen-paths.json`.
 
   If the head is behind and any condition fails, update the branch and wait for `check` on the
   new head. Recheck before merging if the base or head changes.

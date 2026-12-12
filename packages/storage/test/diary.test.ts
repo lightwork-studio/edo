@@ -108,6 +108,52 @@ const weighIn = {
   kg: 80,
 };
 
+test("reads compact captured totals for inclusive local days", async () => {
+  const { start } = createDatabase();
+  const diary = await start();
+  const serving = (id: string) => createDiaryItem(id, sourceFood, { amount: 100, unit: "ml" });
+  const save = (
+    id: string,
+    localDay: string,
+    items: DiaryMeal["items"],
+    time: Pick<DiaryMeal, "occurredAt" | "utcOffsetMinutes"> = {
+      occurredAt: Date.parse(`${localDay}T12:00:00Z`),
+    },
+  ) => diary.saveMeal({ id, localDay, items, ...time });
+
+  const saved = serving("historical-capture");
+  save("before", "2026-10-29", [serving("earlier-capture")]);
+  save(
+    "first",
+    "2026-10-30",
+    [
+      serving("regular-capture"),
+      { ...saved, nutrients: { ...saved.nutrients, kcal: 123, proteinG: null, fiberG: 16 } },
+    ],
+    { occurredAt: Date.parse("2026-10-29T23:30:00Z"), utcOffsetMinutes: 60 },
+  );
+  save("empty", "2026-11-06", []);
+  const last = serving("latest-capture");
+  const lastNutrients = { ...last.nutrients, fiberG: 0 };
+  save("last", "2026-11-20", [{ ...last, nutrients: lastNutrients }], {
+    occurredAt: Date.parse("2026-11-21T00:30:00Z"),
+    utcOffsetMinutes: -60,
+  });
+  save("after", "2026-11-21", [serving("outside-capture")]);
+
+  expect(diary.listDailyNutrition("2026-10-30", "2026-11-20")).toEqual([
+    {
+      day: "2026-10-30",
+      nutrition: { kcal: 203, proteinG: null, availableCarbohydratesG: 0, fatG: 6, fiberG: null },
+      fiber: { total: 16, unknown: 1 },
+    },
+    { day: "2026-11-20", nutrition: lastNutrients, fiber: { total: 0, unknown: 0 } },
+  ]);
+  expect(diary.listDailyNutrition("2026-11-06", "2026-11-06")).toEqual([]);
+  expect(() => diary.listDailyNutrition("2026-11-20", "2026-10-30")).toThrow(RangeError);
+  expect(diary.getMeal("first")?.items[1]?.nutrients.kcal).toBe(123);
+});
+
 test("counts only current owned custom food captures within the requested days", async () => {
   const { start } = createDatabase();
   const diary = await start();
@@ -1012,12 +1058,15 @@ test("projects saved names and opens only the requested custom foods and recipes
 test("repeats a saved meal with fresh IDs, its new captured offset, and the original portions", async () => {
   const source = createDatabase();
   const diary = await source.start();
+  expect(diary.hasMealTemplates()).toBe(false);
   const template = { id: "saved-meal", name: "Synthetic lunch", items: meal.items };
   const original = meal.items[0];
   if (!original) throw new Error("The test fixture needs a diary item");
   const incomplete: DiaryMeal["items"] = new Array(2);
   expect(() => diary.saveMealTemplate({ ...template, items: incomplete })).toThrow(/record/);
+  expect(diary.hasMealTemplates()).toBe(false);
   diary.saveMealTemplate(template);
+  expect(diary.hasMealTemplates()).toBe(true);
   const saved = diary.listMealTemplates()[0];
   if (!saved) throw new Error("Expected a saved meal template");
   expect(saved).toEqual(template);
@@ -1040,6 +1089,7 @@ test("repeats a saved meal with fresh IDs, its new captured offset, and the orig
     { ...entry, items: [{ ...original, id: "new-item" }] },
   ]);
   expect(reopened.listMealTemplates()).toEqual([template]);
+  expect(reopened.hasMealTemplates()).toBe(true);
 });
 
 test.each(["custom food", "recipe", "template", "favorite"] as const)(

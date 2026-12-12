@@ -19,3 +19,9 @@ coverage/
 *.mobileprovision
 
 /apps/mobile/credentials.json
+
+# Leftovers from the catalog OpenTofu config that moved out of this repository.
+infra/catalog/.terraform/
+infra/catalog/*.tfstate*
+infra/catalog/*.tfplan
+infra/catalog/*.tfvars*

@@ -10,6 +10,7 @@ import {
   decodePullRequest,
   decodePushRequest,
   decodePushResponse,
+  decodeSubmissionResult,
   type JsonObject,
   type JsonValue,
   maxSyncEnvelopeBytes,
@@ -350,6 +351,10 @@ function databaseTextDecoder(db: DatabaseSync): TextDecoder {
   return new TextDecoder(encoding, { fatal: true, ignoreBOM: true });
 }
 
+function maxStoredEnvelopeBytes(decoder: TextDecoder): number {
+  return maxSyncEnvelopeBytes * (decoder.encoding === "utf-8" ? 1 : 2);
+}
+
 function requireStoredText(decoder: TextDecoder, value: unknown, bytes: unknown) {
   if (value === null && bytes === null) return;
   try {
@@ -364,6 +369,64 @@ function requireStoredText(decoder: TextDecoder, value: unknown, bytes: unknown)
     // SQLite text containing invalid bytes can otherwise decode as a different identity.
   }
   throw new InvalidSyncSnapshot("A stored sync value has invalid text");
+}
+
+function isTerminalReceiptOutcome(result: SubmissionResult): boolean {
+  switch (result.status) {
+    case "accepted":
+      return true;
+    case "rejected":
+      return result.code === "invalid-content";
+    case "retryable":
+      return false;
+    case "conflict":
+      return result.reason === "deleted"
+        ? result.current?.state === "deleted"
+        : result.current?.state === "live" ||
+            (result.reason === "stale" && result.current === null);
+  }
+}
+
+function requireReceiptDigest(decoder: TextDecoder, bytes: unknown): void {
+  try {
+    if (bytes instanceof Uint8Array && /^[0-9a-f]{64}$/.test(decoder.decode(bytes))) return;
+  } catch {
+    // Report decoding failures without exposing the stored value.
+  }
+  throw new InvalidSyncSnapshot("A stored sync receipt has an invalid request digest");
+}
+
+function verifySnapshotReceipts(db: DatabaseSync, decoder: TextDecoder): void {
+  const maxStoredBytes = maxStoredEnvelopeBytes(decoder);
+  const digestStoredBytes = decoder.encoding === "utf-8" ? 64 : 128;
+  const receipts = db.prepare(`
+    SELECT
+      CASE WHEN octet_length(digest) = ? THEN CAST(digest AS BLOB) END AS digest_bytes,
+      CASE WHEN octet_length(submission_id) <= ? THEN CAST(submission_id AS BLOB) END AS id_bytes,
+      CASE WHEN octet_length(result) <= ? THEN CAST(result AS BLOB) END AS result_bytes
+    FROM main.sync_receipts`);
+  for (const { digest_bytes, id_bytes, result_bytes } of receipts.iterate(
+    digestStoredBytes,
+    maxStoredBytes,
+    maxStoredBytes,
+  )) {
+    requireReceiptDigest(decoder, digest_bytes);
+    try {
+      if (id_bytes instanceof Uint8Array && result_bytes instanceof Uint8Array) {
+        const id = decoder.decode(id_bytes);
+        const json = decoder.decode(result_bytes);
+        if (Buffer.byteLength(json) <= maxSyncEnvelopeBytes) {
+          const result = decodeSubmissionResult(JSON.parse(json));
+          if (result.submissionId === id && isTerminalReceiptOutcome(result)) {
+            continue;
+          }
+        }
+      }
+    } catch {
+      // Report decode failures without including the saved contents.
+    }
+    throw new InvalidSyncSnapshot("A stored sync receipt has an invalid terminal outcome");
+  }
 }
 
 /** Inspect a standalone copy and report data-free diagnostics. */
@@ -392,6 +455,14 @@ export function assertSyncSnapshotConsistency(db: DatabaseSync): void {
       ) {
         throw new InvalidSyncSnapshot("Unexpected sync snapshot schema");
       }
+      const decoder = databaseTextDecoder(db);
+      // Check the stored length in SQLite before retrieving content as text and bytes.
+      const oversizedRecord = db.prepare(
+        "SELECT 1 FROM main.sync_records WHERE octet_length(content) > ? LIMIT 1",
+      );
+      if (oversizedRecord.get(maxStoredEnvelopeBytes(decoder))) {
+        throw new InvalidSyncSnapshot("A stored record exceeds the pull page limit");
+      }
       if (
         db.prepare("PRAGMA main.integrity_check(1)").get()?.integrity_check !== "ok" ||
         db.prepare("PRAGMA main.foreign_key_check").get()
@@ -399,7 +470,6 @@ export function assertSyncSnapshotConsistency(db: DatabaseSync): void {
         throw new InvalidSyncSnapshot("SQLite integrity verification failed");
       }
 
-      const decoder = databaseTextDecoder(db);
       const accounts = db.prepare(`
         SELECT account.*,
           CAST(account_binding AS BLOB) AS account_bytes,
@@ -419,6 +489,7 @@ export function assertSyncSnapshotConsistency(db: DatabaseSync): void {
           throw new InvalidSyncSnapshot("An account revision is unreachable by pull");
         }
       }
+      verifySnapshotReceipts(db, decoder);
 
       const owner = db.prepare(`
         SELECT 1 AS found FROM main.sync_meal_item_owners
@@ -664,7 +735,7 @@ export function openSyncStore(filename: string, { applyContent }: SyncStoreOptio
       WHERE account_binding = ? AND kind = ? AND record_id = ?
     `);
     const textDecoder = databaseTextDecoder(db);
-    const maxStoredReadBytes = maxSyncEnvelopeBytes * (textDecoder.encoding === "utf-8" ? 1 : 2);
+    const maxStoredReadBytes = maxStoredEnvelopeBytes(textDecoder);
     const currentPrivateRecord = db.prepare(`
       WITH matches AS (
         SELECT record.revision, record.kind, record.record_id, record.content,

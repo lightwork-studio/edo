@@ -17,6 +17,7 @@ export const colors = {
   protein: "#5FD38D",
   carbs: "#E8DD72",
   fat: "#FF7D8A",
+  fibre: "#7FB7F2",
 };
 
 /** Android's oldest supported releases only distinguish normal and bold inside one family. */

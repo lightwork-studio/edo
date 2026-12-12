@@ -5,6 +5,7 @@ import {
   manualNutritionTarget,
 } from "@edo/core";
 import type { NutritionTargetRecord } from "@edo/storage";
+import { validFiberGoal } from "./fiber.ts";
 
 export interface TargetsDraft {
   mode: NutritionTargetRecord["mode"];
@@ -109,4 +110,10 @@ export function previewTarget(draft: TargetsDraft): TargetPreview {
     if (!(error instanceof RangeError)) throw error;
     return { ...preview, target: null, error: "overBudget" };
   }
+}
+
+/** Read the fiber goal field, or null when it is not a usable goal. */
+export function previewFiberGoal(text: string): number | null {
+  const grams = readNumber(text);
+  return validFiberGoal(grams) ? grams : null;
 }

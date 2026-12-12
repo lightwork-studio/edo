@@ -3,7 +3,7 @@ import { type CatalogManifest, compatibleCatalog } from "../../catalog-import/sr
 export const openFoodFactsCatalog = {
   provider: "open-food-facts",
   schemaVersion: 1,
-  importerVersion: "2",
+  importerVersion: "7",
   deltaIndexUrl: "https://static.openfoodfacts.org/data/delta/index.txt",
   sourceUrl: "https://static.openfoodfacts.org/data/openfoodfacts-products.jsonl.gz",
 } as const;

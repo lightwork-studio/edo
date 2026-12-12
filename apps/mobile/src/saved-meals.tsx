@@ -1,7 +1,15 @@
 import type { Portion } from "@edo/core";
 import type { SavedMealTemplate } from "@edo/storage";
-import { useRef, useState } from "react";
-import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Fragment, useRef, useState } from "react";
+import {
+  AccessibilityInfo,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import { showTime } from "./diary-view";
 import { type MealTemplateOption, selectedMealItems } from "./meal-template-form";
 import type { Strings } from "./strings";
@@ -114,16 +122,18 @@ export function SavedMealList({
   t,
   locale,
   templates,
+  showHeading = true,
   onLog,
   onRetry,
 }: {
   t: Strings;
   locale: string;
   templates: readonly SavedMealTemplate[] | null;
+  showHeading?: boolean;
   onLog: (template: SavedMealTemplate) => void;
   onRetry: () => void;
 }) {
-  const [failed, setFailed] = useState(false);
+  const [failedTemplate, setFailedTemplate] = useState<string | null>(null);
   const submitting = useRef(false);
   if (templates?.length === 0) return null;
   const names = new Intl.Collator(locale);
@@ -134,9 +144,11 @@ export function SavedMealList({
     : null;
   return (
     <>
-      <Text accessibilityRole="header" style={styles.title}>
-        {t.savedMeals}
-      </Text>
+      {showHeading && (
+        <Text accessibilityRole="header" style={styles.title}>
+          {t.savedMeals}
+        </Text>
+      )}
       {templates === null && (
         <Notice text={t.savedMealReadError} action={{ label: t.retry, onPress: onRetry }} />
       )}
@@ -145,35 +157,41 @@ export function SavedMealList({
           .map(({ food, portion }) => `${food.name} · ${portionText(portion, locale, t)}`)
           .join(", ");
         return (
-          <Pressable
-            key={template.id}
-            accessibilityRole="button"
-            accessibilityLabel={`${t.logSavedMeal(template.name)}, ${summary}`}
-            onPress={() => {
-              if (submitting.current) return;
-              submitting.current = true;
-              try {
-                onLog(template);
-              } catch {
-                submitting.current = false;
-                setFailed(true);
-              }
-            }}
-            style={({ pressed }) => [styles.card, styles.row, pressed && styles.pressed]}
-          >
-            <View style={styles.stretch}>
-              <Text style={styles.title}>{template.name}</Text>
-              <Text style={styles.meta}>{summary}</Text>
-            </View>
-            <Text style={styles.actionText}>{t.logMealAction}</Text>
-          </Pressable>
+          <Fragment key={template.id}>
+            {failedTemplate === template.id && (
+              <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
+                {t.saveError}
+              </Text>
+            )}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${t.logSavedMeal(template.name)}, ${summary}`}
+              onPress={() => {
+                if (submitting.current) return;
+                submitting.current = true;
+                try {
+                  onLog(template);
+                } catch {
+                  submitting.current = false;
+                  setFailedTemplate(template.id);
+                  if (Platform.OS === "ios") {
+                    AccessibilityInfo.announceForAccessibilityWithOptions(t.saveError, {
+                      queue: true,
+                    });
+                  }
+                }
+              }}
+              style={({ pressed }) => [styles.card, styles.row, pressed && styles.pressed]}
+            >
+              <View style={styles.stretch}>
+                <Text style={styles.title}>{template.name}</Text>
+                <Text style={styles.meta}>{summary}</Text>
+              </View>
+              <Text style={styles.actionText}>{t.logMealAction}</Text>
+            </Pressable>
+          </Fragment>
         );
       })}
-      {failed && (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {t.saveError}
-        </Text>
-      )}
     </>
   );
 }
