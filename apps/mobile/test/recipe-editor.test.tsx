@@ -8,6 +8,7 @@ import { newRecipeIngredient } from "../src/recipe-form";
 import { strings } from "../src/strings";
 
 const hooks = vi.hoisted(() => ({
+  window: { width: 390, fontScale: 1 },
   values: [] as unknown[],
   next: 0,
   effects: [] as (() => unknown)[],
@@ -45,7 +46,7 @@ vi.mock("react-native", () => ({
   Text: "Text",
   TextInput: "TextInput",
   View: "View",
-  useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
+  useWindowDimensions: () => hooks.window,
 }));
 
 vi.mock("@edo/catalog-import/bls-search", () => ({ searchBls: hooks.searchBls }));
@@ -297,6 +298,25 @@ it("maps the adjustable increment and decrement actions to moving down and up", 
   expect(order()).toEqual(["item-1", "item-0", "item-2"]);
   grip(2)?.onAccessibilityAction?.({ nativeEvent: { actionName: "decrement" } });
   expect(order()).toEqual(["item-1", "item-2", "item-0"]);
+});
+
+it("wraps ingredient rows below the approved width whatever the ingredient count", () => {
+  const cases = [
+    { width: 390, fontScale: 1, compact: false },
+    { width: 375, fontScale: 1, compact: true },
+    { width: 430, fontScale: 1.2, compact: true },
+  ];
+  try {
+    for (const { width, fontScale, compact } of cases) {
+      hooks.window = { width, fontScale };
+      for (const names of [["Tomato"], ["Tomato", "Onion"]]) {
+        const { editor, rows } = reorderEditor(names);
+        expect(rows(editor()).map((row) => row.compact)).toEqual(names.map(() => compact));
+      }
+    }
+  } finally {
+    hooks.window = { width: 390, fontScale: 1 };
+  }
 });
 
 it("offers no grip for a single ingredient", () => {

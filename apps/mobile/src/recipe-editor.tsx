@@ -125,6 +125,7 @@ type IngredientReorder = {
 // The approved grip is 28 wide. Slop keeps a 44 point touch target without taking name space.
 const gripWidth = 28;
 const gripSlop = { left: 8, right: 8 };
+const compactIngredientWidth = 390;
 
 export function RecipeEditor({
   language,
@@ -166,8 +167,9 @@ export function RecipeEditor({
   const [ingredients, setIngredients] = useState<IngredientDraft[]>(() =>
     (current?.ingredients ?? []).map((original) => ({ original, unit: original.portion.unit })),
   );
-  // Keep the #188 room for names and amounts once the grip takes its place in each row.
-  const compact = width / textScale < 360 + (ingredients.length > 1 ? gripWidth + 4 : 0);
+  // The grip takes name space, so rows wrap below the approved 390 point width. The cutoff
+  // ignores ingredient count, so adding a second ingredient does not reflow the first.
+  const compact = width / textScale < compactIngredientWidth;
   const [searchOpen, setSearchOpen] = useState(false);
   const [attemptedSave, setAttemptedSave] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
@@ -194,6 +196,13 @@ export function RecipeEditor({
       if (!active) return;
       const frame = scrollFrame.current;
       const next = ingredientEdgeScroll(frame, active.startY, active.pointerY, active.moved);
+      // A row held at its first or last place stays under the finger instead of scrolling away.
+      const displacement = ingredientDragDisplacement(active, frame.offset);
+      if (
+        (next < frame.offset && displacement <= active.min) ||
+        (next > frame.offset && displacement >= active.max)
+      )
+        return;
       if (next !== frame.offset) editorScroll.current?.scrollTo({ y: next, animated: false });
     }, 40);
     return () => clearInterval(timer);
