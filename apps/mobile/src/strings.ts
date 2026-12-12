@@ -271,6 +271,12 @@ export const strings = {
     profileNutrition: "Calories and macros",
     profileData: "Data",
     profileExport: "Export data",
+    profileApp: "App",
+    profileLanguage: "Language",
+    profileSystemLanguage: "System language",
+    profileLanguageExpand: "Expand",
+    profileLanguageCollapse: "Collapse",
+    profileLanguageError: "Couldn’t save the language. Try again.",
     proteinTargetDays: (hits: number, days: number) =>
       `Protein target reached on ${hits} of ${days} days`,
     progressError: "Couldn’t read progress.",
@@ -561,6 +567,12 @@ export const strings = {
     profileNutrition: "Kalorien und Makros",
     profileData: "Daten",
     profileExport: "Daten exportieren",
+    profileApp: "App",
+    profileLanguage: "Sprache",
+    profileSystemLanguage: "Systemsprache",
+    profileLanguageExpand: "Ausklappen",
+    profileLanguageCollapse: "Einklappen",
+    profileLanguageError: "Die Sprache konnte nicht gespeichert werden. Versuche es erneut.",
     proteinTargetDays: (hits: number, days: number) =>
       `Eiweißziel an ${hits} von ${days} Tagen erreicht`,
     progressError: "Der Fortschritt konnte nicht geladen werden.",
@@ -582,15 +594,27 @@ export const strings = {
 
 export type Language = keyof typeof strings;
 export type Strings = (typeof strings)[Language];
+export type LanguagePreference = Language | "system";
+
+export function readLanguagePreference(value: string | null): LanguagePreference {
+  return value === "de" || value === "en" ? value : "system";
+}
+
+// Match an explicit region after the language and optional script, before variants or extensions.
+const regionalLanguageTag = /^(?:en|de)(?:-[a-z]{4})?-(?:[a-z]{2}|[0-9]{3})(?:-|$)/i;
 
 export function appLocale(
   preferences: readonly { languageCode: string | null; languageTag: string }[],
+  choice: LanguagePreference = "system",
 ): { language: Language; locale: string } {
-  const preference = preferences.find(
-    ({ languageCode }) => languageCode === "en" || languageCode === "de",
+  const preference = preferences.find(({ languageCode, languageTag }) =>
+    choice === "system"
+      ? languageCode === "en" || languageCode === "de"
+      : languageCode === choice && regionalLanguageTag.test(languageTag),
   );
+  const language = choice === "system" ? (preference?.languageCode === "de" ? "de" : "en") : choice;
   return {
-    language: preference?.languageCode === "de" ? "de" : "en",
-    locale: preference?.languageTag ?? "en-GB",
+    language,
+    locale: preference?.languageTag ?? (language === "de" ? "de-DE" : "en-GB"),
   };
 }

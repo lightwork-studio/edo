@@ -3,6 +3,11 @@ import { expect, test, vi } from "vitest";
 import { ProfileScreen } from "../src/profile";
 import { strings } from "../src/strings";
 
+vi.mock("react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react")>()),
+  useState: (initial: unknown) => [initial, vi.fn()],
+}));
+
 vi.mock("react-native", () => ({
   Pressable: "Pressable",
   ScrollView: "ScrollView",
@@ -39,6 +44,8 @@ test("offers direct FDDB import only when the file picker is available", () => {
     target: null,
     fiberGoal: null,
     syncNotice: null,
+    languagePreference: "system" as const,
+    onLanguageChange: vi.fn(() => true),
     onTargets: vi.fn(),
     onDiaryFiles: exportData,
   };

@@ -1,18 +1,28 @@
 import type { DailyNutritionTarget } from "@edo/core";
-import type { ReactNode } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import type { Strings } from "./strings";
+import { type ReactNode, useState } from "react";
+import {
+  AccessibilityInfo,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import type { LanguagePreference, Strings } from "./strings";
 import { colors, macros, nutrientValue, styles } from "./ui";
 
 function ProfileRow({
   label,
   value,
+  disclosure,
   icon,
   children,
   onPress,
 }: {
   label: string;
   value?: string;
+  disclosure?: { open: boolean; actionLabel: string; onChange: (open: boolean) => void };
   icon: ReactNode;
   children: ReactNode;
   onPress: () => void;
@@ -22,6 +32,20 @@ function ProfileRow({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityValue={value ? { text: value } : undefined}
+      accessibilityState={disclosure && { expanded: disclosure.open }}
+      accessibilityActions={
+        disclosure && [
+          { name: disclosure.open ? "collapse" : "expand", label: disclosure.actionLabel },
+        ]
+      }
+      onAccessibilityAction={
+        disclosure
+          ? ({ nativeEvent: { actionName } }) => {
+              if (actionName === "expand") disclosure.onChange(true);
+              if (actionName === "collapse") disclosure.onChange(false);
+            }
+          : undefined
+      }
       onPress={onPress}
       style={({ pressed }) => [styles.row, local.row, pressed && styles.pressed]}
     >
@@ -46,6 +70,8 @@ export function ProfileScreen({
   target,
   fiberGoal,
   syncNotice,
+  languagePreference,
+  onLanguageChange,
   onTargets,
   onFddbImport,
   onDiaryFiles,
@@ -55,10 +81,30 @@ export function ProfileScreen({
   target: DailyNutritionTarget | null;
   fiberGoal: number | null;
   syncNotice: ReactNode;
+  languagePreference: LanguagePreference;
+  onLanguageChange: (choice: LanguagePreference) => boolean;
   onTargets: () => void;
   onFddbImport?: () => void;
   onDiaryFiles: () => void;
 }) {
+  const [languageOpen, setLanguageOpen] = useState(false);
+  const [languageFailed, setLanguageFailed] = useState(false);
+  const languageLabels = { system: t.profileSystemLanguage, en: "English", de: "Deutsch" };
+  function setLanguagePicker(open: boolean) {
+    setLanguageFailed(false);
+    setLanguageOpen(open);
+  }
+
+  function chooseLanguage(choice: LanguagePreference) {
+    const saved = onLanguageChange(choice);
+    setLanguageFailed(!saved);
+    if (saved) setLanguageOpen(false);
+    else if (Platform.OS === "ios") {
+      AccessibilityInfo.announceForAccessibilityWithOptions(t.profileLanguageError, {
+        queue: true,
+      });
+    }
+  }
   const energy = target ? nutrientValue(target.kcal, locale, "kcal") : null;
   const amounts = [
     ...(target
@@ -149,6 +195,62 @@ export function ProfileScreen({
         >
           <Text style={styles.body}>{t.profileExport}</Text>
         </ProfileRow>
+        <Text accessibilityRole="header" style={local.section}>
+          {t.profileApp}
+        </Text>
+        <ProfileRow
+          label={t.profileLanguage}
+          value={languageLabels[languagePreference]}
+          disclosure={{
+            open: languageOpen,
+            actionLabel: languageOpen ? t.profileLanguageCollapse : t.profileLanguageExpand,
+            onChange: setLanguagePicker,
+          }}
+          icon={<Text style={local.languageIcon}>A</Text>}
+          onPress={() => setLanguagePicker(!languageOpen)}
+        >
+          <View style={local.languageSummary}>
+            <Text style={styles.body}>{t.profileLanguage}</Text>
+            <Text style={styles.meta}>{languageLabels[languagePreference]}</Text>
+          </View>
+        </ProfileRow>
+        {languageOpen && (
+          <View accessibilityRole="radiogroup" style={styles.card}>
+            {(["system", "en", "de"] as const).map((choice) => (
+              <Pressable
+                key={choice}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: choice === languagePreference }}
+                onPress={() => chooseLanguage(choice)}
+                style={({ pressed }) => [
+                  local.languageOption,
+                  choice === languagePreference && local.selectedLanguage,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={[styles.body, styles.stretch]}>{languageLabels[choice]}</Text>
+                {choice === languagePreference && (
+                  <Text
+                    accessibilityElementsHidden
+                    importantForAccessibility="no"
+                    style={local.selectedMark}
+                  >
+                    ✓
+                  </Text>
+                )}
+              </Pressable>
+            ))}
+            {languageFailed && (
+              <Text
+                accessibilityRole={Platform.OS === "android" ? "alert" : undefined}
+                accessibilityLiveRegion="polite"
+                style={styles.error}
+              >
+                {t.profileLanguageError}
+              </Text>
+            )}
+          </View>
+        )}
       </ScrollView>
     </>
   );
@@ -186,6 +288,24 @@ const local = StyleSheet.create({
     justifyContent: "center",
   },
   fileLine: { width: 5, height: 1, backgroundColor: colors.muted },
+  languageIcon: { color: colors.muted, fontSize: 16, fontWeight: "600" },
+  languageSummary: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 8,
+  },
+  languageOption: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderRadius: 12,
+    padding: 8,
+  },
+  selectedLanguage: { backgroundColor: colors.accentSoft },
+  selectedMark: { color: colors.accent, fontSize: 15 },
   amounts: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6, marginTop: 4 },
   amount: { flexDirection: "row", alignItems: "center", gap: 3 },
   energy: { color: colors.text },

@@ -40,7 +40,7 @@ import {
   searchSavedFoods,
 } from "../src/food-library";
 import { editQuickKcal, isQuickKcalItem, quickKcalFood, quickKcalPortion } from "../src/quick-kcal";
-import { appLocale, strings } from "../src/strings";
+import { appLocale, readLanguagePreference, strings } from "../src/strings";
 import { usdaAfterConfirmedMiss } from "../src/usda-fallback";
 
 test("uses the same goal balance in the expanded and pinned day summaries", () => {
@@ -804,4 +804,39 @@ test("uses the first supported device language and keeps its regional locale", (
     language: "en",
     locale: "en-GB",
   });
+});
+
+test("uses a local language choice and preserves a regional locale when available", () => {
+  const system = [
+    { languageCode: "en", languageTag: "en-US" },
+    { languageCode: "de", languageTag: "de-CH" },
+  ];
+  expect(appLocale(system, readLanguagePreference("de"))).toEqual({
+    language: "de",
+    locale: "de-CH",
+  });
+  expect(appLocale(system.slice(0, 1), "de")).toEqual({ language: "de", locale: "de-DE" });
+  expect(appLocale(system.slice(1), "en")).toEqual({ language: "en", locale: "en-GB" });
+  for (const value of [null, "system", "fr", "DE", ""]) {
+    expect(appLocale(system, readLanguagePreference(value))).toEqual({
+      language: "en",
+      locale: "en-US",
+    });
+  }
+});
+
+test("uses explicit regions ahead of regionless language tags for a manual preference", () => {
+  const device = [
+    { languageCode: "en", languageTag: "en" },
+    { languageCode: "de", languageTag: "de" },
+    { languageCode: "en", languageTag: "en-Latn-AU" },
+    { languageCode: "de", languageTag: "de-CH" },
+    { languageCode: "en", languageTag: "en-US" },
+    { languageCode: "de", languageTag: "de-DE" },
+  ];
+  expect(appLocale(device, "en")).toEqual({ language: "en", locale: "en-Latn-AU" });
+  expect(appLocale(device, "de")).toEqual({ language: "de", locale: "de-CH" });
+  expect(appLocale(device.slice(0, 2), "en")).toEqual({ language: "en", locale: "en-GB" });
+  expect(appLocale(device.slice(0, 2), "de")).toEqual({ language: "de", locale: "de-DE" });
+  expect(appLocale(device, "system")).toEqual({ language: "en", locale: "en" });
 });
