@@ -5,6 +5,7 @@ import { expect, it } from "vitest";
 import { searchCachedPackagedFoods } from "../src/packaged-food-search.ts";
 import {
   ingredientDragBounds,
+  ingredientDragDisplacement,
   ingredientDropIndex,
   ingredientEdgeScroll,
   ingredientUnitChange,
@@ -14,6 +15,7 @@ import {
   previewRecipe,
   recipeIngredient,
   recipeIngredientNutrition,
+  trackIngredientPointer,
 } from "../src/recipe-form.ts";
 
 const baseFood = {
@@ -175,6 +177,36 @@ it("does not scroll a viewport edge until the drag handle moves beyond touch jit
   expect(ingredientEdgeScroll(frame, 565, 570)).toBe(200);
   expect(ingredientEdgeScroll(frame, 95, 87)).toBe(180);
   expect(ingredientEdgeScroll(frame, 565, 573)).toBe(220);
+});
+
+it("keeps scroll distance once a drag has moved, even when the finger returns near its start", () => {
+  const drag = {
+    id: "a",
+    startY: 400,
+    pointerY: 400,
+    startOffset: 0,
+    min: -1_000,
+    max: 1_000,
+    moved: false,
+  };
+  trackIngredientPointer(drag, 404);
+  expect(ingredientDragDisplacement(drag, 0)).toBe(0);
+  trackIngredientPointer(drag, 600);
+  // Edge scrolling carried the list 500 points while the finger moved back up.
+  trackIngredientPointer(drag, 403);
+  expect(drag.moved).toBe(true);
+  expect(ingredientDragDisplacement(drag, 500)).toBe(503);
+  expect(ingredientDragDisplacement({ ...drag, max: 120 }, 500)).toBe(120);
+});
+
+it("scrolls an edge only in the direction the finger moved", () => {
+  const frame = { top: 80, height: 500, offset: 200, contentHeight: 1_000 };
+  // A grip pressed inside the top zone and dragged down stays put until the bottom zone.
+  expect(ingredientEdgeScroll(frame, 90, 110)).toBe(200);
+  expect(ingredientEdgeScroll(frame, 570, 560)).toBe(200);
+  // After a moved drag returns near its start, the edge still follows the finger.
+  expect(ingredientEdgeScroll(frame, 95, 93, true)).toBe(180);
+  expect(ingredientEdgeScroll(frame, 95, 93)).toBe(200);
 });
 
 it("moves duplicate names by ingredient identity and saves order without changing portions", async () => {

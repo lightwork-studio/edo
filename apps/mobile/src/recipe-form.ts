@@ -43,15 +43,44 @@ export function ingredientDragHasMoved(startY: number, pointerY: number): boolea
   return Math.abs(pointerY - startY) >= 8;
 }
 
+export type IngredientDrag = {
+  id: string;
+  startY: number;
+  pointerY: number;
+  startOffset: number;
+  min: number;
+  max: number;
+  /** Set once the finger passes touch jitter. Scrolling cannot undo it. */
+  moved: boolean;
+};
+
+export function trackIngredientPointer(drag: IngredientDrag, pointerY: number) {
+  drag.pointerY = pointerY;
+  if (!drag.moved) drag.moved = ingredientDragHasMoved(drag.startY, pointerY);
+}
+
+export function ingredientDragDisplacement(drag: IngredientDrag, offset: number): number {
+  if (!drag.moved) return 0;
+  const distance = drag.pointerY - drag.startY + offset - drag.startOffset;
+  return Math.max(drag.min, Math.min(drag.max, distance));
+}
+
 export function ingredientEdgeScroll(
   frame: IngredientScrollFrame,
   startY: number,
   pointerY: number,
+  moved = ingredientDragHasMoved(startY, pointerY),
 ): number {
-  if (frame.height <= 0 || !ingredientDragHasMoved(startY, pointerY)) return frame.offset;
+  if (frame.height <= 0 || !moved) return frame.offset;
   const edge = Math.min(52, frame.height / 4);
   const position = pointerY - frame.top;
-  const direction = position < edge ? -1 : position > frame.height - edge ? 1 : 0;
+  // Scroll only toward where the finger has moved, so a drag from an edge zone runs with it.
+  const direction =
+    position < edge && pointerY < startY
+      ? -1
+      : position > frame.height - edge && pointerY > startY
+        ? 1
+        : 0;
   if (direction === 0) return frame.offset;
   const next = frame.offset + direction * 20;
   return Math.max(0, Math.min(next, Math.max(0, frame.contentHeight - frame.height)));

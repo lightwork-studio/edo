@@ -19,10 +19,11 @@ import { readAmount } from "./diary-view";
 import { searchCachedPackagedFoods } from "./packaged-food-search";
 import {
   type IngredientDraft,
+  type IngredientDrag,
   type IngredientLayout,
   type IngredientScrollFrame,
   ingredientDragBounds,
-  ingredientDragHasMoved,
+  ingredientDragDisplacement,
   ingredientDropIndex,
   ingredientEdgeScroll,
   ingredientUnitChange,
@@ -32,6 +33,7 @@ import {
   previewRecipe,
   recipeIngredient,
   recipeIngredientNutrition,
+  trackIngredientPointer,
 } from "./recipe-form";
 import { type Language, strings } from "./strings";
 import {
@@ -120,20 +122,9 @@ type IngredientReorder = {
   step: (direction: -1 | 1) => void;
 };
 
-type IngredientDrag = {
-  id: string;
-  startY: number;
-  pointerY: number;
-  startOffset: number;
-  min: number;
-  max: number;
-};
-
-function dragDisplacement(drag: IngredientDrag, frame: IngredientScrollFrame) {
-  if (!ingredientDragHasMoved(drag.startY, drag.pointerY)) return 0;
-  const distance = drag.pointerY - drag.startY + frame.offset - drag.startOffset;
-  return Math.max(drag.min, Math.min(drag.max, distance));
-}
+// The approved grip is 28 wide. Slop keeps a 44 point touch target without taking name space.
+const gripWidth = 28;
+const gripSlop = { left: 8, right: 8 };
 
 export function RecipeEditor({
   language,
@@ -169,13 +160,14 @@ export function RecipeEditor({
   const words = copy[language];
   const { width, fontScale } = useWindowDimensions();
   const textScale = Math.max(1, fontScale);
-  const compact = width / textScale < 360;
   const [name, setName] = useState(current?.name ?? "");
   const [servingsText, setServingsText] = useState<string>();
   const [weightText, setWeightText] = useState<string>();
   const [ingredients, setIngredients] = useState<IngredientDraft[]>(() =>
     (current?.ingredients ?? []).map((original) => ({ original, unit: original.portion.unit })),
   );
+  // Keep the #188 room for names and amounts once the grip takes its place in each row.
+  const compact = width / textScale < 360 + (ingredients.length > 1 ? gripWidth + 4 : 0);
   const [searchOpen, setSearchOpen] = useState(false);
   const [attemptedSave, setAttemptedSave] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
@@ -201,7 +193,7 @@ export function RecipeEditor({
       const active = drag.current;
       if (!active) return;
       const frame = scrollFrame.current;
-      const next = ingredientEdgeScroll(frame, active.startY, active.pointerY);
+      const next = ingredientEdgeScroll(frame, active.startY, active.pointerY, active.moved);
       if (next !== frame.offset) editorScroll.current?.scrollTo({ y: next, animated: false });
     }, 40);
     return () => clearInterval(timer);
@@ -311,6 +303,7 @@ export function RecipeEditor({
       startY: pageY,
       pointerY: pageY,
       startOffset: scrollFrame.current.offset,
+      moved: false,
       ...ingredientDragBounds(row, start, end),
     };
     setDragged(id);
@@ -320,8 +313,8 @@ export function RecipeEditor({
   function moveDrag(id: string, pageY: number) {
     const active = drag.current;
     if (active?.id === id && Number.isFinite(pageY)) {
-      active.pointerY = pageY;
-      dragOffset.setValue(dragDisplacement(active, scrollFrame.current));
+      trackIngredientPointer(active, pageY);
+      dragOffset.setValue(ingredientDragDisplacement(active, scrollFrame.current.offset));
     }
   }
 
@@ -331,13 +324,10 @@ export function RecipeEditor({
     drag.current = null;
     dragOffset.setValue(0);
     setDragged(undefined);
-    if (
-      pageY !== undefined &&
-      Number.isFinite(pageY) &&
-      ingredientDragHasMoved(active.startY, pageY)
-    ) {
-      active.pointerY = pageY;
-      const distance = dragDisplacement(active, scrollFrame.current);
+    if (pageY === undefined || !Number.isFinite(pageY)) return;
+    trackIngredientPointer(active, pageY);
+    if (active.moved) {
+      const distance = ingredientDragDisplacement(active, scrollFrame.current.offset);
       const target = ingredientDropIndex(ingredients, layouts.current, id, distance);
       if (target !== null) {
         setIngredients((items) =>
@@ -368,7 +358,9 @@ export function RecipeEditor({
         onScroll={({ nativeEvent: { contentOffset } }) => {
           scrollFrame.current.offset = contentOffset.y;
           if (drag.current) {
-            dragOffset.setValue(dragDisplacement(drag.current, scrollFrame.current));
+            dragOffset.setValue(
+              ingredientDragDisplacement(drag.current, scrollFrame.current.offset),
+            );
           }
         }}
         onContentSizeChange={(_width, height) => {
@@ -446,6 +438,8 @@ export function RecipeEditor({
               return (
                 <Animated.View
                   key={id}
+                  // Keep the native wrapper stable when drag styles appear under a held grip.
+                  collapsable={false}
                   onLayout={({ nativeEvent: { layout } }) => {
                     layouts.current.set(id, { y: layout.y, height: layout.height });
                   }}
@@ -655,6 +649,7 @@ function IngredientRow({
               onResponderRelease={({ nativeEvent: { pageY } }) => reorder.end(pageY)}
               onResponderTerminationRequest={() => false}
               onResponderTerminate={() => reorder.end()}
+              hitSlop={gripSlop}
               style={local.ingredientHandle}
             >
               <Text
@@ -937,7 +932,12 @@ const local = StyleSheet.create({
   ingredientNameWide: { flexBasis: "100%" },
   ingredientCalories: { flexShrink: 1 },
   ingredientIdentity: { minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4 },
-  ingredientHandle: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
+  ingredientHandle: {
+    width: gripWidth,
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   grip: { color: colors.muted, fontSize: 17 },
   amount: {
     minHeight: 44,
