@@ -65,6 +65,11 @@ export interface CatalogBuilder {
   validate(artifactPath: string, counts: CatalogManifest["counts"]): Promise<void>;
 }
 
+export interface CatalogPublication {
+  readonly manifest: CatalogManifest;
+  readonly activatedAt: string;
+}
+
 async function fileDigest(path: string): Promise<CatalogManifest["artifact"]> {
   const hash = createHash("sha256");
   let bytes = 0;
@@ -194,6 +199,7 @@ async function activateManifest(
 
   const activation = join(stage, "active.json");
   await writeFile(activation, manifestText, { flush: true });
+  const activatedAt = (await stat(activation)).mtime.toISOString();
   if (process.platform !== "win32") {
     // Order immutable files and their directory entries before publishing the pointer.
     await Promise.all([syncFile(artifacts), syncFile(releases)]);
@@ -207,6 +213,7 @@ async function activateManifest(
   } catch {
     // The pointer rename already committed. It proves the new release until a receipt is written.
   }
+  return activatedAt;
 }
 
 /** Restore an activated release after rechecking its file and provider compatibility. */
@@ -314,7 +321,7 @@ export async function recordCatalogSourceLastModified(
   provider: CatalogManifest["provider"],
   expected: CatalogActivationFile,
   lastModified: string,
-): Promise<CatalogManifest> {
+): Promise<CatalogPublication> {
   if (!isCatalogProvider(provider)) throw new Error("Unknown catalog provider");
   const providerRoot = join(root, provider);
   await requireCatalogDirectory(providerRoot);
@@ -345,8 +352,8 @@ export async function recordCatalogSourceLastModified(
   const next = { ...manifest, source: { ...manifest.source, lastModified } };
   const stage = await mkdtemp(join(providerRoot, ".stage-"));
   try {
-    await activateManifest(providerRoot, stage, next);
-    return next;
+    const activatedAt = await activateManifest(providerRoot, stage, next);
+    return { manifest: next, activatedAt };
   } finally {
     await rm(stage, { recursive: true, force: true }).catch(() => undefined);
   }
@@ -370,11 +377,18 @@ async function matchesCatalogActivation(
   );
 }
 
-/** Serialize writers per provider. Independent providers use separate activation pointers. */
 export async function publishCatalog(
   input: CatalogImportInput | PreparedCatalogImportInput,
   builder: CatalogBuilder,
 ): Promise<CatalogManifest> {
+  return (await publishCatalogWithActivation(input, builder)).manifest;
+}
+
+/** Serialize writers per provider. Independent providers use separate activation pointers. */
+export async function publishCatalogWithActivation(
+  input: CatalogImportInput | PreparedCatalogImportInput,
+  builder: CatalogBuilder,
+): Promise<CatalogPublication> {
   if (!isCatalogProvider(input.provider)) throw new Error("Unknown catalog provider");
 
   const root = join(input.root, input.provider);
@@ -457,8 +471,8 @@ export async function publishCatalog(
 
     await syncFile(stagedDatabase);
     await installImmutable(stagedDatabase, join(artifacts, `${artifact.sha256}.sqlite`), artifact);
-    await activateManifest(root, stage, manifest);
-    return manifest;
+    const activatedAt = await activateManifest(root, stage, manifest);
+    return { manifest, activatedAt };
   } finally {
     // Cleanup must preserve the import result and must not mask the underlying failure.
     if (managed) await rm(managedSource, { force: true }).catch(() => undefined);

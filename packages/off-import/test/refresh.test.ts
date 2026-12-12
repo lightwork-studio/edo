@@ -15,7 +15,7 @@ import {
 } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { gzipSync } from "node:zlib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -30,7 +30,14 @@ import { checkOpenFoodFactsHealth, refreshOpenFoodFactsCatalog } from "../src/re
 
 vi.mock("node:fs/promises", async (original) => {
   const fs = await original<typeof import("node:fs/promises")>();
-  return { ...fs, lstat: vi.fn(fs.lstat), open: vi.fn(fs.open) };
+  return {
+    ...fs,
+    lstat: vi.fn(fs.lstat),
+    open: vi.fn(fs.open),
+    rename: vi.fn(fs.rename),
+    stat: vi.fn(fs.stat),
+    writeFile: vi.fn(fs.writeFile),
+  };
 });
 
 const product = {
@@ -224,6 +231,69 @@ it("uses the existing activation timestamp rounding for health and unchanged che
   });
   expect(requests).toEqual([{ method: "HEAD", condition: undefined }]);
 });
+
+it.each(["new export", "source timestamp"] as const)(
+  "reports its own activation time after a restore follows the %s publication",
+  async (kind) => {
+    await refreshOpenFoodFactsCatalog(directory, fetchExport);
+    const prior = await readFile(activePath);
+    const priorDigest = createHash("sha256").update(prior).digest("hex");
+    etag = '"second"';
+    source = compressed({ ...product, product_name_de: "Second release" });
+    if (kind === "source timestamp") lastModified = "";
+    await refreshOpenFoodFactsCatalog(directory, fetchExport);
+
+    lastModified = modified;
+    if (kind === "new export") {
+      etag = '"third"';
+      source = compressed({ ...product, product_name_de: "Third release" });
+    }
+    const publicationTime = new Date("2026-11-28T12:30:00.123Z");
+    const restoreTime = new Date("2026-11-28T12:30:00.456Z");
+    let published = false;
+    let restored = false;
+    const real = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    const restore = async () => {
+      restored = true;
+      await restoreOpenFoodFactsRelease(directory, priorDigest);
+    };
+    vi.mocked(writeFile).mockImplementation(async (...args) => {
+      await real.writeFile(...args);
+      const [filename] = args;
+      if (
+        typeof filename === "string" &&
+        filename !== activePath &&
+        basename(filename) === "active.json"
+      ) {
+        const time = restored ? restoreTime : publicationTime;
+        await real.utimes(filename, time, time);
+      }
+    });
+    vi.mocked(rename).mockImplementation(async (from, to) => {
+      await real.rename(from, to);
+      if (to === activePath && !restored) published = true;
+    });
+    vi.mocked(stat).mockImplementation(async (...args) => {
+      if (args[0] === activePath && published && !restored) await restore();
+      return real.stat(...args);
+    });
+
+    try {
+      const result = await refreshOpenFoodFactsCatalog(directory, fetchExport);
+      if (!restored) await restore();
+      expect(published).toBe(true);
+      expect(await readFile(activePath)).toEqual(prior);
+      expect((await real.stat(activePath)).mtime.toISOString()).toBe(restoreTime.toISOString());
+      expect(result.status).toBe("published");
+      expect(result.manifest).not.toEqual(JSON.parse(prior.toString("utf8")));
+      expect(result.activatedAt).toBe(publicationTime.toISOString());
+    } finally {
+      vi.mocked(rename).mockImplementation(real.rename);
+      vi.mocked(stat).mockImplementation(real.stat);
+      vi.mocked(writeFile).mockImplementation(real.writeFile);
+    }
+  },
+);
 
 it("records a newly available source timestamp without downloading an unchanged export", async () => {
   lastModified = "";

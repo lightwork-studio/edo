@@ -318,7 +318,7 @@ export async function refreshOpenFoodFactsCatalog(
       previous.manifest.importerVersion === importerVersion
     ) {
       if (upstream.lastModified && (previousTime === null || previousIsFuture)) {
-        const manifest = await recordCatalogSourceLastModified(
+        const publication = await recordCatalogSourceLastModified(
           root,
           provider,
           previous,
@@ -327,8 +327,7 @@ export async function refreshOpenFoodFactsCatalog(
         return {
           status: "published",
           checkedAt,
-          activatedAt: (await stat(join(providerRoot, "active.json"))).mtime.toISOString(),
-          manifest,
+          ...publication,
         };
       }
       if (!previousIsFuture) {
@@ -342,7 +341,7 @@ export async function refreshOpenFoodFactsCatalog(
       }
     }
 
-    const manifest = await publishOpenFoodFactsRelease({
+    const publication = await publishOpenFoodFactsRelease({
       root,
       release: upstream.release,
       lastModified: upstream.lastModified,
@@ -356,8 +355,7 @@ export async function refreshOpenFoodFactsCatalog(
     return {
       status: "published",
       checkedAt,
-      activatedAt: (await stat(join(providerRoot, "active.json"))).mtime.toISOString(),
-      manifest,
+      ...publication,
     };
   });
 }

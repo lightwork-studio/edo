@@ -12,5 +12,5 @@ export {
 } from "./publish.ts";
 
 export function publishOpenFoodFactsCatalog(input: OpenFoodFactsImport): Promise<CatalogManifest> {
-  return runCatalogJob(input.root, () => publishOpenFoodFactsRelease(input));
+  return runCatalogJob(input.root, async () => (await publishOpenFoodFactsRelease(input)).manifest);
 }
