@@ -1,3 +1,4 @@
+import { favoriteRecordId } from "@edo/contract";
 import {
   type DiaryItem,
   type DiaryMeal,
@@ -40,6 +41,7 @@ export interface MyFoodsStore {
   listRecipes(ids?: readonly string[]): Recipe[];
   listRecipeNames(): SavedFoodName[];
   saveMealTemplate(template: SavedMealTemplate): void;
+  hasMealTemplates(): boolean;
   listMealTemplates(): SavedMealTemplate[];
   setFavorite(id: FoodId, enabled: boolean): void;
   listFavorites(): FoodId[];
@@ -116,6 +118,29 @@ export function readFavoriteId(value: unknown): FoodId {
   const id = readFoodId(value);
   diaryId(id.sourceId, "favorite source ID");
   return id;
+}
+
+export function readFavoriteSnapshot(value: unknown, key: string) {
+  const body = record(value);
+  const id = readFavoriteId(body);
+  if (favoriteRecordId(id.provider, id.sourceId) !== key) {
+    throw new TypeError("Favorite ID does not match its saved record");
+  }
+  if (!Object.hasOwn(body, "food")) return { id, details: "missing" } as const;
+  try {
+    const food = readFood(body.food);
+    if (
+      id.provider === "open-food-facts" &&
+      food.id.provider === id.provider &&
+      food.id.sourceId === id.sourceId &&
+      food.release !== null
+    ) {
+      return { id, details: "captured", name: food.name } as const;
+    }
+  } catch {
+    // Keep confirmed membership when optional captured details are unreadable.
+  }
+  return { id, details: "unavailable" } as const;
 }
 
 function readCollection<T>(
@@ -262,6 +287,10 @@ export function myFoods(db: DiarySqliteConnection): MyFoodsStore {
       const template = readTemplate(value);
       saveRecord(db, "diary_meal_templates", template.id, template);
     },
+    hasMealTemplates: () =>
+      inCurrentDiary(db, "BEGIN", () =>
+        Boolean(db.get("SELECT 1 AS present FROM diary_meal_templates LIMIT 1")),
+      ),
     listMealTemplates: () => inCurrentDiary(db, "BEGIN", () => templates(db)),
     setFavorite(value, enabled) {
       const { provider, sourceId } = readFavoriteId(value);

@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import { publishCatalog } from "@edo/catalog-import";
+import * as catalogImport from "@edo/catalog-import";
 import { strToU8, zipSync } from "fflate";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   blsAttribution,
   blsWorkbookEntry,
@@ -360,6 +360,27 @@ describe("BLS SQLite seed", () => {
     await expect(builder.validate(output, result)).rejects.toThrow();
   });
 
+  it("passes the preparation rules version from the BLS entry point into publication", async () => {
+    const source = await fixture(
+      "release.zip",
+      zipSync({ [blsWorkbookEntry]: workbook([headers, cooked]) }),
+    );
+    const root = join(dirname(source), "catalog");
+    const stopBeforeImport = new Error("Test stops before importing the pinned archive");
+    const publish = vi
+      .spyOn(catalogImport, "publishCatalog")
+      .mockRejectedValueOnce(stopBeforeImport);
+    try {
+      await expect(publishBlsCatalog(source, root)).rejects.toBe(stopBeforeImport);
+      expect(publish).toHaveBeenCalledWith(
+        expect.objectContaining({ provider: "bls", schemaVersion: 1, importerVersion: "2" }),
+        expect.anything(),
+      );
+    } finally {
+      publish.mockRestore();
+    }
+  });
+
   it("publishes the staged seed and preserves it if a release fails the pinned checksum", async () => {
     const source = await fixture(
       "release.zip",
@@ -367,7 +388,7 @@ describe("BLS SQLite seed", () => {
     );
     const root = join(dirname(source), "catalog");
     const release = "4.0-synthetic";
-    const manifest = await publishCatalog(
+    const manifest = await catalogImport.publishCatalog(
       {
         root,
         inputPath: source,

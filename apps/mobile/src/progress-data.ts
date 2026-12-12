@@ -1,10 +1,11 @@
 import {
   type DailyNutritionTarget,
   type Nutrients,
+  roundEnergyKcal,
   sevenDayWeightAverage,
   type WeighIn,
 } from "@edo/core";
-import type { DiaryProgressStore, DiaryStore } from "@edo/storage";
+import type { DiaryProgressStore, DiaryStore, NutritionTargetRecord } from "@edo/storage";
 import {
   addDays,
   calendarDate,
@@ -13,8 +14,17 @@ import {
   localDay,
   totalNutrition,
 } from "./diary-view.ts";
+import { type FiberIntake, fiberIntake } from "./fiber.ts";
 
 export type ProgressRange = 7 | 30 | 90;
+
+export const macroWindowDays = 28;
+
+interface NutritionDay {
+  readonly nutrition: Nutrients | null;
+  readonly fiber: FiberIntake | null;
+  readonly target: NutritionTargetRecord | null;
+}
 
 export interface WeightPoint {
   readonly day: string;
@@ -111,9 +121,16 @@ function measuredMean(values: readonly (number | null)[]): number | null {
   return mean;
 }
 
+/** Average the reported fiber per day. Any missing value makes the average a lower bound. */
+function averageFiber(days: readonly (FiberIntake | null)[]): FiberIntake | null {
+  const grams = measuredMean(days.map((day) => day?.grams ?? null));
+  if (grams === null) return null;
+  return { grams, unknown: days.reduce((count, day) => count + (day?.unknown ?? 0), 0) };
+}
+
 export function progressSummary(
   diary: Pick<DiaryStore, "listMeals"> &
-    Pick<DiaryProgressStore, "listWeighIns" | "nutritionTargetAt">,
+    Pick<DiaryProgressStore, "listWeighIns" | "nutritionTargetAt" | "listDailyNutrition">,
   today: string,
   range: ProgressRange,
 ) {
@@ -122,19 +139,47 @@ export function progressSummary(
     const day = addDays(today, index - 6);
     const meals = diary.listMeals(day);
     const hasMeals = meals.some((meal) => meal.items.length > 0);
-    return {
-      day,
-      nutrition: hasMeals ? totalNutrition(meals) : null,
-      hasMeals,
-      target: diary.nutritionTargetAt(day),
-    };
+    const nutrition = hasMeals ? totalNutrition(meals) : null;
+    const fiber = hasMeals
+      ? fiberIntake(meals.flatMap((meal) => meal.items.map((item) => item.nutrients)))
+      : null;
+    const target = diary.nutritionTargetAt(day);
+    const kcal = nutrition?.kcal ?? null;
+    const targetKcal = target?.target.kcal ?? null;
+    const overTargetKcal =
+      day !== today && kcal !== null && targetKcal !== null
+        ? Math.max(0, roundEnergyKcal(kcal) - roundEnergyKcal(targetKcal))
+        : null;
+    return { day, nutrition, fiber, hasMeals, target, overTargetKcal };
   });
   const completed = days.filter((entry) => entry.day !== today && entry.hasMeals);
-  const mean = (key: keyof Nutrients) =>
-    measuredMean(completed.map((entry) => entry.nutrition?.[key] ?? null));
-  const meanTarget = (key: keyof DailyNutritionTarget) =>
-    measuredMean(completed.map((entry) => entry.target?.target[key] ?? null));
-  const proteinChecks = completed.flatMap(({ nutrition, target }) => {
+  const calorieChecks = completed.flatMap(({ overTargetKcal }) =>
+    overTargetKcal === null ? [] : [overTargetKcal > 0],
+  );
+  const oldestMacroDay = addDays(today, -macroWindowDays);
+  const macroStart = oldestMacroDay < "0000-01-01" ? "0000-01-01" : oldestMacroDay;
+  const lastOlderDay = addDays(today, -days.length);
+  let macroDays: NutritionDay[] | null;
+  try {
+    const earlier =
+      lastOlderDay < macroStart ? [] : diary.listDailyNutrition(macroStart, lastOlderDay);
+    macroDays = [
+      ...earlier.map(({ day, nutrition, fiber }) => ({
+        nutrition,
+        fiber: fiber === null ? null : { grams: fiber.total, unknown: fiber.unknown },
+        target: diary.nutritionTargetAt(day),
+      })),
+      ...completed,
+    ];
+  } catch {
+    macroDays = null;
+  }
+  const macroSamples = macroDays ?? [];
+  const mean = (entries: readonly NutritionDay[], key: keyof Nutrients) =>
+    measuredMean(entries.map((entry) => entry.nutrition?.[key] ?? null));
+  const meanTarget = (entries: readonly NutritionDay[], key: keyof DailyNutritionTarget) =>
+    measuredMean(entries.map((entry) => entry.target?.target[key] ?? null));
+  const proteinChecks = macroSamples.flatMap(({ nutrition, target }) => {
     const grams = nutrition?.proteinG;
     return grams != null && target ? [grams >= target.target.proteinG] : [];
   });
@@ -143,18 +188,21 @@ export function progressSummary(
     points: weightPoints(today, range, weights),
     latestWeight: latestWeightReadings(weights)[0] ?? null,
     completedDays: completed.length,
-    averageCalories: mean("kcal"),
+    calorieOverTargetDays: calorieChecks.length ? calorieChecks.filter(Boolean).length : null,
+    averageCalories: mean(completed, "kcal"),
+    macroHistoryUnavailable: macroDays === null,
     averageMacros: {
-      proteinG: mean("proteinG"),
-      availableCarbohydratesG: mean("availableCarbohydratesG"),
-      fatG: mean("fatG"),
+      proteinG: mean(macroSamples, "proteinG"),
+      availableCarbohydratesG: mean(macroSamples, "availableCarbohydratesG"),
+      fatG: mean(macroSamples, "fatG"),
     },
     averageTargets: {
-      kcal: meanTarget("kcal"),
-      proteinG: meanTarget("proteinG"),
-      availableCarbohydratesG: meanTarget("availableCarbohydratesG"),
-      fatG: meanTarget("fatG"),
+      kcal: meanTarget(completed, "kcal"),
+      proteinG: meanTarget(macroSamples, "proteinG"),
+      availableCarbohydratesG: meanTarget(macroSamples, "availableCarbohydratesG"),
+      fatG: meanTarget(macroSamples, "fatG"),
     },
+    averageFiber: averageFiber(macroSamples.map((entry) => entry.fiber)),
     proteinTargetDays: proteinChecks.length,
     proteinHits: proteinChecks.filter(Boolean).length,
   };

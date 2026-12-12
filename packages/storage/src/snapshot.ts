@@ -120,6 +120,10 @@ function readNutrients(input: unknown): Nutrients {
   };
 }
 
+export function decodeCapturedNutrients(json: unknown): Nutrients {
+  return readNutrients(JSON.parse(diaryText(json, "captured nutrients")));
+}
+
 function readFoodNutrition(input: unknown): FoodNutrition {
   const { basis, nutrients, portionSize, gramsPerMilliliter } = object(input, "food nutrition");
   if (basis !== "per-100-g" && basis !== "per-100-ml" && basis !== "per-portion") {

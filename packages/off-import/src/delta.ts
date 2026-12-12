@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { pipeline } from "node:stream/promises";
 import { type CatalogManifest, publishCatalog } from "@edo/catalog-import";
 import { copyVerifiedCatalog, readCatalogManifestFile } from "./catalog-snapshot.ts";
-import { readOpenFoodFactsProduct } from "./format.ts";
+import { localizedProductName, normalizeLookupCode, readOpenFoodFactsProduct } from "./format.ts";
 import {
   compatibleOpenFoodFactsManifest,
   insertOpenFoodFactsProduct,
@@ -151,14 +151,16 @@ function parseRecord(line: string, window: Window) {
   const id = typeof row._id === "string" && row._id.trim() ? row._id.trim() : row.code;
   const modified = row.last_modified_t;
   if (
-    typeof id !== "string" ||
-    !id.trim() ||
-    !isCatalogText(id) ||
     typeof modified !== "number" ||
     !Number.isSafeInteger(modified) ||
     modified <= window.start ||
     modified > window.end
   ) {
+    throw new Error("Invalid Open Food Facts delta product ID or timestamp");
+  }
+  // An upstream row with two explicitly empty keys cannot identify any catalog product.
+  if (row._id === "" && row.code === "" && row.deleted == null) return null;
+  if (typeof id !== "string" || !id.trim() || !isCatalogText(id)) {
     throw new Error("Invalid Open Food Facts delta product ID or timestamp");
   }
   if (
@@ -197,10 +199,23 @@ async function applyWindows(
       window.path,
       (line) => {
         if (!line.trim()) return;
-        const { row, id } = parseRecord(line, window);
+        const record = parseRecord(line, window);
+        if (!record) {
+          rejected += 1;
+          return;
+        }
+        const { row, id } = record;
         if (ids.has(id)) throw new Error("Open Food Facts delta contains duplicate product IDs");
         ids.add(id);
         const product = readOpenFoodFactsProduct(row, release);
+        if (
+          !product &&
+          typeof row.code === "string" &&
+          normalizeLookupCode(row.code.trim()) &&
+          localizedProductName(row) === undefined
+        ) {
+          throw new Error("Unreadable localized name in Open Food Facts delta product");
+        }
         removeBarcode.run(id);
         removeFood.run(id);
         if (product === "outside-scope") skipped += 1;
@@ -230,7 +245,12 @@ export async function refreshOpenFoodFactsDeltas(
     await rm(scratch, { recursive: true, force: true });
     const current = await readCatalogManifestFile(join(providerRoot, "active.json"));
     const baseline = compatibleOpenFoodFactsManifest(JSON.parse(current.toString("utf8")));
-    if (!baseline || baseline.importerVersion !== importerVersion) {
+    // Versions 2 through 6 use the same schema and nutrition checks. Untouched rows keep
+    // their previous serving sizes and nutrition bases until the next full import.
+    if (
+      !baseline ||
+      !["2", "3", "4", "5", "6", importerVersion].includes(baseline.importerVersion)
+    ) {
       throw new Error("A verified Open Food Facts baseline from the current importer is required");
     }
     const parent = digest(current);

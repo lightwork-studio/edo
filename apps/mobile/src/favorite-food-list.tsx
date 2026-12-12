@@ -4,11 +4,13 @@ import type { DiaryStore, PackagedFoodCache } from "@edo/storage";
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { foodKey, resolveFavoriteFoods } from "./favorite-foods";
+import { libraryFoodReferenceDisplay, libraryFoodSource } from "./food-library";
 import type { Language, Strings } from "./strings";
-import { Notice, styles } from "./ui";
+import { Notice, nutrientValue, styles } from "./ui";
 
 export function FavoriteFoodList({
   t,
+  locale,
   ids,
   localFoods,
   recipeFoods,
@@ -23,6 +25,7 @@ export function FavoriteFoodList({
   onRetry,
 }: {
   t: Strings;
+  locale: string;
   ids: readonly FoodId[];
   localFoods: readonly Food[] | null;
   recipeFoods: readonly Food[] | null;
@@ -46,20 +49,13 @@ export function FavoriteFoodList({
     diary: Pick<DiaryStore, "listMeals">;
     today: string;
     language: Language;
+    blsPending: boolean;
     resolved: Awaited<ReturnType<typeof resolveFavoriteFoods>>;
   } | null>(null);
   useEffect(() => {
     if (!ids.length) return;
     let active = true;
-    void resolveFavoriteFoods({
-      ids,
-      localFoods: [...(localFoods ?? []), ...(recipeFoods ?? [])],
-      catalog: catalog === "error" ? null : catalog,
-      cache: cache === "error" ? null : cache,
-      language,
-      accessedAt: Date.now(),
-      recentDiary: { diary, today },
-    }).then((resolved) => {
+    function publish(resolved: NonNullable<typeof result>["resolved"], blsPending: boolean) {
       if (active)
         setResult({
           ids,
@@ -70,9 +66,20 @@ export function FavoriteFoodList({
           diary,
           today,
           language,
+          blsPending,
           resolved,
         });
-    });
+    }
+    void resolveFavoriteFoods({
+      ids,
+      localFoods: [...(localFoods ?? []), ...(recipeFoods ?? [])],
+      catalog: catalog === "error" ? null : catalog,
+      cache: cache === "error" ? null : cache,
+      language,
+      accessedAt: Date.now(),
+      recentDiary: { diary, today },
+      onWhileBlsLoads: (available) => publish(available, true),
+    }).then((resolved) => publish(resolved, false));
     return () => {
       active = false;
     };
@@ -100,21 +107,47 @@ export function FavoriteFoodList({
           return !food || match(food.name);
         })
       : ids;
-  const noTitleMatches =
+  function missingState(id: FoodId) {
+    const source =
+      id.provider === "bls" ? catalog : id.provider === "open-food-facts" ? cache : undefined;
+    if (source === null || (id.provider === "bls" && result?.blsPending)) return "loading";
+    const localSource = id.sourceId.startsWith("recipe:") ? recipeFoods : localFoods;
+    if (
+      source === "error" ||
+      result?.resolved.failedProviders.has(id.provider) ||
+      (id.provider === "local" && localSource === null)
+    ) {
+      return "error";
+    }
+    return "unavailable";
+  }
+  const noVisibleMatchOrNotice =
     ready &&
     match &&
     !listed.some(
-      (id) =>
-        result.resolved.byId.has(foodKey(id)) ||
-        (id.provider === "bls" && catalog === null) ||
-        (id.provider === "open-food-facts" && cache === null),
+      (id) => result.resolved.byId.has(foodKey(id)) || missingState(id) !== "unavailable",
     );
+  // The cache can supply a different title from the diary's snapshot.
+  const waitingForPackagedTitles =
+    ready &&
+    match &&
+    cache === null &&
+    [...result.resolved.fromDiary].some((key) => {
+      const food = result.resolved.byId.get(key);
+      return food && !match(food.name);
+    });
+  const waitingForFavorite =
+    ready &&
+    listed.some((id) => !result.resolved.byId.has(foodKey(id)) && missingState(id) === "loading");
+  const noTitleMatches = noVisibleMatchOrNotice && !showCacheRetry && !waitingForPackagedTitles;
   return (
     <>
       <Text accessibilityRole="header" style={styles.title}>
         {t.favorites}
       </Text>
-      {!ready && <Notice text={t.loading} pending />}
+      {(!ready || waitingForPackagedTitles || waitingForFavorite) && (
+        <Notice text={t.loading} pending />
+      )}
       {noTitleMatches && <Notice text={t.libraryNoMatches} />}
       {showCacheRetry && (
         <Notice
@@ -126,18 +159,9 @@ export function FavoriteFoodList({
         listed.map((id) => {
           const key = foodKey(id);
           const food = result.resolved.byId.get(key);
-          const source =
-            id.provider === "bls" ? catalog : id.provider === "open-food-facts" ? cache : undefined;
-          if (!food && source === null) {
-            return <Notice key={key} text={t.loading} pending />;
-          }
-          const localSource = id.sourceId.startsWith("recipe:") ? recipeFoods : localFoods;
-          if (
-            !food &&
-            (source === "error" ||
-              result.resolved.failedProviders.has(id.provider) ||
-              (id.provider === "local" && localSource === null))
-          ) {
+          const state = food ? "available" : missingState(id);
+          if (state === "loading") return null;
+          if (state === "error") {
             return (
               <Notice
                 key={key}
@@ -147,6 +171,7 @@ export function FavoriteFoodList({
             );
           }
           const name = food?.name ?? t.unavailableFavorite(id.sourceId);
+          const reference = food ? libraryFoodReferenceDisplay(food.nutrition, locale, t) : null;
           return (
             <View key={key} style={[styles.card, styles.row]}>
               {food ? (
@@ -161,6 +186,14 @@ export function FavoriteFoodList({
                   onPress={() => onPick(food)}
                 >
                   <Text style={styles.title}>{name}</Text>
+                  {reference && (
+                    <Text style={styles.meta}>
+                      {libraryFoodSource(food, t)} · {reference.quantity} ·{" "}
+                      {reference.kcal === null
+                        ? t.unavailable
+                        : nutrientValue(reference.kcal, locale, "kcal")}
+                    </Text>
+                  )}
                   {result.resolved.fromDiary.has(key) && (
                     <Text style={styles.meta}>{t.favoriteFromDiary}</Text>
                   )}

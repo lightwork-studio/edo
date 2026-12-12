@@ -12,48 +12,50 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { type BarcodeResult, barcodeNotice, openFoodFactsLicenseUrl } from "./barcode";
+import {
+  type BarcodeReadSource,
+  type BarcodeResult,
+  barcodeNotice,
+  barcodeNutritionSummary,
+  openFoodFactsLicenseUrl,
+} from "./barcode";
 import type { Strings } from "./strings";
-import { colors, DetailHeader, displayNumber, Notice, nutrientValue, styles } from "./ui";
+import { colors, DetailHeader, Notice, styles } from "./ui";
 
 const productCodes: BarcodeSettings = {
   barcodeTypes: ["ean13", "ean8", "upc_a", "upc_e", "itf14"],
 };
 const candidatePageSize = 100;
-const basisLabels = {
-  "per-100-g": "per100g",
-  "per-100-ml": "per100ml",
-  "per-portion": "perPortion",
-} as const;
-
-export type BarcodeReadSource = "manual" | "camera" | "camera-upc-e";
-
 export function BarcodeScreen({
   t,
   locale,
   date,
   code,
+  source,
   result,
   pending,
   onSubmit,
   onPick,
   onBack,
   onSearch,
+  onCacheRetry,
   openCameraInitially,
 }: {
   t: Strings;
   locale: string;
   date: string;
   code: string;
+  source: BarcodeReadSource;
   result: BarcodeResult | null;
   pending: boolean;
   onSubmit: (code: string, source: BarcodeReadSource) => void;
   onPick: (food: PackagedFood) => void;
   onBack: () => void;
   onSearch?: () => void;
+  onCacheRetry?: () => void;
   openCameraInitially?: boolean;
 }) {
-  const [digits, setDigits] = useState(code);
+  const [{ digits, source: inputSource }, setInput] = useState({ digits: code, source });
   const [preview, setPreview] = useState<{ view: typeof ExpoCameraView; session: object } | null>(
     null,
   );
@@ -123,12 +125,12 @@ export function BarcodeScreen({
     }
   }
 
-  function submit(value: string, source: BarcodeReadSource = "manual") {
+  function submit(value: string, source: BarcodeReadSource) {
     const entered = value.trim();
     if (!entered || pending || submitting.current) return;
     submitting.current = true;
     closeCamera();
-    setDigits(entered);
+    setInput({ digits: entered, source });
     Keyboard.dismiss();
     onSubmit(entered, source);
   }
@@ -143,8 +145,16 @@ export function BarcodeScreen({
     (onSearch ?? onBack)();
   }
 
+  function retryCache() {
+    if (!onCacheRetry || pending || submitting.current) return;
+    submitting.current = true;
+    closeCamera();
+    Keyboard.dismiss();
+    onCacheRetry();
+  }
+
   const CameraView = preview?.view;
-  const currentResult = digits.trim() === code ? result : null;
+  const currentResult = digits.trim() === code && inputSource === source ? result : null;
   const lookupDisabled = pending || !digits.trim();
 
   return (
@@ -195,19 +205,24 @@ export function BarcodeScreen({
             placeholder={t.enterBarcode}
             placeholderTextColor={colors.muted}
             value={digits}
-            onChangeText={setDigits}
+            onFocus={closeCamera}
+            onChangeText={(text) =>
+              setInput((input) =>
+                text === input.digits ? input : { digits: text, source: "manual" },
+              )
+            }
             editable={!pending}
             inputMode="numeric"
             autoCorrect={false}
             returnKeyType="search"
-            onSubmitEditing={() => submit(digits)}
+            onSubmitEditing={() => submit(digits, inputSource)}
             style={local.input}
           />
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ disabled: lookupDisabled }}
             disabled={lookupDisabled}
-            onPress={() => submit(digits)}
+            onPress={() => submit(digits, inputSource)}
             style={({ pressed }) => [
               styles.primary,
               lookupDisabled && styles.faded,
@@ -217,7 +232,13 @@ export function BarcodeScreen({
             <Text style={styles.primaryText}>{t.lookUpBarcode}</Text>
           </Pressable>
         </View>
-        {pending && <Notice text={t.lookingUpBarcode} pending />}
+        {pending && (
+          <Notice
+            text={t.lookingUpBarcode}
+            pending
+            action={{ label: t.search, onPress: searchByName }}
+          />
+        )}
         {!pending && currentResult && (
           <BarcodeResults
             result={currentResult}
@@ -227,6 +248,16 @@ export function BarcodeScreen({
             onSearch={searchByName}
           />
         )}
+        {!pending &&
+          onCacheRetry &&
+          (currentResult?.status === "unavailable" ||
+            currentResult?.status === "not-found" ||
+            currentResult?.status === "rate-limited") && (
+            <Notice
+              text={t.favoriteCacheUnavailable}
+              action={{ label: t.retry, onPress: retryCache }}
+            />
+          )}
       </ScrollView>
     </>
   );
@@ -272,7 +303,7 @@ function BarcodeResults({
           {food.alternateName && food.alternateName !== food.name && (
             <Text style={styles.body}>{food.alternateName}</Text>
           )}
-          <Text style={styles.meta}>{nutritionSummary(food, t, locale)}</Text>
+          <Text style={styles.meta}>{barcodeNutritionSummary(food, t, locale)}</Text>
           <Text style={styles.meta}>
             {t.productBarcode} {food.barcode}
           </Text>
@@ -307,24 +338,6 @@ function BarcodeResults({
       </View>
     </>
   );
-}
-
-function nutritionSummary(food: PackagedFood, t: Strings, locale: string): string {
-  const nutrition = food.nutrition;
-  if (!nutrition) return t.barcodeNutritionUnavailable;
-  const { basis, nutrients, portionSize } = nutrition;
-  const details = [
-    nutrients.kcal === null
-      ? t.barcodeCaloriesUnavailable
-      : nutrientValue(nutrients.kcal, locale, "kcal"),
-    t[basisLabels[basis]],
-  ];
-  if (basis === "per-portion" && portionSize) {
-    details[1] += ` (${displayNumber(portionSize.amount, locale)} ${portionSize.unit})`;
-  }
-  if (food.preparation === "prepared") details.push(t.barcodePrepared);
-  if (food.preparation === "as-sold") details.push(t.barcodeAsSold);
-  return details.join(" · ");
 }
 
 const local = StyleSheet.create({

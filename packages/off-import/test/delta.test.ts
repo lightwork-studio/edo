@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { gzipSync } from "node:zlib";
 import { expect, test } from "vitest";
 import { refreshOpenFoodFactsDeltas } from "../src/delta.ts";
-import { publishOpenFoodFactsCatalog } from "../src/index.ts";
+import { openOpenFoodFactsCatalog, publishOpenFoodFactsCatalog } from "../src/index.ts";
 import { openFoodFactsCatalog, restoreOpenFoodFactsRelease } from "../src/publish.ts";
 
 const first = 1_790_000_000;
@@ -43,13 +43,24 @@ function feed(windows: [number, number, Buffer][]) {
   }) satisfies typeof fetch;
 }
 
+const legacyPanel = {
+  per: "100g",
+  preparation: "as_sold",
+  nutrients: { fat: { value: 100, unit: "g" } },
+};
+const measuredOil = {
+  serving_quantity: 10,
+  serving_quantity_unit: "ml",
+  nutrition: { aggregated_set: legacyPanel },
+};
+
 async function setup() {
   const root = await mkdtemp(join(tmpdir(), "edo-off-delta-test-"));
   const inputPath = join(root, "full.jsonl.gz");
   const before = [
-    product("10000000", "Original", first),
+    { ...product("10000000", "Original", first), ...measuredOil },
     product("10000001", "Leaving Germany", first),
-    product("10000002", "Untouched", first),
+    { ...product("10000002", "Untouched", first), ...measuredOil },
   ];
   await writeFile(inputPath, archive(before));
   await publishOpenFoodFactsCatalog({
@@ -61,15 +72,44 @@ async function setup() {
   return { root, activePath: join(root, provider, "active.json") };
 }
 
-test("applies all missed deltas in order, rebuilds search, and resumes at the committed checkpoint", async () => {
+test.each(["2", "3", "4", "5", "6"])("replays and resumes deltas from v%s", async (version) => {
   const { root, activePath } = await setup();
   try {
+    // Start from the preceding importer, whose SQLite format is unchanged.
+    const previous = JSON.parse(await readFile(activePath, "utf8"));
+    previous.importerVersion = version;
+    const raw = JSON.stringify(previous);
+    const digest = createHash("sha256").update(raw).digest("hex");
+    await writeFile(join(root, provider, "releases", `${digest}.json`), raw);
+    await writeFile(activePath, raw);
     const fetcher = feed([
       [
         second,
         third,
         archive([
-          product("10000000", "Latest", second + 300),
+          {
+            ...product("10000000", "Latest", second + 300),
+            ...measuredOil,
+            nutrition: {
+              aggregated_set: legacyPanel,
+              input_sets: [
+                {
+                  per: "100ml",
+                  per_quantity: 100,
+                  per_unit: "ml",
+                  source: "packaging",
+                  preparation: "as_sold",
+                  nutrients: { fat: { value: 90, unit: "g" } },
+                },
+              ],
+            },
+          },
+          { _id: "", code: "", last_modified_t: second + 60 },
+          {
+            ...product("123", "", second + 60),
+            product_name: "Unsupported barcode",
+            product_name_fr: {},
+          },
           product("10000003", "New", second + 300),
         ]),
       ],
@@ -87,11 +127,12 @@ test("applies all missed deltas in order, rebuilds search, and resumes at the co
       status: "published",
       cursor: third,
       manifest: {
+        importerVersion: "7",
         source: {
           url: openFoodFactsCatalog.deltaIndexUrl,
           lastModified: new Date(third * 1000).toISOString(),
         },
-        counts: { accepted: 3, rejected: 0, skipped: 1 },
+        counts: { accepted: 3, rejected: 2, skipped: 1 },
       },
     });
     const databasePath = join(
@@ -102,10 +143,34 @@ test("applies all missed deltas in order, rebuilds search, and resumes at the co
     );
     {
       using database = new DatabaseSync(databasePath, { readOnly: true });
-      expect(database.prepare("SELECT name FROM food ORDER BY source_id").all()).toEqual([
-        { name: "Latest" },
-        { name: "Untouched" },
-        { name: "New" },
+      expect(
+        database
+          .prepare(
+            "SELECT name, nutrition_basis, fat_g, portion_amount, portion_unit FROM food ORDER BY source_id",
+          )
+          .all(),
+      ).toEqual([
+        {
+          name: "Latest",
+          nutrition_basis: "per-100-ml",
+          fat_g: 90,
+          portion_amount: 10,
+          portion_unit: "ml",
+        },
+        {
+          name: "Untouched",
+          nutrition_basis: "per-100-g",
+          fat_g: 100,
+          portion_amount: 10,
+          portion_unit: "ml",
+        },
+        {
+          name: "New",
+          nutrition_basis: null,
+          fat_g: null,
+          portion_amount: null,
+          portion_unit: null,
+        },
       ]);
       expect(
         database
@@ -222,6 +287,20 @@ test("rejects old bootstrap windows, incomplete products, and invalid UTF-8 with
         now,
       }),
     ).rejects.toThrow("Incomplete Open Food Facts delta product");
+    for (const invalid of [
+      { _id: "", code: "", deleted: true, last_modified_t: first + 60 },
+      { _id: "", code: "", last_modified_t: first - 1 },
+      { code: "", last_modified_t: first + 60 },
+    ]) {
+      await expect(
+        refreshOpenFoodFactsDeltas(root, {
+          bootstrapFrom: first,
+          fetcher: feed([[first, second, archive([invalid])]]),
+          now,
+        }),
+      ).rejects.toThrow("product ID or timestamp");
+      expect(await readFile(activePath)).toEqual(initial);
+    }
     const changed = product("10000000", "Invalid", first + 60);
     await expect(
       refreshOpenFoodFactsDeltas(root, {
@@ -237,6 +316,23 @@ test("rejects old bootstrap windows, incomplete products, and invalid UTF-8 with
         now,
       }),
     ).rejects.toThrow("product ID or timestamp");
+    for (const malformed of [
+      { product_name_fr: {} },
+      { product_name_languages: { nl: "bad\0name" } },
+    ]) {
+      await expect(
+        refreshOpenFoodFactsDeltas(root, {
+          bootstrapFrom: first,
+          fetcher: feed([
+            [first, second, archive([{ ...changed, product_name_de: "", ...malformed }])],
+          ]),
+          now,
+        }),
+      ).rejects.toThrow("Unreadable localized name");
+      expect(await readFile(activePath)).toEqual(initial);
+      using retained = await openOpenFoodFactsCatalog(root);
+      expect(retained?.lookupBarcode("10000000")[0]?.name).toBe("Original");
+    }
     const encoded = Buffer.from(JSON.stringify(product("10000000", "_", first + 60)));
     encoded[encoded.indexOf('"_",') + 1] = 0xff;
     await expect(

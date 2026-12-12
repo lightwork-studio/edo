@@ -1,9 +1,15 @@
 # Edo catalog infrastructure
 
-OpenTofu provisions the private `edo-catalogs` R2 bucket and two GitHub environments. The
-`catalog-production` environment supplies the nightly catalog data publisher. The
-`catalog-worker-production` environment supplies the Worker version publisher. Both accept
-only `main`. The existing Wrangler config owns Worker bindings and the custom domain.
+The private `edo-catalogs` R2 bucket and the GitHub environments `catalog-production`,
+`catalog-worker-production` and `edo-preflight`, with their `main`-only branch rules and
+variables, are declared in the Lightwork infrastructure repository and applied by the
+maintainer. Change them there, not in the Cloudflare dashboard or GitHub settings. The
+switches `EDO_CATALOG_PRODUCTION_ENABLED`, `EDO_CATALOG_WORKER_DEPLOY_ENABLED` and
+`EDO_PREFLIGHT_ENABLED` are created there but flipped directly in GitHub.
+
+The `catalog-production` environment supplies the nightly catalog data publisher. The
+`catalog-worker-production` environment supplies the Worker version publisher. The existing
+Wrangler config owns Worker bindings and the custom domain.
 
 Release CI deploys the existing production Worker `edo-catalog` only from a `main` commit
 that landed through a merged pull request and passed CI on that exact commit. A direct push to
@@ -15,21 +21,14 @@ their own release paths.
 
 ## Bootstrap access
 
-- Use OpenTofu 1.13, Node 24, and the GitHub CLI. Run provisioning from an owner-controlled
-  workstation with one backed-up state path outside the checkout.
-- Authenticate GitHub CLI as a repository admin for `lightwork-studio/edo`. OpenTofu needs
-  access to manage GitHub environments, their deployment branch rules, and Actions variables.
-  The credential installation step also needs permission to set environment secrets.
-- Set `CLOUDFLARE_API_TOKEN` to a Cloudflare account token for the Edo account. R2 storage
-  read suffices for adopting the existing bucket and checking drift. Creating a bucket from
-  scratch requires R2 storage write.
-- The existing production and staging Workers must already exist in that Cloudflare account.
+- The existing production and staging Workers must already exist in the Edo Cloudflare account.
   The CI credential only uploads and activates versions of the existing Worker. It doesn't
   change routes, custom domains, or `workers.dev` settings.
-- For a fresh account, apply OpenTofu first so the bucket exists. Then create the Worker and
-  attach `edo.timweb.app` once from a clean checkout of the current, CI-passing `main`
-  commit, using a short-lived credential that can edit Workers and the zone's routes. Revoke
-  that credential afterwards.
+- For a fresh account, apply the infrastructure repository's Edo configuration first so the
+  bucket exists. Then create the Worker and attach `edo.timweb.app` once from a clean checkout
+  of the current, CI-passing `main` commit, using a short-lived credential that can edit
+  Workers and the zone's routes. Revoke that credential afterwards, then have the maintainer
+  apply the infrastructure configuration again so it mints the Worker deploy token.
 
   ```sh
   git switch --detach origin/main
@@ -41,83 +40,26 @@ their own release paths.
   the same supervised step after they merge, with
   `pnpm exec wrangler triggers deploy --config apps/catalog-edge/wrangler.jsonc --env=""`.
 
-## Adopt the existing deployment
+## Worker and publisher credentials
 
-Use an absolute state path on a protected disk. Back up the state separately and keep
-`EDO_STATE` pointing to that same path from each checkout. Record the Edo Cloudflare account
-ID in your operator configuration and use that same value for each plan. The examples use Bash.
+The infrastructure repository mints both CI credentials and writes them into their GitHub
+environments. Don't create or set them by hand.
 
-```sh
-export EDO_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/edo/catalog.tfstate"
-mkdir -p "$(dirname "$EDO_STATE")"
-export GITHUB_TOKEN="$(gh auth token)"
-export TF_VAR_cloudflare_account_id="<Edo Cloudflare account ID>"
-tofu -chdir=infra/catalog init -backend-config="path=$EDO_STATE"
-```
+- `EDO_CATALOG_WORKER_DEPLOY_TOKEN` in `catalog-worker-production`: an account-owned token
+  that can edit only the `edo-catalog` Worker. It is minted on the first apply after the
+  Worker exists, so create the Worker as [bootstrap access](#bootstrap-access) describes first.
+- `EDO_R2_ACCESS_KEY_ID` and `EDO_R2_SECRET_ACCESS_KEY` in `catalog-production`: an R2 key
+  that can read and write objects in `edo-catalogs` only. See
+  [catalog refresh operations](open-food-facts-refresh.md) for its independent enable switch and
+  recovery procedure.
 
-Import each resource that already exists, once per state file. The loop reads the live
-GitHub settings and skips anything GitHub doesn't have yet, so the same commands work for a
-fresh repository and for state recovery. For a fresh Cloudflare account, leave out the bucket
-import. GitHub assigns each branch-policy ID.
-
-```sh
-tf() { tofu -chdir=infra/catalog "$@"; }
-tf import cloudflare_r2_bucket.catalogs "$TF_VAR_cloudflare_account_id/edo-catalogs/default"
-for pair in catalog-production:EDO_R2_ACCOUNT_ID \
-  catalog-worker-production:EDO_CLOUDFLARE_ACCOUNT_ID; do
-  env="${pair%%:*}" variable="${pair#*:}"
-  api="repos/lightwork-studio/edo/environments/$env"
-  gh api "$api" --silent 2>/dev/null || continue
-  tf import "github_repository_environment.catalog[\"$env\"]" "edo:$env"
-  policy="$(gh api "$api/deployment-branch-policies" \
-    --jq '.branch_policies[] | select(.type == "branch" and .name == "main") | .id')"
-  if [ -n "$policy" ]; then
-    tf import "github_repository_environment_deployment_policy.main[\"$env\"]" \
-      "edo:$env:$policy"
-  fi
-  if gh api "$api/variables/$variable" --silent 2>/dev/null; then
-    tf import "github_actions_environment_variable.account[\"$env\"]" "edo:$env:$variable"
-  fi
-done
-tf plan -out="$EDO_STATE.tfplan"
-```
-
-The plan should show zero changes for every imported resource and create only what the import
-step skipped. On the current Edo account that means no changes at all. Review the saved plan
-before applying it with `tofu -chdir=infra/catalog apply "$EDO_STATE.tfplan"`. OpenTofu refuses
-plans that delete the managed bucket or environments. Restore the original state backup before
-applying from a replacement workstation.
-
-Every plan also reads each environment's full list of deployment rules. It fails if either
-environment allows anything other than the single `main` branch rule, for example a rule added
-by hand in GitHub. Remove the extra rule in GitHub and plan again. Run a plan after changing
-repository settings by hand to catch drift.
-
-## Install or rotate the Worker credential
-
-From Cloudflare **Manage Account → Account API Tokens**, create a short-lived account-owned
-token with **Account API Tokens Write** on the Edo account. Pass it in a private file and
-use a Workers metadata-read credential as `CLOUDFLARE_API_TOKEN` for this step.
-
-```sh
-node infra/catalog/rotate-worker-token.mjs "$BOOTSTRAP_TOKEN_FILE"
-```
-
-The command issues a 90-day account-owned Editor token scoped to `edo-catalog`, checks that
-it can read versions there and is denied access to `edo-catalog-staging`, and sends it to
-the `EDO_CATALOG_WORKER_DEPLOY_TOKEN` secret in the Worker environment. Keep the token ID
-and expiry for the next rotation. Revoke the bootstrap token and remove its temporary file
-after setup.
-
-The previous Worker token stays valid until you revoke it, but GitHub can't return its value,
-so recovery issues a new token rather than restoring the old one. After rotating, request a
-deployment and confirm it activated. Then revoke the previous token ID in Cloudflare. If the
-replacement can't deploy, revoke the replacement, fix the cause, and run the command again.
-
-For the R2 publisher, use a separate Cloudflare R2 credential with Object Read & Write on
-`edo-catalogs` and set `EDO_R2_ACCESS_KEY_ID` and `EDO_R2_SECRET_ACCESS_KEY` in
-`catalog-production`. See [catalog refresh operations](open-food-facts-refresh.md) for its
-independent enable switch and recovery procedure.
+To rotate either one, first pause the job that uses it (`EDO_CATALOG_WORKER_DEPLOY_ENABLED` or
+`EDO_CATALOG_PRODUCTION_ENABLED` set to `false`) and let an active run finish. Then delete the
+token in Cloudflare and have the maintainer apply the infrastructure configuration again, which
+mints a replacement and rewrites the secret. Then set the switch back to `true` and check the job:
+request a Worker deployment as below and confirm it activated, or run **Refresh Open Food Facts
+catalog** and confirm it succeeded (only a `published` status also proves it can write). Keep
+the switch off until the apply succeeds: until then the secret still holds the deleted token.
 
 ## Activate and verify
 

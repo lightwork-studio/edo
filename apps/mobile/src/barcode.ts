@@ -5,12 +5,14 @@ import {
   type PackagedFood,
 } from "@edo/core";
 import type { DiaryStore, MyFoodsStore, PackagedFoodCache } from "@edo/storage";
-import { addDays } from "./diary-view";
+import { addDays, nutrientValue } from "./diary-view";
 import type { Strings } from "./strings";
 
 export type BarcodeResult =
   | { status: "found"; products: readonly PackagedFood[]; cached: boolean }
   | { status: "invalid" | "not-found" | "unavailable" | "rate-limited" };
+
+export type BarcodeReadSource = "manual" | "camera" | "camera-upc-e";
 
 type CatalogResult =
   | { status: "found"; products: readonly PackagedFood[]; complete: boolean }
@@ -34,7 +36,36 @@ export function barcodeNotice(
     unavailable: t.barcodeUnavailable,
     "rate-limited": t.barcodeRateLimited,
   };
-  return { text: copy[status], canSearch: status === "not-found" || status === "unavailable" };
+  return { text: copy[status], canSearch: status !== "invalid" };
+}
+
+const basisLabels = {
+  "per-100-g": "per100g",
+  "per-100-ml": "per100ml",
+  "per-portion": "perPortion",
+} as const;
+
+export function barcodeNutritionSummary(food: PackagedFood, t: Strings, locale: string): string {
+  const nutrition = food.nutrition;
+  if (!nutrition) return t.barcodeNutritionUnavailable;
+  const { basis, nutrients, portionSize } = nutrition;
+  const details = [
+    nutrients.kcal === null
+      ? t.barcodeCaloriesUnavailable
+      : nutrientValue(nutrients.kcal, locale, "kcal"),
+    t[basisLabels[basis]],
+  ];
+  if (portionSize) {
+    const amount = new Intl.NumberFormat(locale, { maximumSignificantDigits: 15 }).format(
+      portionSize.amount,
+    );
+    const size = `${amount} ${portionSize.unit}`;
+    if (basis === "per-portion") details[1] += ` (${size})`;
+    else details.push(`${t.foodDetailPortions("1", 1)} = ${size}`);
+  }
+  if (food.preparation === "prepared") details.push(t.barcodePrepared);
+  if (food.preparation === "as-sold") details.push(t.barcodeAsSold);
+  return details.join(" · ");
 }
 
 const freshnessMs = 7 * 24 * 60 * 60 * 1000;
@@ -72,10 +103,14 @@ export function expandUpcE(code: string): string | null {
   return sum % 10 === 0 ? expanded : null;
 }
 
-export function barcodeLookupOrder(code: string, cameraUpcE: boolean) {
+export function barcodeLookupOrder(code: string, source: BarcodeReadSource) {
+  // The camera already identified the format of a non-UPC-E scan.
+  if (source === "camera") return { code };
   const expanded = expandUpcE(code);
   if (expanded === null) return { code };
-  return cameraUpcE ? { code: expanded, alternateCode: code } : { code, alternateCode: expanded };
+  return source === "camera-upc-e"
+    ? { code: expanded, alternateCode: code }
+    : { code, alternateCode: expanded };
 }
 
 export function* recentPackagedDays(today: string): Iterable<string> {
@@ -119,17 +154,22 @@ export function foodForPackagedProduct(product: PackagedFood): Food {
   };
 }
 
-export function stalePackagedSelection(
+export function readPackagedSelection(
   food: Food,
-  cache: PackagedFoodCache | null | undefined,
+  cache: Pick<PackagedFoodCache, "findByIds"> | null | undefined,
   now: number,
-): PackagedFood | null {
-  if (food.id.provider !== "open-food-facts" || !cache) return null;
+): { food: Food; recheck: PackagedFood | null } {
+  const fallback = { food, recheck: null };
+  if (food.id.provider !== "open-food-facts" || !cache) return fallback;
   try {
     const [row] = cache.findByIds([food.id.sourceId], now);
-    return row && !isFresh(row.checkedAt, now) ? row.product : null;
+    if (!row || row.product.id.sourceId !== food.id.sourceId) return fallback;
+    return {
+      food: foodForPackagedProduct(row.product),
+      recheck: isFresh(row.checkedAt, now) ? null : row.product,
+    };
   } catch {
-    return null;
+    return fallback;
   }
 }
 
@@ -169,28 +209,39 @@ type CatalogFetch = (
   },
 ) => Promise<Response>;
 
-async function readCatalogJson(response: Response): Promise<unknown> {
+async function readCatalogJson(response: Response, signal: AbortSignal): Promise<unknown> {
   const length = response.headers.get("content-length");
   const type = response.headers.get("content-type");
   if (
     type?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json" ||
     (length !== null && (!/^\d+$/.test(length) || Number(length) > maxResponseBytes))
-  )
+  ) {
+    void response.body?.cancel().catch(() => {});
     return null;
+  }
   const reader = response.body?.getReader();
   if (!reader) return null;
   const bytes = new Uint8Array(maxResponseBytes);
   let offset = 0;
+  const cancel = () => {
+    void reader.cancel().catch(() => {});
+  };
+  signal.addEventListener("abort", cancel, { once: true });
   try {
     for (;;) {
       const { done, value } = await reader.read();
+      if (signal.aborted) return null;
       if (done) break;
-      if (value.byteLength > maxResponseBytes - offset) return null;
+      if (value.byteLength > maxResponseBytes - offset) {
+        cancel();
+        return null;
+      }
       bytes.set(value, offset);
       offset += value.byteLength;
     }
-    return JSON.parse(new TextDecoder().decode(bytes.subarray(0, offset)));
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, offset)));
   } finally {
+    signal.removeEventListener("abort", cancel);
     reader.releaseLock();
   }
 }
@@ -210,12 +261,16 @@ async function fromCatalog(
       redirect: "error",
       headers: { Accept: "application/json" },
     });
-    if (response.redirected || (response.url && response.url !== url)) {
+    if (signal.aborted || response.redirected || (response.url && response.url !== url)) {
+      void response.body?.cancel().catch(() => {});
       return { status: "unavailable" };
     }
-    if (response.status === 429) return { status: "rate-limited" };
+    if (response.status !== 200 && response.status !== 404) {
+      void response.body?.cancel().catch(() => {});
+      return { status: response.status === 429 ? "rate-limited" : "unavailable" };
+    }
     if (response.status === 404) {
-      const value = await readCatalogJson(response);
+      const value = await readCatalogJson(response, signal);
       return value !== null &&
         typeof value === "object" &&
         "status" in value &&
@@ -223,8 +278,7 @@ async function fromCatalog(
         ? { status: "not-found" }
         : { status: "unavailable" };
     }
-    if (response.status !== 200) return { status: "unavailable" };
-    const value = await readCatalogJson(response);
+    const value = await readCatalogJson(response, signal);
     if (
       value === null ||
       typeof value !== "object" ||
@@ -255,6 +309,35 @@ interface LookupOptions {
   signal: AbortSignal;
   now?: () => number;
   request?: CatalogFetch;
+  onCacheReadError?: () => void;
+}
+
+interface LookupDeadline {
+  signal: AbortSignal;
+  interrupted: Promise<CatalogResult>;
+}
+
+async function withLookupDeadline<T>(
+  signal: AbortSignal,
+  lookup: (deadline: LookupDeadline) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController();
+  // The lookup must finish even when the network adapter does not settle on abort.
+  const interrupted = new Promise<CatalogResult>((resolve) => {
+    controller.signal.addEventListener("abort", () => resolve({ status: "unavailable" }), {
+      once: true,
+    });
+  });
+  const abort = () => controller.abort();
+  signal.addEventListener("abort", abort, { once: true });
+  const timer = setTimeout(abort, lookupTimeoutMs);
+  try {
+    return await lookup({ signal: controller.signal, interrupted });
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", abort);
+    controller.abort();
+  }
 }
 
 export async function revalidatePackagedSelection(
@@ -266,7 +349,9 @@ export async function revalidatePackagedSelection(
       ? product.barcode
       : normalizeOpenFoodFactsBarcode(product.barcode);
   if (!code) return null;
-  const result = await lookupCode({ ...options, code }, true);
+  const result = await withLookupDeadline(options.signal, (deadline) =>
+    lookupCode({ ...options, code }, deadline, true),
+  );
   const updated =
     result.status === "found" && !result.cached
       ? result.products.find(({ id }) => id.sourceId === product.id.sourceId)
@@ -277,32 +362,47 @@ export async function revalidatePackagedSelection(
 export async function lookupPackagedFood(
   options: LookupOptions & { alternateCode?: string },
 ): Promise<BarcodeResult> {
-  const result = await lookupCode(options);
-  if (
-    !options.alternateCode ||
-    options.alternateCode === options.code ||
-    options.signal.aborted ||
-    result.status === "found"
-  )
+  return withLookupDeadline(options.signal, async (deadline) => {
+    const result = await lookupCode(options, deadline);
+    if (
+      !options.alternateCode ||
+      options.alternateCode === options.code ||
+      options.signal.aborted ||
+      result.status === "found"
+    )
+      return result;
+    // A UPC-E may be stored as printed or expanded to its GTIN-12.
+    const alternate = await lookupCode(
+      {
+        ...options,
+        code: options.alternateCode,
+        origin: result.status === "not-found" ? options.origin : null,
+      },
+      deadline,
+    );
+    if (
+      alternate.status === "found" ||
+      (result.status === "not-found" &&
+        (alternate.status === "rate-limited" || alternate.status === "unavailable"))
+    ) {
+      return alternate;
+    }
     return result;
-  // A UPC-E may be stored as printed or expanded to its GTIN-12.
-  const alternate = await lookupCode({
-    ...options,
-    code: options.alternateCode,
-    origin: result.status === "not-found" ? options.origin : null,
   });
-  if (
-    alternate.status === "found" ||
-    (result.status === "not-found" &&
-      (alternate.status === "rate-limited" || alternate.status === "unavailable"))
-  ) {
-    return alternate;
-  }
-  return result;
 }
 
 async function lookupCode(
-  { code, origin, cache, keep, signal, now = Date.now, request = fetch }: LookupOptions,
+  {
+    code,
+    origin,
+    cache,
+    keep,
+    signal,
+    now = Date.now,
+    request = fetch,
+    onCacheReadError,
+  }: LookupOptions,
+  deadline: LookupDeadline,
   revalidate = false,
 ): Promise<BarcodeResult> {
   if (signal.aborted) return { status: "unavailable" };
@@ -314,36 +414,26 @@ async function lookupCode(
   try {
     cached = cache?.lookupBarcode(cleaned, checkedAt) ?? [];
   } catch {
-    // The separately disposable cache can fail while lookup and the diary stay usable.
+    onCacheReadError?.();
   }
   const cacheHit: BarcodeResult | undefined = cached.length
     ? { status: "found", products: cached.map(({ product }) => product), cached: true }
     : undefined;
-  if (
-    cacheHit &&
-    (!origin || (!revalidate && cached.every((row) => isFresh(row.checkedAt, checkedAt))))
-  )
+  if (cacheHit && !revalidate && cached.every((row) => isFresh(row.checkedAt, checkedAt)))
     return cacheHit;
-  if (!origin || signal.aborted) return { status: "unavailable" };
-  const controller = new AbortController();
-  const abort = () => controller.abort();
-  signal.addEventListener("abort", abort, { once: true });
-  const timer = setTimeout(abort, lookupTimeoutMs);
+  if (!origin || deadline.signal.aborted) return cacheHit ?? { status: "unavailable" };
+  const result = await Promise.race([
+    fromCatalog(origin, cleaned, key, deadline.signal, request),
+    deadline.interrupted,
+  ]);
+  if (signal.aborted) return { status: "unavailable" };
+  if (deadline.signal.aborted) return cacheHit ?? { status: "unavailable" };
+  if (result.status !== "found") return cacheHit ?? result;
   try {
-    const result = await fromCatalog(origin, cleaned, key, controller.signal, request);
-    if (signal.aborted) return { status: "unavailable" };
-    if (result.status !== "found") return cacheHit ?? result;
-    try {
-      if (result.complete)
-        cache?.saveBarcodeCandidates(cleaned, result.products, checkedAt, keep());
-      else cache?.save(result.products, checkedAt, keep());
-    } catch {
-      // A failed cache write does not change the trusted result of this lookup.
-    }
-    return { status: "found", products: result.products, cached: false };
-  } finally {
-    clearTimeout(timer);
-    signal.removeEventListener("abort", abort);
-    controller.abort();
+    if (result.complete) cache?.saveBarcodeCandidates(cleaned, result.products, checkedAt, keep());
+    else cache?.save(result.products, checkedAt, keep());
+  } catch {
+    // A failed cache write does not change the trusted result of this lookup.
   }
+  return { status: "found", products: result.products, cached: false };
 }
