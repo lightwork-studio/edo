@@ -31,6 +31,12 @@ vi.mock("react", async (importOriginal) => ({
 }));
 
 vi.mock("react-native", () => ({
+  Animated: {
+    Value: class {
+      setValue() {}
+    },
+    View: "Animated.View",
+  },
   Keyboard: { dismiss: vi.fn() },
   Pressable: "Pressable",
   ScrollView: "ScrollView",
