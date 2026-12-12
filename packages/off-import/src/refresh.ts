@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pipeline } from "node:stream/promises";
 import {
+  type CatalogActivationFile,
   type CatalogActivationState,
   type CatalogManifest,
   clearPreparedCatalogSource,
@@ -186,7 +187,7 @@ function missingFile(error: unknown): boolean {
 
 async function readActiveRelease(providerRoot: string): Promise<{
   activation: CatalogActivationState;
-  release: (ActiveRelease & { sha256: string }) | null;
+  release: (ActiveRelease & CatalogActivationFile) | null;
 }> {
   let activation: CatalogActivationState = "missing";
   try {
@@ -197,24 +198,25 @@ async function readActiveRelease(providerRoot: string): Promise<{
 
     await using active = await open(activePath, "r");
     const bytes = await active.readFile();
-    const manifestDigest = createHash("sha256").update(bytes).digest("hex");
-    activation = { sha256: manifestDigest };
+    const info = await active.stat({ bigint: true });
+    const observed = { sha256: createHash("sha256").update(bytes).digest("hex"), identity: info };
+    activation = observed;
 
     const manifestText = bytes.toString("utf8");
     if (!Buffer.from(manifestText).equals(bytes)) return { activation, release: null };
     const manifest = compatibleOpenFoodFactsManifest(JSON.parse(manifestText));
     if (!manifest) return { activation, release: null };
 
-    const immutableManifest = join(providerRoot, "releases", `${manifestDigest}.json`);
+    const immutableManifest = join(providerRoot, "releases", `${observed.sha256}.json`);
     if (!(await lstat(immutableManifest)).isFile()) return { activation, release: null };
     if (!(await readFile(immutableManifest)).equals(bytes)) return { activation, release: null };
 
     return {
       activation,
       release: {
+        ...observed,
         manifest,
         activatedAt: (await active.stat()).mtime.toISOString(),
-        sha256: manifestDigest,
       },
     };
   } catch (error) {
@@ -319,7 +321,7 @@ export async function refreshOpenFoodFactsCatalog(
         const manifest = await recordCatalogSourceLastModified(
           root,
           provider,
-          previous.sha256,
+          previous,
           upstream.lastModified,
         );
         return {
@@ -330,7 +332,7 @@ export async function refreshOpenFoodFactsCatalog(
         };
       }
       if (!previousIsFuture) {
-        const activatedAt = await confirmCatalogActivation(root, provider, previous.sha256);
+        const activatedAt = await confirmCatalogActivation(root, provider, previous);
         return {
           status: "unchanged",
           checkedAt,

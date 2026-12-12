@@ -4,8 +4,16 @@ import { link, lstat, mkdir, open, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pipeline } from "node:stream/promises";
-import { type CatalogManifest, publishCatalog } from "@edo/catalog-import";
-import { copyVerifiedCatalog, readCatalogManifestFile } from "./catalog-snapshot.ts";
+import {
+  type CatalogManifest,
+  confirmCatalogActivation,
+  publishCatalog,
+} from "@edo/catalog-import";
+import {
+  copyVerifiedCatalog,
+  readCatalogManifestFile,
+  readCatalogManifestSnapshot,
+} from "./catalog-snapshot.ts";
 import { localizedProductName, normalizeLookupCode, readOpenFoodFactsProduct } from "./format.ts";
 import {
   compatibleOpenFoodFactsManifest,
@@ -243,7 +251,9 @@ export async function refreshOpenFoodFactsDeltas(
     const scratch = join(providerRoot, ".delta-work");
     // This directory holds only worker scratch. The job lock has no surviving owner after a crash.
     await rm(scratch, { recursive: true, force: true });
-    const current = await readCatalogManifestFile(join(providerRoot, "active.json"));
+    const { bytes: current, identity } = await readCatalogManifestSnapshot(
+      join(providerRoot, "active.json"),
+    );
     const baseline = compatibleOpenFoodFactsManifest(JSON.parse(current.toString("utf8")));
     // Versions 2 through 6 use the same schema and nutrition checks. Untouched rows keep
     // their previous serving sizes and nutrition bases until the next full import.
@@ -254,6 +264,7 @@ export async function refreshOpenFoodFactsDeltas(
       throw new Error("A verified Open Food Facts baseline from the current importer is required");
     }
     const parent = digest(current);
+    const expectedActivation = { sha256: parent, identity };
     const archived = await readCatalogManifestFile(
       join(providerRoot, "releases", `${parent}.json`),
     );
@@ -285,8 +296,12 @@ export async function refreshOpenFoodFactsDeltas(
         throw new Error("Open Food Facts baseline metadata does not match its manifest");
       }
       if (windows.length === 0) {
-        const latest = await readCatalogManifestFile(join(providerRoot, "active.json"));
-        if (!latest.equals(current)) throw new Error("Active catalog changed during delta check");
+        await confirmCatalogActivation(
+          root,
+          provider,
+          expectedActivation,
+          "Active catalog changed during delta check",
+        );
         return { status: "unchanged", cursor, manifest: baseline };
       }
 
@@ -306,7 +321,7 @@ export async function refreshOpenFoodFactsDeltas(
           provider,
           schemaVersion,
           importerVersion,
-          expectedActiveSha256: parent,
+          expectedActivation,
           source: {
             url: deltaIndexUrl,
             release,

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { constants, createReadStream, lstatSync } from "node:fs";
+import { type BigIntStats, constants, createReadStream, lstatSync } from "node:fs";
 import {
   copyFile,
   link,
@@ -29,8 +29,14 @@ export * from "./manifest.ts";
 export { matchesCatalogDatabaseMetadata } from "./metadata.ts";
 export { listPublishedCatalogReleases } from "./publication-history.ts";
 
+/** File identity distinguishes a verified restore with the same manifest bytes. */
+export interface CatalogActivationFile {
+  readonly sha256: string;
+  readonly identity: Readonly<Pick<BigIntStats, "dev" | "ino" | "birthtimeNs" | "ctimeNs">>;
+}
+
 /** Observed identity of the local pointer, including a pointer that needs repair. */
-export type CatalogActivationState = "missing" | "symlink" | { readonly sha256: string };
+export type CatalogActivationState = "missing" | "symlink" | CatalogActivationFile;
 
 interface CatalogImportMetadata
   extends Pick<CatalogManifest, "provider" | "schemaVersion" | "importerVersion" | "attribution"> {
@@ -257,33 +263,56 @@ export async function restoreCatalogRelease(
   }
 }
 
+function sameActivationFile(current: BigIntStats, expected: CatalogActivationFile["identity"]) {
+  return (
+    current.dev === expected.dev &&
+    current.ino === expected.ino &&
+    current.birthtimeNs === expected.birthtimeNs &&
+    current.ctimeNs === expected.ctimeNs
+  );
+}
+
+async function readExpectedActivation(
+  path: string,
+  expected: CatalogActivationFile,
+  conflict: string,
+): Promise<{ bytes: Buffer; activatedAt: string }> {
+  if (!(await lstat(path)).isFile()) throw new Error("Catalog activation must be a regular file");
+  const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+  await using active = await open(path, flags);
+  const info = await active.stat({ bigint: true });
+  if (!info.isFile() || !sameActivationFile(info, expected.identity)) throw new Error(conflict);
+  const bytes = await active.readFile();
+  if (createHash("sha256").update(bytes).digest("hex") !== expected.sha256) {
+    throw new Error(conflict);
+  }
+  return { bytes, activatedAt: (await active.stat()).mtime.toISOString() };
+}
+
 /** Confirm the expected activation and read its timestamp while publication and restore are excluded. */
 export async function confirmCatalogActivation(
   root: string,
   provider: CatalogManifest["provider"],
-  expectedActiveSha256: string,
+  expected: CatalogActivationFile,
+  conflict = "Active catalog changed during activation check",
 ): Promise<string> {
   if (!isCatalogProvider(provider)) throw new Error("Unknown catalog provider");
   const providerRoot = join(root, provider);
   await requireCatalogDirectory(providerRoot);
   using _lock = lockPublisher(providerRoot);
-  const path = join(providerRoot, "active.json");
-  if (!(await lstat(path)).isFile()) throw new Error("Catalog activation must be a regular file");
-  await using active = await open(path, "r");
-  const digest = createHash("sha256")
-    .update(await active.readFile())
-    .digest("hex");
-  if (digest !== expectedActiveSha256) {
-    throw new Error("Active catalog changed during activation check");
-  }
-  return (await active.stat()).mtime.toISOString();
+  const { activatedAt } = await readExpectedActivation(
+    join(providerRoot, "active.json"),
+    expected,
+    conflict,
+  );
+  return activatedAt;
 }
 
 /** Record a source timestamp on the expected active release without rebuilding its database. */
 export async function recordCatalogSourceLastModified(
   root: string,
   provider: CatalogManifest["provider"],
-  expectedActiveSha256: string,
+  expected: CatalogActivationFile,
   lastModified: string,
 ): Promise<CatalogManifest> {
   if (!isCatalogProvider(provider)) throw new Error("Unknown catalog provider");
@@ -292,17 +321,17 @@ export async function recordCatalogSourceLastModified(
   await requireCatalogDirectory(join(providerRoot, "artifacts"));
   await requireCatalogDirectory(join(providerRoot, "releases"));
   using _lock = lockPublisher(providerRoot);
-  const active = join(providerRoot, "active.json");
-  if (!(await lstat(active)).isFile()) throw new Error("Catalog activation must be a regular file");
-  const text = await readFile(active, "utf8");
-  const digest = createHash("sha256").update(text).digest("hex");
-  if (digest !== expectedActiveSha256)
-    throw new Error("Active catalog changed before timestamp update");
+  const { bytes } = await readExpectedActivation(
+    join(providerRoot, "active.json"),
+    expected,
+    "Active catalog changed before timestamp update",
+  );
+  const text = bytes.toString("utf8");
   const manifest: unknown = JSON.parse(text);
   if (!isCatalogManifest(manifest) || manifest.provider !== provider) {
     throw new Error("Invalid active catalog manifest");
   }
-  const immutable = join(providerRoot, "releases", `${digest}.json`);
+  const immutable = join(providerRoot, "releases", `${expected.sha256}.json`);
   if (!(await lstat(immutable)).isFile() || (await readFile(immutable, "utf8")) !== text) {
     throw new Error("Stored catalog manifest does not match its activation");
   }
@@ -325,16 +354,20 @@ export async function recordCatalogSourceLastModified(
 
 async function matchesCatalogActivation(
   providerRoot: string,
-  expected: CatalogActivationState,
+  expected: CatalogActivationState | { readonly sha256: string },
 ): Promise<boolean> {
   const path = join(providerRoot, "active.json");
-  const entry = await lstat(path).catch((error: unknown) => {
+  const entry = await lstat(path, { bigint: true }).catch((error: unknown) => {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
     throw error;
   });
   if (expected === "missing") return entry === null;
   if (expected === "symlink") return entry?.isSymbolicLink() === true;
-  return entry?.isFile() === true && (await fileDigest(path)).sha256 === expected.sha256;
+  return (
+    entry?.isFile() === true &&
+    (!("identity" in expected) || sameActivationFile(entry, expected.identity)) &&
+    (await fileDigest(path)).sha256 === expected.sha256
+  );
 }
 
 /** Serialize writers per provider. Independent providers use separate activation pointers. */
