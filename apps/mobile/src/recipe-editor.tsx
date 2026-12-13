@@ -663,6 +663,12 @@ function IngredientRow({
     version: number;
     identifier: GestureResponderEvent["nativeEvent"]["identifier"];
   } | null>(null);
+  const claimSwipe = ({ nativeEvent: { pageX, pageY, touches } }: GestureResponderEvent) => {
+    const origin = swipeStart.current;
+    if (!origin || touches.length !== 1) return false;
+    const dx = Math.abs(pageX - origin.x);
+    return dx > 6 && dx > Math.abs(pageY - origin.y) * 1.5;
+  };
   const { original, unit } = draft;
   const name = original.food.name;
   const t = strings[language];
@@ -730,14 +736,12 @@ function IngredientRow({
                   ? { x: pageX, y: pageY, identifier, version: swipeVersion.current }
                   : null;
             }}
-            // Claim a clearly sideways move. Android's scroll view would otherwise take the
-            // touch after a few points of vertical drift and cancel the swipe.
-            onMoveShouldSetResponder={({ nativeEvent: { pageX, pageY, touches } }) => {
-              const origin = swipeStart.current;
-              if (!origin || touches.length !== 1) return false;
-              const dx = Math.abs(pageX - origin.x);
-              return dx > 10 && dx > Math.abs(pageY - origin.y) * 1.5;
-            }}
+            // Claim a clearly sideways move before Android's scroll view passes its touch slop.
+            // Capture also covers a focused amount field, when the scroll view holds the touch.
+            onMoveShouldSetResponderCapture={claimSwipe}
+            onMoveShouldSetResponder={claimSwipe}
+            // Returning true blocks the native scroll view, which would cancel the touch.
+            onResponderGrant={() => true}
             onResponderTerminationRequest={() => false}
             onTouchCancel={() => {
               swipeStart.current = null;

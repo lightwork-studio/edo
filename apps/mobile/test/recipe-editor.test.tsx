@@ -76,6 +76,8 @@ type Props = {
   deleteRevealed?: boolean;
   onDeleteActionsBottom?: (pageBottom: number) => void;
   onMoveShouldSetResponder?: (event: { nativeEvent: TouchPoint }) => boolean;
+  onMoveShouldSetResponderCapture?: (event: { nativeEvent: TouchPoint }) => boolean;
+  onResponderGrant?: () => boolean;
   onTouchStartCapture?: (event: { nativeEvent: { touches: unknown[] } }) => void;
   ref?: { current: unknown };
   onLayout?: (event: { nativeEvent: { layout: { y: number; height: number } } }) => void;
@@ -466,27 +468,50 @@ it("claims a sideways move from the scroll view but leaves vertical scrolling al
     nativeEvent: { pageX, pageY, identifier: 1, touches: Array.from({ length: touches }) },
   });
   name?.onTouchStart?.(at(200, 100));
-  expect(name?.onMoveShouldSetResponder?.(at(185, 106))).toBe(true);
-  expect(name?.onMoveShouldSetResponder?.(at(195, 100))).toBe(false);
-  expect(name?.onMoveShouldSetResponder?.(at(188, 112))).toBe(false);
-  expect(name?.onMoveShouldSetResponder?.(at(185, 106, 2))).toBe(false);
+  for (const claim of [name?.onMoveShouldSetResponder, name?.onMoveShouldSetResponderCapture]) {
+    expect(claim?.(at(192, 104))).toBe(true);
+    expect(claim?.(at(195, 100))).toBe(false);
+    expect(claim?.(at(190, 108))).toBe(false);
+    expect(claim?.(at(185, 104, 2))).toBe(false);
+  }
+  // Only a granted responder that returns true makes React Native block the native scroll view.
+  expect(name?.onResponderGrant?.()).toBe(true);
 });
 
 it("scrolls Cancel and Delete into view when they open below the visible area", () => {
-  const { editor, rows } = reorderEditor(["Tomato", "Onion"]);
+  const { editor, rows, swipe } = reorderEditor(["Tomato", "Onion"]);
+  swipe(1, -100);
   const screen = editor();
   const scroll = find(screen, (element) => element.type === "ScrollView")?.props;
   const scrollTo = vi.fn();
-  if (scroll?.ref) {
-    scroll.ref.current = {
-      scrollTo,
-      measure: (done: (...values: number[]) => void) => done(0, 0, 0, 0, 0, 100),
+  if (!scroll?.ref) throw new Error("Missing scroll view ref");
+  scroll.ref.current = {
+    scrollTo,
+    measure: (done: (...values: number[]) => void) => done(0, 0, 0, 0, 0, 100),
+  };
+  scroll.onLayout?.({ nativeEvent: { layout: { y: 0, height: 500 } } });
+  scroll.onScroll?.({ nativeEvent: { contentOffset: { y: 200 } } });
+  const rowElement = findAll(
+    screen,
+    (element) => typeof element.type === "function" && element.type.name === "IngredientRow",
+  )[1];
+  if (typeof rowElement?.type !== "function") throw new Error("Missing ingredient row");
+  expect(rows(screen)[1]?.deleteRevealed).toBe(true);
+  const Row = rowElement.type as (props: Props) => ReactNode;
+  const openActions = (pageY: number, height: number) => {
+    const actions = find(
+      render([], () => Row(rowElement.props)),
+      (element) => element.props.ref !== undefined && element.props.onLayout !== undefined,
+    )?.props;
+    if (!actions?.ref) throw new Error("Missing delete actions");
+    actions.ref.current = {
+      measure: (done: (...values: number[]) => void) => done(0, 30, 300, height, 0, pageY),
     };
-  }
-  scroll?.onLayout?.({ nativeEvent: { layout: { y: 0, height: 500 } } });
-  const actions = rows(screen)[1]?.onDeleteActionsBottom;
-  actions?.(590);
+    actions.onLayout?.({ nativeEvent: { layout: { y: 30, height } } });
+  };
+  openActions(540, 50);
   expect(scrollTo).not.toHaveBeenCalled();
-  actions?.(700);
-  expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ y: 108, animated: true });
+  openActions(600, 52);
+  // 600 + 52 + 8 reaches 60 points past the 600 point bottom of the visible frame.
+  expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ y: 260, animated: true });
 });
