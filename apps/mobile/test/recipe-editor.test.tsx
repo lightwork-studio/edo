@@ -76,7 +76,6 @@ type Props = {
   deleteRevealed?: boolean;
   onDeleteActionsBottom?: (pageBottom: number) => void;
   onMoveShouldSetResponder?: (event: { nativeEvent: TouchPoint }) => boolean;
-  onMoveShouldSetResponderCapture?: (event: { nativeEvent: TouchPoint }) => boolean;
   onResponderGrant?: () => boolean;
   onTouchStartCapture?: (event: { nativeEvent: { touches: unknown[] } }) => void;
   ref?: { current: unknown };
@@ -461,20 +460,19 @@ it("ignores a swipe joined by a second finger or finished by another touch", () 
   expect(rows(editor()).map((row) => row.deleteRevealed)).toEqual([true, false]);
 });
 
-it("claims a sideways move from the scroll view but leaves vertical scrolling alone", () => {
+it("claims only a clearly sideways single-finger move", () => {
   const { row } = reorderEditor(["Tomato", "Onion"]);
   const name = find(row(0), (element) => element.props.onTouchStart !== undefined)?.props;
   const at = (pageX: number, pageY: number, touches = 1) => ({
     nativeEvent: { pageX, pageY, identifier: 1, touches: Array.from({ length: touches }) },
   });
   name?.onTouchStart?.(at(200, 100));
-  for (const claim of [name?.onMoveShouldSetResponder, name?.onMoveShouldSetResponderCapture]) {
-    expect(claim?.(at(192, 104))).toBe(true);
-    expect(claim?.(at(195, 100))).toBe(false);
-    expect(claim?.(at(190, 108))).toBe(false);
-    expect(claim?.(at(185, 104, 2))).toBe(false);
-  }
-  // Only a granted responder that returns true makes React Native block the native scroll view.
+  const claim = name?.onMoveShouldSetResponder;
+  expect(claim?.(at(190, 104))).toBe(true);
+  expect(claim?.(at(195, 100))).toBe(false);
+  expect(claim?.(at(190, 106))).toBe(false);
+  expect(claim?.(at(190, 104, 2))).toBe(false);
+  // Only a grant that returns true makes React Native block Android's native scroll view.
   expect(name?.onResponderGrant?.()).toBe(true);
 });
 
