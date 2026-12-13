@@ -73,7 +73,16 @@ type Props = {
   accessibilityRole?: string;
   accessibilityActions?: { name: string; label: string }[];
   onAccessibilityAction?: (event: { nativeEvent: { actionName: string } }) => void;
+  deleteRevealed?: boolean;
+  onDeleteActionsBottom?: (pageBottom: number) => void;
+  onMoveShouldSetResponder?: (event: { nativeEvent: TouchPoint }) => boolean;
+  onResponderGrant?: () => boolean;
+  onTouchStartCapture?: (event: { nativeEvent: { touches: unknown[] } }) => void;
+  ref?: { current: unknown };
   onLayout?: (event: { nativeEvent: { layout: { y: number; height: number } } }) => void;
+  label?: string;
+  onTouchStart?: (event: { nativeEvent: TouchPoint }) => void;
+  onTouchEnd?: (event: { nativeEvent: TouchPoint }) => void;
   onScroll?: (event: { nativeEvent: { contentOffset: { y: number } } }) => void;
   action?: { onPress: () => void };
   children?: ReactNode;
@@ -96,6 +105,8 @@ function find(
   if (!isValidElement<Props>(node)) return undefined;
   return matches(node) ? node : find(node.props.children, matches);
 }
+
+type TouchPoint = { pageX: number; pageY: number; identifier: number; touches: unknown[] };
 
 function findAll(
   node: ReactNode,
@@ -266,7 +277,28 @@ function reorderEditor(names: string[]) {
       (element) => element.props.accessibilityRole === "adjustable",
     )?.props;
   };
-  return { editor, rows, order, grip, onSave };
+  const row = (index: number) => {
+    const element = findAll(
+      editor(),
+      (element) => typeof element.type === "function" && element.type.name === "IngredientRow",
+    )[index];
+    if (typeof element?.type !== "function") throw new Error("Missing ingredient row");
+    const Row = element.type as (props: Props) => ReactNode;
+    return render([], () => Row(element.props));
+  };
+  const swipe = (index: number, dx: number, dy = 0) => {
+    const name = find(row(index), (element) => element.props.onTouchStart !== undefined)?.props;
+    name?.onTouchStart?.({ nativeEvent: { pageX: 200, pageY: 100, identifier: 1, touches: [{}] } });
+    name?.onTouchEnd?.({
+      nativeEvent: { pageX: 200 + dx, pageY: 100 + dy, identifier: 1, touches: [] },
+    });
+  };
+  const button = (index: number, label: string) =>
+    find(
+      row(index),
+      (element) => element.props.accessibilityLabel === label || element.props.label === label,
+    )?.props;
+  return { editor, rows, order, grip, row, swipe, button, onSave };
 }
 
 it("moves an ingredient with the screen-reader actions and saves that order", () => {
@@ -353,4 +385,131 @@ it("leaves the order alone when a held grip never moves", () => {
   grip?.move(404);
   grip?.end(404);
   expect(order()).toEqual(["item-0", "item-1"]);
+});
+
+it("reveals Delete on a left swipe, hides it on Cancel and deletes only that ingredient", () => {
+  const { editor, rows, order, swipe, button, onSave } = reorderEditor([
+    "Tomato",
+    "Tomato",
+    "Onion",
+  ]);
+  // The remove button stays available without swiping.
+  expect(button(1, "Remove Tomato")).toBeDefined();
+  swipe(1, -30);
+  expect(rows(editor())[1]?.deleteRevealed).toBe(false);
+  swipe(1, -80, 70);
+  expect(rows(editor())[1]?.deleteRevealed).toBe(false);
+  swipe(1, -80, 10);
+  expect(rows(editor()).map((row) => row.deleteRevealed)).toEqual([false, true, false]);
+  expect(button(1, "Remove Tomato")).toBeUndefined();
+  button(1, "Hide delete for Tomato")?.onPress?.();
+  expect(rows(editor())[1]?.deleteRevealed).toBe(false);
+  expect(order()).toEqual(["item-0", "item-1", "item-2"]);
+
+  swipe(1, -80);
+  swipe(0, -80);
+  // Only one row shows Delete at a time.
+  expect(rows(editor()).map((row) => row.deleteRevealed)).toEqual([true, false, false]);
+  button(0, "Delete Tomato")?.onPress?.();
+  expect(order()).toEqual(["item-1", "item-2"]);
+  expect(rows(editor()).map((row) => row.deleteRevealed)).toEqual([false, false]);
+
+  find(editor(), (element) => element.type === "PrimaryButton")?.props.onPress?.();
+  const saved = onSave.mock.calls[0]?.[0] as Recipe;
+  expect(saved.ingredients.map(({ id, portion }) => [id, portion.amount])).toEqual([
+    ["item-1", 101],
+    ["item-2", 102],
+  ]);
+});
+
+it("ignores a swipe joined by a second finger or finished by another touch", () => {
+  const { editor, rows, swipe } = reorderEditor(["Tomato", "Onion"]);
+  const touch = (pageX: number, identifier: number, touches: number) => ({
+    nativeEvent: { pageX, pageY: 100, identifier, touches: Array.from({ length: touches }) },
+  });
+  const screen = editor();
+  const rowElement = findAll(
+    screen,
+    (element) => typeof element.type === "function" && element.type.name === "IngredientRow",
+  )[0];
+  if (typeof rowElement?.type !== "function") throw new Error("Missing ingredient row");
+  const Row = rowElement.type as (props: Props) => ReactNode;
+  const name = () =>
+    find(
+      render([], () => Row(rowElement.props)),
+      (element) => element.props.onTouchStart !== undefined,
+    )?.props;
+  const outer = find(screen, (element) => element.props.onTouchStartCapture !== undefined)?.props;
+
+  // A second finger lands elsewhere in the editor during the swipe.
+  const first = name();
+  first?.onTouchStart?.(touch(200, 1, 1));
+  outer?.onTouchStartCapture?.({ nativeEvent: { touches: [{}, {}] } });
+  first?.onTouchEnd?.(touch(100, 1, 0));
+  // The swipe starts with two fingers.
+  const second = name();
+  second?.onTouchStart?.(touch(200, 1, 2));
+  second?.onTouchEnd?.(touch(100, 1, 0));
+  // A different touch ends than the one that started.
+  const third = name();
+  third?.onTouchStart?.(touch(200, 1, 1));
+  third?.onTouchEnd?.(touch(100, 2, 0));
+  expect(rows(editor()).map((row) => row.deleteRevealed)).toEqual([false, false]);
+
+  swipe(0, -100);
+  expect(rows(editor()).map((row) => row.deleteRevealed)).toEqual([true, false]);
+});
+
+it("claims only a clearly sideways single-finger move", () => {
+  const { row } = reorderEditor(["Tomato", "Onion"]);
+  const name = find(row(0), (element) => element.props.onTouchStart !== undefined)?.props;
+  const at = (pageX: number, pageY: number, touches = 1) => ({
+    nativeEvent: { pageX, pageY, identifier: 1, touches: Array.from({ length: touches }) },
+  });
+  name?.onTouchStart?.(at(200, 100));
+  const claim = name?.onMoveShouldSetResponder;
+  expect(claim?.(at(190, 104))).toBe(true);
+  expect(claim?.(at(195, 100))).toBe(false);
+  expect(claim?.(at(190, 106))).toBe(false);
+  expect(claim?.(at(190, 104, 2))).toBe(false);
+  // Only a grant that returns true makes React Native block Android's native scroll view.
+  expect(name?.onResponderGrant?.()).toBe(true);
+});
+
+it("scrolls Cancel and Delete into view when they open below the visible area", () => {
+  const { editor, rows, swipe } = reorderEditor(["Tomato", "Onion"]);
+  swipe(1, -100);
+  const screen = editor();
+  const scroll = find(screen, (element) => element.type === "ScrollView")?.props;
+  const scrollTo = vi.fn();
+  if (!scroll?.ref) throw new Error("Missing scroll view ref");
+  scroll.ref.current = {
+    scrollTo,
+    measure: (done: (...values: number[]) => void) => done(0, 0, 0, 0, 0, 100),
+  };
+  scroll.onLayout?.({ nativeEvent: { layout: { y: 0, height: 500 } } });
+  scroll.onScroll?.({ nativeEvent: { contentOffset: { y: 200 } } });
+  const rowElement = findAll(
+    screen,
+    (element) => typeof element.type === "function" && element.type.name === "IngredientRow",
+  )[1];
+  if (typeof rowElement?.type !== "function") throw new Error("Missing ingredient row");
+  expect(rows(screen)[1]?.deleteRevealed).toBe(true);
+  const Row = rowElement.type as (props: Props) => ReactNode;
+  const openActions = (pageY: number, height: number) => {
+    const actions = find(
+      render([], () => Row(rowElement.props)),
+      (element) => element.props.ref !== undefined && element.props.onLayout !== undefined,
+    )?.props;
+    if (!actions?.ref) throw new Error("Missing delete actions");
+    actions.ref.current = {
+      measure: (done: (...values: number[]) => void) => done(0, 30, 300, height, 0, pageY),
+    };
+    actions.onLayout?.({ nativeEvent: { layout: { y: 30, height } } });
+  };
+  openActions(540, 50);
+  expect(scrollTo).not.toHaveBeenCalled();
+  openActions(600, 52);
+  // 600 + 52 + 8 reaches 60 points past the 600 point bottom of the visible frame.
+  expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ y: 260, animated: true });
 });
