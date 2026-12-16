@@ -99,11 +99,31 @@ async function catalogMatch(
   }
 }
 
-/** Resolve structured extraction to BLS choices for review without changing any diary records. */
+async function resolveItems(
+  db: CatalogDatabase,
+  items: readonly DraftItem[],
+  language: BlsSearchLanguage,
+  assertActive?: () => void,
+): Promise<BlsMealDraftItem[]> {
+  const resolved: BlsMealDraftItem[] = [];
+  for (const item of items) {
+    assertActive?.();
+    const catalog = await catalogMatch(db, item.name, language);
+    resolved.push({ ...item, catalog });
+  }
+  assertActive?.();
+  return resolved;
+}
+
+/**
+ * Resolve structured extraction to BLS choices for review without changing any diary records.
+ * A caller's deadline or cancellation check can throw before a lookup or before results return.
+ */
 export async function resolveBlsMealDraft(
   db: CatalogDatabase,
   extraction: unknown,
   language: BlsSearchLanguage,
+  assertActive?: () => void,
 ): Promise<BlsMealDraftItem[]> {
   if (!Array.isArray(extraction)) {
     throw new TypeError("Invalid extracted meal batch");
@@ -112,13 +132,10 @@ export async function resolveBlsMealDraft(
   if (!Number.isSafeInteger(length) || length < 0 || length > maxDraftItems) {
     throw new TypeError("Invalid extracted meal batch");
   }
-  // Validate the entire batch before a malformed item can initiate any catalog work.
-  // The indexed loop keeps the raw extraction out of the catalog callback's closure.
+  // Copy the validated batch before catalog work and keep the raw input out of the read loop.
   const items: DraftItem[] = [];
   for (let index = 0; index < length; index += 1) {
     items.push(readItem(extraction[index]));
   }
-  return Promise.all(
-    items.map(async (item) => ({ ...item, catalog: await catalogMatch(db, item.name, language) })),
-  );
+  return resolveItems(db, items, language, assertActive);
 }
