@@ -172,3 +172,107 @@ test("publishes OTA only after delivery and reserves a manual rebuild for its ow
     }),
   ).toEqual({ action: "build" });
 });
+
+test("recovers the recorded local build without starting another upload", () => {
+  const preparedAt = Date.now() - 60_000;
+  const archive = {
+    revision: "c".repeat(40),
+    runtime,
+    runId: "51",
+    marketingVersion: "0.1.0",
+    buildNumber: "3",
+    archiveSha256: "e".repeat(64),
+    preparedAt,
+  };
+  const local = { ...input, builds: [], localArchives: [archive], runId: "52" };
+  const submissionId = "e80da343-ecaa-4ce8-8a5e-55eee55aa1be";
+  const scheduled = { ...archive, submissionId };
+  const exactSubmission = { ...submission, id: submissionId, submittedBuild: null };
+  const uploaded = { ...receipt, uploadedDate: new Date(preparedAt + 1000).toISOString() };
+  expect(planPreflight(local)).toEqual({ action: "verify-local", archive });
+  expect(planPreflight({ ...local, forceBuild: true })).toEqual({
+    action: "verify-local",
+    archive,
+  });
+  expect(planPreflight({ ...local, forceBuild: true, reconciledRunId: "99" })).toEqual({
+    action: "verify-local",
+    archive,
+  });
+  expect(planPreflight({ ...local, forceBuild: true, reconciledRunId: archive.runId })).toEqual({
+    action: "build",
+  });
+  expect(
+    planPreflight({ ...local, forceBuild: true, runId: archive.runId, revision: archive.revision }),
+  ).toEqual({ action: "verify-local", archive });
+  const appStoreMatch = {
+    ...local,
+    testFlight: {
+      ...testFlight,
+      memberBuildIds: [uploaded.id],
+      builds: [uploaded],
+      knownBuilds: [uploaded],
+    },
+  };
+  expect(planPreflight(appStoreMatch)).toEqual({ action: "verify-local", archive });
+  const delivered = {
+    ...appStoreMatch,
+    localArchives: [scheduled],
+    submissions: [exactSubmission],
+  };
+  expect(planPreflight(delivered)).toMatchObject({ action: "ota", buildId: uploaded.id });
+  expect(planPreflight({ ...delivered, forceBuild: true })).toEqual({ action: "build" });
+  expect(
+    planPreflight({
+      ...delivered,
+      forceBuild: true,
+      reconciledRunId: archive.runId,
+      submissions: [{ ...exactSubmission, status: "IN_PROGRESS" }],
+    }),
+  ).toEqual({ action: "verify-local", archive: scheduled });
+  expect(
+    planPreflight({
+      ...local,
+      forceBuild: true,
+      reconciledRunId: archive.runId,
+      testFlight: { ...testFlight, knownBuilds: [{ ...uploaded, processingState: "PROCESSING" }] },
+    }),
+  ).toEqual({ action: "verify-local", archive });
+  for (const unrelated of [
+    { ...exactSubmission, id: buildId },
+    { ...exactSubmission, submittedBuild: { id: buildId } },
+    { ...exactSubmission, status: "IN_PROGRESS" },
+  ]) {
+    expect(planPreflight({ ...delivered, submissions: [unrelated] })).toEqual({
+      action: "verify-local",
+      archive: scheduled,
+    });
+  }
+  expect(() =>
+    planPreflight({ ...delivered, submissions: [{ ...exactSubmission, status: "ERRORED" }] }),
+  ).toThrow("EAS did not deliver the exact local submission");
+  expect(
+    planPreflight({ ...delivered, testFlight: { ...delivered.testFlight, memberBuildIds: [] } }),
+  ).toEqual({ action: "verify-local", archive: scheduled });
+  expect(
+    planPreflight({
+      ...local,
+      localArchives: [{ ...archive, buildNumber: "2" }, scheduled],
+      submissions: [{ ...exactSubmission, status: "IN_PROGRESS" }],
+    }),
+  ).toEqual({ action: "verify-local", archive: scheduled });
+  expect(planPreflight({ ...delivered, runtime: "d".repeat(40) })).toEqual({ action: "build" });
+  const earlierUpload = { ...uploaded, uploadedDate: new Date(preparedAt - 2000).toISOString() };
+  expect(() =>
+    planPreflight({
+      ...delivered,
+      testFlight: {
+        ...delivered.testFlight,
+        builds: [earlierUpload],
+        knownBuilds: [earlierUpload],
+      },
+    }),
+  ).toThrow("Apple build identity does not match");
+  expect(() =>
+    planPreflight({ ...local, localArchives: [archive, { ...archive, runId: "52" }] }),
+  ).toThrow("Conflicting local Preflight archives");
+});
