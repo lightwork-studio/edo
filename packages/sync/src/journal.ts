@@ -111,6 +111,11 @@ function verifyScope(binding: Binding | null, session: NegotiatedSync): Binding 
   return binding;
 }
 
+function requireBoundServer(binding: Binding, server: string) {
+  if (binding.server !== server)
+    throw new SyncWireError("account-changed", "This diary belongs to a different sync server");
+}
+
 function storedRecord(row: Row) {
   const { kind, id, attempt_id: attemptId, attempt_release: release, content } = row;
   if (
@@ -466,12 +471,14 @@ export function openSyncJournal(db: JournalSqlite, requireCurrentStorage?: () =>
   function requireActiveSession(session: NegotiatedSync) {
     if (activeSession !== session)
       throw new SyncWireError("update-required", "Bind the active connection before syncing");
-    serverForSession(session);
+    return serverForSession(session);
   }
 
   function checkSession(session: NegotiatedSync) {
-    requireActiveSession(session);
-    return verifyScope(savedBinding(db), session);
+    const server = requireActiveSession(session);
+    const binding = verifyScope(savedBinding(db), session);
+    requireBoundServer(binding, server);
+    return binding;
   }
 
   return {
@@ -483,11 +490,7 @@ export function openSyncJournal(db: JournalSqlite, requireCurrentStorage?: () =>
       transact(() => {
         const binding = savedBinding(db);
         if (binding) {
-          if (binding.server !== endpoint)
-            throw new SyncWireError(
-              "account-changed",
-              "This diary belongs to a different sync server",
-            );
+          requireBoundServer(binding, endpoint);
           verifyScope(binding, session);
           if (session.revision < binding.revision) {
             throw new SyncWireError("cursor-reset", "This account revision moved backwards");
