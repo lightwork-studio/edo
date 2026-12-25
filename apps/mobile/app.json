@@ -43,7 +43,8 @@
           }
         }
       ],
-      ["expo-asset", { "assets": ["./assets/fonts/inter_license.json"] }]
+      ["expo-asset", { "assets": ["./assets/fonts/inter_license.json"] }],
+      "./plugins/pinned-pods.js"
     ],
     "locales": {
       "de": {

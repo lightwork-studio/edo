@@ -25,6 +25,19 @@ profile. Keep the internal TestFlight group and its scope stable. Expo manages t
 profile. TestFlight version 0.1.0 build 1 predates Expo Update. Install the first automated
 Preflight binary to receive subsequent updates.
 
+The native worker runs `pod install` next to the signing credentials. Left alone, it takes a pod
+that a native module names without a version from CocoaPods' public repository, at its newest
+release and from a git tag that can be moved. When the prebuilt React Native or Hermes download
+looks unavailable, it builds them from source with more of those. The config plugin
+`apps/mobile/plugins/pinned-pods.js` pins such pods to the commit of a release and makes
+`pod install` stop instead of building React Native or Hermes from source. After `pod install`,
+every iOS build runs `apps/mobile/scripts/pod-pins.mts` on the `Podfile.lock`
+(`eas-build-post-install`) and stops before compiling when a pod comes from that repository, from
+git without a commit or from a URL, or when a pin is unused. When a dependency update brings such
+a pod or needs a newer release, check the release, then pin its commit
+(`git ls-remote <repository> <tag>`). Each change to the pins changes the runtime version and
+needs a new native build.
+
 Check the installed beta on both platforms before external release.
 [Device smoke and recovery checklist](beta-smoke.md)
 
