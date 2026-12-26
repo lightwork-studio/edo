@@ -1,0 +1,109 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { URL } from "node:url";
+import { expect, test } from "vitest";
+
+const read = (name: string) =>
+  readFileSync(
+    new URL(`../../../.github/workflows/${name}.yml`, import.meta.url),
+    "utf8",
+  ).replaceAll("\r\n", "\n");
+
+/** The workflow's jobs by name: the text under `jobs:`, split at two-space keys. */
+const jobs = (workflow: string): Record<string, string> =>
+  Object.fromEntries(
+    workflow
+      .slice(workflow.indexOf("\njobs:\n"))
+      .split(/\n(?= {2}[\w-]+:\n)/)
+      .slice(1)
+      .map((job) => [job.trim().split(":")[0], job]),
+  );
+const permissions = (job = "") => job.match(/^ {4}permissions:\n((?: {6}.+\n)+)/m)?.[1];
+
+const workflow = read("preflight-publish");
+const all = jobs(workflow);
+const caller = jobs(read("preflight")).publish ?? "";
+
+test("builds the app in a job that holds nothing to steal", () => {
+  const build = all.build ?? "";
+  // The native build runs whatever CocoaPods fetched. An environment, a secret, a write permission
+  // or a token left by checkout would hand it something to steal.
+  expect(build).toContain('scripts/build-app.sh "$RUNNER_TEMP/app.tar"');
+  expect(build).not.toMatch(/environment:|secrets\b|github\.token|GITHUB_TOKEN/i);
+  expect(permissions(build)).toBe("      contents: read\n");
+  expect(build).toContain("persist-credentials: false");
+  // Every other job stays away from the native build, and only publish gets the app.
+  for (const [name, job] of Object.entries(all)) {
+    if (name === "build") continue;
+    expect(job, name).not.toMatch(/build-app|pod install|xcodebuild|prebuild/);
+    expect(job.includes("name: edo-preflight-unsigned"), name).toBe(name === "publish");
+  }
+});
+
+test("neither writes nor restores a cache that other workflows share", () => {
+  expect(caller).toMatch(/^ {4}cache-mode: none$/m);
+  expect(workflow).not.toMatch(/^\s*(- )?(cache|package-manager-cache):|actions\/cache/m);
+});
+
+test("unpacks artifacts only with a release that keeps their files in the folder given", () => {
+  // Older ones let a zip with "a/../../b" write anywhere, such as over the scripts that the job
+  // with the credentials runs next (GHSA-6jrj-vc65-c983).
+  const folder = new URL("../../../.github/workflows/", import.meta.url);
+  const used = readdirSync(folder).flatMap(
+    (name) => readFileSync(new URL(name, folder), "utf8").match(/download-artifact@\w+/g) ?? [],
+  );
+  expect(new Set(used)).toEqual(
+    new Set(["download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"]),
+  );
+});
+
+test("does nothing with a credential while publishing is paused", () => {
+  for (const name of ["decide", "ota", "publish"]) {
+    const steps = (all[name] ?? "").split(/\n(?= {6}- )/).slice(1);
+    expect(steps.length, name).toBeGreaterThan(4);
+    for (const step of steps) {
+      // The upload has only what an earlier step made.
+      const condition = step.includes("upload-artifact")
+        ? "if: steps.release.outputs.action == 'ota'"
+        : "if: vars.EDO_PREFLIGHT_ENABLED == 'true'";
+      expect(step, name).toContain(condition);
+    }
+  }
+});
+
+test("lets only the record job write, and it runs no code from the repository", () => {
+  for (const [name, job] of Object.entries(all)) {
+    // Each job names its permissions, so none falls back to what the caller has.
+    expect(permissions(job), name).toBeDefined();
+    if (name !== "record") expect(permissions(job), name).not.toContain("write");
+  }
+  const record = all.record ?? "";
+  expect(permissions(record)).toBe("      deployments: write\n");
+  expect(record).not.toMatch(/environment:|secrets\.|uses:|scripts\//i);
+  expect(record.slice(record.indexOf("run: |"))).not.toContain("${{");
+});
+
+test("records a build where the release script looks for it, with all it needs", () => {
+  expect(all.record).toContain("-f environment=edo-preflight -f task=ios-build");
+  for (const field of ["runtime", "version", "build"]) {
+    expect(all.record).toContain(`"payload[${field}]=$`);
+  }
+  // Also after a publish that failed once the build was up: it mustn't be uploaded again.
+  expect(all.record).toContain("if: ${{ !cancelled() && needs.publish.outputs.built != '' }}");
+  const script = readFileSync(new URL("../scripts/publish-preflight.sh", import.meta.url), "utf8");
+  expect(script).toContain("deployments?environment=edo-preflight&task=ios-build&per_page=1");
+});
+
+test("passes on every secret it names, and holds the queue from the decision to the delivery", () => {
+  // A secret the caller doesn't pass is empty in there, even one of the environment.
+  const names = [...new Set(workflow.match(/(?<=secrets\.)\w+/g))].sort();
+  expect(names).toHaveLength(4);
+  const passed = [...caller.matchAll(/^ {6}(\w+): \$\{\{ secrets\.\1 \}\}$/gm)];
+  expect(passed.map(([, name]) => name).sort()).toEqual(names);
+  expect(caller).toMatch(/^ {6}group: edo-preflight-ios\n {6}queue: max$/m);
+  expect(workflow).not.toContain("concurrency:");
+  // publish may skip the check for a newer commit only in the attempt that decided.
+  expect(all.decide).toContain("attempt: ${{ github.run_attempt }}");
+  expect(all.publish).toContain(
+    "PREFLIGHT_DECIDED: ${{ needs.decide.outputs.attempt == github.run_attempt }}",
+  );
+});
