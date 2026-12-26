@@ -37,11 +37,13 @@ every value can be checked against the profile. Keep the internal TestFlight gro
 stable. Expo manages the iOS signing certificate and profile. Builds up to 19 were made on Expo's
 servers and aren't recorded.
 
-A native module may ask for a pod without an exact version. `pod install` would take the newest release
-of it from CocoaPods' public repository, so `apps/mobile/plugins/pinned-pods.js` pins each to the commit of a
-release, and `apps/mobile/scripts/check-pods.sh` stops a build with one that has no pin. When a dependency update
-brings such a pod or needs a newer release, look through that release, then pin its commit
-(`git ls-remote <repository> <tag>`). Changing a pin changes the runtime version, like any native change.
+A native module may ask for a pod without an exact version. `pod install` would take the newest
+release of it from CocoaPods' public repository, so `apps/mobile/plugins/pinned-pods.js` pins each
+to the commit of a release, and `apps/mobile/scripts/check-pods.sh` stops a build with one that has
+no pin, or with a Swift package that a pod asks for. When a dependency update brings such a pod or
+needs a newer release, look through that release, then pin its commit: the `^{}` line of `git
+ls-remote <repository> '<tag>*'`, or the tag's own line if it has none. Changing a pin changes the
+runtime version, like any native change.
 
 Check the installed beta on both platforms before external release.
 [Device smoke and recovery checklist](beta-smoke.md)

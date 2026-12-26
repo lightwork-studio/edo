@@ -4,23 +4,25 @@
 // pod that needs a pin and has none. To add or change one, see docs/preflight-release.md.
 const { withPodfile } = require("expo/config-plugins");
 
-const pods = [
+const pins = {
   // 5.2.4, for expo-updates.
-  "pod 'ReachabilitySwift', :git => 'https://github.com/ashleymills/Reachability.swift.git', :commit => '21d1dc412cfecbe6e34f1f4c4eb88d3f912654a6'",
-];
+  ReachabilitySwift:
+    ":git => 'https://github.com/ashleymills/Reachability.swift.git', :commit => '21d1dc412cfecbe6e34f1f4c4eb88d3f912654a6'",
+};
 
 module.exports = (config) =>
   withPodfile(config, (podfile) => {
-    const { contents } = podfile.modResults;
-    // The app's own target. Prebuild may run again on a Podfile that has the pins.
-    const anchor = /^([ \t]*)use_expo_modules!.*$/m;
+    // Prebuild may run again on a Podfile that has pins, which may be old.
+    const contents = podfile.modResults.contents.replace(
+      new RegExp(`^ *pod '(${Object.keys(pins).join("|")})', :git => .*\\n`, "gm"),
+      "",
+    );
+    // In the app's own target.
+    const anchor = /^ *use_expo_modules!.*\n/m;
     if (!anchor.test(contents)) {
       throw new Error("pinned-pods: the Podfile has no use_expo_modules! to put the pins after.");
     }
-    podfile.modResults.contents = contents.replace(anchor, (line, indent) =>
-      [line, ...pods.filter((pod) => !contents.includes(pod)).map((pod) => indent + pod)].join(
-        "\n",
-      ),
-    );
+    const lines = Object.entries(pins).map(([name, source]) => `  pod '${name}', ${source}\n`);
+    podfile.modResults.contents = contents.replace(anchor, (line) => line + lines.join(""));
     return podfile;
   });

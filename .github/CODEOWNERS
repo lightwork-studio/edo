@@ -12,6 +12,7 @@
 /apps/mobile/eas.json @webertim
 /apps/mobile/metro.config.* @webertim
 /apps/mobile/patches/ @webertim
+/apps/mobile/plugins/ @webertim
 /apps/mobile/scripts/ @webertim
 /docs/data-compatibility.md @webertim
 /docs/review-and-merge.md @webertim
