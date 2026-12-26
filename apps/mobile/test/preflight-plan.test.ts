@@ -45,6 +45,13 @@ test("builds when the newest build can't take the update, or when asked to", () 
   expect(
     planPreflight({ ...input, testFlight: { ...testFlight, knownBuilds: [expired], builds: [] } }),
   ).toEqual({ action: "build" });
+  // Its record is missing, so nobody knows which updates it takes.
+  const newer = { ...receipt, id: "newer", buildNumber: "100" };
+  expect(
+    planPreflight({ ...input, testFlight: { ...testFlight, builds: [receipt, newer] } }),
+  ).toEqual({
+    action: "build",
+  });
 });
 
 test("ships no update while the testers don't have the recorded build", () => {
@@ -95,12 +102,13 @@ test("stops at a build Apple rejected instead of uploading the same again", () =
 });
 
 test("fails closed for malformed records and for stale or foreign TestFlight evidence", () => {
+  const stale = { ...testFlight, observedAt: Date.now() - 10 * 60_000 };
+  expect(() => planPreflight({ ...input, testFlight: stale })).toThrow("evidence is too old");
   for (const wrong of [
     { runtime: "" },
     { newest: { ...newest, version: "malformed" } },
     { newest: { ...newest, build: "  " } },
     { newest: { runtime } as typeof newest },
-    { testFlight: { ...testFlight, observedAt: Date.now() - 10 * 60_000 } },
     { testFlight: { ...testFlight, appStoreAppId: "123456789" } },
     { testFlight: { ...testFlight, group: "Public beta" } },
     { testFlight: { ...testFlight, groupId: "dfecd1e1-9a43-41a8-b75b-3c0bdd36d68a" } },

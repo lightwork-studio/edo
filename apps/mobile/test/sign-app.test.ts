@@ -217,7 +217,7 @@ it.skipIf(process.platform === "win32")(
         "Symbols/A.symbols",
       ]),
     );
-    const mode = execFileSync("unzip", ["-Z", run.ipa, "Payload/EdoPreflight.app/Polso"], {
+    const mode = execFileSync("unzip", ["-Z", run.ipa, "Payload/EdoPreflight.app/EdoPreflight"], {
       encoding: "utf8",
     });
     expect(mode).toMatch(/^-rwxr-xr-x/);

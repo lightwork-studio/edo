@@ -41,8 +41,9 @@ if [[ "$stage" == deliver ]]; then
     '{runtime:$runtime,version:$version,build:$build}' > "$work/newest.json"
   deadline=$((SECONDS + 1500))
   while true; do
-    node scripts/preflight-apple.mts > "$work/testflight.json"
-    FORCE_BUILD=false plan "$runtime"
+    # Apple's API may fail once in all that time.
+    action=wait
+    if node scripts/preflight-apple.mts > "$work/testflight.json"; then FORCE_BUILD=false plan "$runtime"; fi
     if [[ "$action" == ota ]]; then
       printf 'Edo iOS build %s is available in internal TestFlight.\n' "$PREFLIGHT_BUILD" >> "$GITHUB_STEP_SUMMARY"
       exit 0
@@ -151,7 +152,7 @@ case "$stage" in
         ;;
       *)
         echo "Testers don't have build $(jq -r '.build' "$work/plan.json") yet, so its update can't ship." \
-          "Re-run this once TestFlight has it, or dispatch force_build if it never arrives." >&2
+          "Re-run all jobs once TestFlight has it, or dispatch force_build if it never arrives." >&2
         exit 1
         ;;
     esac

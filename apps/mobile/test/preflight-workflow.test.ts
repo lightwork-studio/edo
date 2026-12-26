@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { URL } from "node:url";
 import { expect, test } from "vitest";
 
@@ -42,6 +42,32 @@ test("builds the app in a job that holds nothing to steal", () => {
 test("neither writes nor restores a cache that other workflows share", () => {
   expect(caller).toMatch(/^ {4}cache-mode: none$/m);
   expect(workflow).not.toMatch(/^\s*(- )?(cache|package-manager-cache):|actions\/cache/m);
+});
+
+test("unpacks artifacts only with a release that keeps their files in the folder given", () => {
+  // Older ones let a zip with "a/../../b" write anywhere, such as over the scripts that the job
+  // with the credentials runs next (GHSA-6jrj-vc65-c983).
+  const folder = new URL("../../../.github/workflows/", import.meta.url);
+  const used = readdirSync(folder).flatMap(
+    (name) => readFileSync(new URL(name, folder), "utf8").match(/download-artifact@\w+/g) ?? [],
+  );
+  expect(new Set(used)).toEqual(
+    new Set(["download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"]),
+  );
+});
+
+test("does nothing with a credential while publishing is paused", () => {
+  for (const name of ["decide", "ota", "publish"]) {
+    const steps = (all[name] ?? "").split(/\n(?= {6}- )/).slice(1);
+    expect(steps.length, name).toBeGreaterThan(4);
+    for (const step of steps) {
+      // The upload has only what an earlier step made.
+      const condition = step.includes("upload-artifact")
+        ? "if: steps.release.outputs.action == 'ota'"
+        : "if: vars.EDO_PREFLIGHT_ENABLED == 'true'";
+      expect(step, name).toContain(condition);
+    }
+  }
 });
 
 test("lets only the record job write, and it runs no code from the repository", () => {

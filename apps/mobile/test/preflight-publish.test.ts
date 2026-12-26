@@ -95,8 +95,10 @@ function run(
   options: {
     /** The newest recorded build. */
     newest?: object | null;
-    /** Whether the testers have it: at once, or for deliver after the second look. */
+    /** Whether the testers have it: at once, or for deliver after a failed and an empty look. */
     delivered?: boolean | "later";
+    /** Apple refused the build. */
+    rejected?: boolean;
     forceBuild?: boolean;
     shared?: boolean;
     /** Main moves on while the script runs. */
@@ -124,7 +126,12 @@ function run(
     isInternalGroup: true,
     observedAt: Date.now(),
   };
-  const unavailable = { ...fixture, memberBuildIds: [], knownBuilds: [], builds: [] };
+  const unavailable = {
+    ...fixture,
+    memberBuildIds: [],
+    knownBuilds: options.rejected ? [{ ...receipt, processingState: "INVALID" }] : [],
+    builds: [],
+  };
   const available = {
     ...fixture,
     memberBuildIds: [receipt.id],
@@ -150,7 +157,8 @@ function run(
 if (!process.env.ASC_API_KEY_P8 || process.env.EXPO_TOKEN) process.exit(6);
 appendFileSync(process.env.MOCK_LOOKS, "x");
 const looks = readFileSync(process.env.MOCK_LOOKS, "utf8").length;
-const there = process.env.MOCK_DELIVERED === "true" || (process.env.MOCK_DELIVERED === "later" && looks > 1);
+if (process.env.MOCK_DELIVERED === "later" && looks === 1) process.exit(1);
+const there = process.env.MOCK_DELIVERED === "true" || (process.env.MOCK_DELIVERED === "later" && looks > 2);
 console.log(there ? process.env.MOCK_AVAILABLE : process.env.MOCK_UNAVAILABLE);`,
     );
     const tool = (name: string, text: string) =>
@@ -363,4 +371,7 @@ test("waits until the testers have the uploaded build", () => {
   const delivered = run("deliver", { delivered: "later", forceBuild: true });
   expect(delivered.status, delivered.diagnostic).toBe(0);
   expect(delivered.summary).toContain("build 3 is available in internal TestFlight");
+  const rejected = run("deliver", { rejected: true });
+  expect(rejected.status).toBe(1);
+  expect(rejected.diagnostic).toContain("Apple rejected build 3");
 });

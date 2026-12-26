@@ -78,7 +78,7 @@ function unexpired(value: unknown, now: number) {
  * counts, because it is the one they have:
  * - `ota`: it takes an update with this runtime, and the internal group has it.
  * - `wait`: it would take the update, but the group doesn't have it (yet).
- * - `build`: they need a new one.
+ * - `build`: they need a new one, or have a newer one that isn't recorded.
  */
 export function planPreflight({ runtime, newest, forceBuild, testFlight }: PlanInput) {
   const now = Date.now();
@@ -92,16 +92,24 @@ export function planPreflight({ runtime, newest, forceBuild, testFlight }: PlanI
     testFlight.isInternalGroup !== true ||
     !Number.isFinite(testFlight.observedAt) ||
     testFlight.observedAt > now + 30_000 ||
-    now - testFlight.observedAt > maxReceiptAgeMs ||
     !Array.isArray(testFlight.memberBuildIds) ||
     !Array.isArray(testFlight.knownBuilds) ||
     !Array.isArray(testFlight.builds)
   ) {
     throw new Error("Invalid Edo Preflight planning evidence.");
   }
+  if (now - testFlight.observedAt > maxReceiptAgeMs) {
+    throw new Error(
+      "The TestFlight evidence is too old. Re-run all jobs, not only the failed ones.",
+    );
+  }
   if (forceBuild || newest?.runtime !== runtime) return { action: "build" };
 
   const { version, build } = newest;
+  // A build whose record is missing, or an old one recorded late: the update wouldn't reach testers.
+  if (testFlight.builds.some(({ buildNumber }) => Number(buildNumber) > Number(build))) {
+    return { action: "build" };
+  }
   const isNewest = (receipt: Omit<TestFlightBuild, "internalBuildState">) =>
     receipt?.platform === "IOS" &&
     receipt.marketingVersion === version &&
@@ -133,7 +141,7 @@ if (import.meta.main) {
   try {
     console.log(JSON.stringify(planPreflight(JSON.parse(readFileSync(0, "utf8")) as PlanInput)));
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith("Apple rejected")) {
+    if (error instanceof Error && /^(Apple rejected|The TestFlight evidence)/.test(error.message)) {
       console.error(error.message);
     } else {
       console.error("Could not plan an Edo iOS Preflight release from the supplied evidence.");

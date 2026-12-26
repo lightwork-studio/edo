@@ -49,8 +49,8 @@ the build: re-run that job before the next build is recorded, since the newest r
 newest build. After that, dispatch **force_build** instead.
 
 While a recorded build isn't active in the internal group, revisions with its runtime don't ship.
-If **deliver** gives up, check the build in App Store Connect and re-run the newest run once the group
-has it. An Apple processing rejection needs investigation before a new **force_build** run.
+If **deliver** gives up, check the build in App Store Connect. Once the group has it, open the newest
+run and re-run all of its jobs, since only that reads TestFlight again. An Apple processing rejection needs investigation before a new **force_build** run.
 
 To roll back an OTA, set `EDO_PREFLIGHT_ENABLED` to `false`. Wait for active publishing runs to
 finish or cancel them, and check whether EAS still has a submission in progress.
