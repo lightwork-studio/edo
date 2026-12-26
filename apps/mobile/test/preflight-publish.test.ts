@@ -4,36 +4,13 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { URL } from "node:url";
 import { expect, test, vi } from "vitest";
-import { appStoreApp, preflightGroup, preflightGroupId } from "../scripts/preflight-delivery.mts";
+import { appStoreApp, preflightGroup, preflightGroupId } from "../scripts/preflight-plan.mts";
 
 vi.setConfig({ testTimeout: 30_000 });
 
 const revision = "a".repeat(40);
 const runtime = "b".repeat(40);
-const buildId = "719fd3d0-36c3-4a54-8015-febf597839a8";
-const expoProject = "fd9dba15-d0b8-4594-a2b0-aed4cc0a0b7a";
-const signedBuild = {
-  id: buildId,
-  app: { id: expoProject },
-  appIdentifier: "studio.lightwork.edo",
-  appVersion: "0.1.0",
-  appBuildVersion: "3",
-  gitCommitHash: revision,
-  buildProfile: "preflight",
-  platform: "IOS",
-  distribution: "STORE",
-  isForIosSimulator: false,
-  status: "FINISHED",
-  runtime: { version: runtime },
-  updateChannel: { name: "preflight" },
-};
-const submission = {
-  app: { id: expoProject },
-  iosConfig: { ascAppIdentifier: appStoreApp },
-  platform: "IOS",
-  status: "FINISHED",
-  submittedBuild: { id: buildId },
-};
+const newest = { runtime, version: "0.1.0", build: "3" };
 const receipt = {
   id: "86848d23-8f82-437a-8bb3-43a06c083d91",
   marketingVersion: "0.1.0",
@@ -54,35 +31,98 @@ const channel = {
   }),
 };
 
+// Stands in for the Expo CLIs: records each EAS command and what it could see while it ran.
+const PNPM = `#!/usr/bin/env node
+const fs = require("node:fs");
+const { env } = process;
+const args = process.argv.slice(2);
+if (args.shift() !== "exec") process.exit(4);
+const cli = args.shift();
+const holds = ["ASC_API_KEY_P8", "ASC_API_KEY_PATH", "GH_TOKEN"].filter((name) => env[name]);
+if (cli === "expo-updates") {
+  if (holds.length > 0 || env.EXPO_TOKEN) process.exit(11);
+  console.log(JSON.stringify({ runtimeVersion: env.MOCK_RUNTIME })); process.exit(0);
+}
+if (cli === "expo") {
+  if (holds.length > 0 || env.EXPO_TOKEN || args[0] !== "export") process.exit(12);
+  const dir = args[args.indexOf("--output-dir") + 1];
+  fs.mkdirSync(dir); fs.writeFileSync(dir + "/metadata.json", "{}"); process.exit(0);
+}
+if (cli !== "eas") process.exit(4);
+const call = { args, holds };
+const flag = (name) => args[args.indexOf(name) + 1];
+switch (args[0]) {
+  case "env:pull": fs.writeFileSync(flag("--path"), env.MOCK_PREVIEW); break;
+  case "channel:list":
+    if (env.MOCK_STALE) fs.writeFileSync(env.MOCK_MOVED, "moved");
+    console.log(env.MOCK_CHANNELS); break;
+  case "build":
+    call.signer = { plugin: env.EAS_LOCAL_BUILD_PLUGIN_PATH, runtime: env.EDO_EXPECTED_RUNTIME, app: env.EDO_UNSIGNED_APP };
+    // What the untrusted app could make the signer print.
+    console.error("::set-output name=built::forged-in-build");
+    if (env.MOCK_SIGNING_FAILS) process.exit(5);
+    fs.writeFileSync(flag("--output"), "the signed app");
+    call.mode = (fs.statSync(flag("--output")).mode & 0o777).toString(8);
+    fs.writeFileSync(env.EDO_SIGNED_BUILD_FILE, JSON.stringify({ version: "0.1.0", build: "3" })); break;
+  case "submit":
+    call.key = fs.readFileSync(env.ASC_API_KEY_PATH, "utf8");
+    call.keyId = env.ASC_API_KEY_ID; call.issuer = env.ASC_API_ISSUER_ID;
+    call.sent = fs.readFileSync(flag("--path"), "utf8");
+    console.error("::set-output name=built::forged-in-submit");
+    if (env.MOCK_UPLOAD_FAILS) process.exit(1);
+    break;
+  case "update":
+    if (!args.includes("--skip-bundler") || flag("--branch") !== "preflight" ||
+      !fs.existsSync(flag("--input-dir") + "/metadata.json")) process.exit(9);
+    break;
+  default: process.exit(10);
+}
+fs.appendFileSync(env.MOCK_TRACE, JSON.stringify(call) + "\\n");
+`;
+type Call = {
+  args: string[];
+  holds: string[];
+  signer?: { plugin: string; runtime: string; app: string };
+  mode?: string;
+  key?: string;
+  keyId?: string;
+  issuer?: string;
+  sent?: string;
+};
+
 function run(
-  stage: "expo" | "await" | "ota" | "submit",
+  stage: "decide" | "ota" | "publish" | "deliver",
   options: {
-    delivered?: boolean;
+    /** The newest recorded build. */
+    newest?: object | null;
+    /** Whether the testers have it: at once, or for deliver after the second look. */
+    delivered?: boolean | "later";
+    forceBuild?: boolean;
     shared?: boolean;
+    /** Main moves on while the script runs. */
     stale?: boolean;
+    /** Main moved on before it. */
+    moved?: boolean;
+    decided?: boolean;
     preview?: string;
-    buildCommit?: string;
-    handedOffBuildNumber?: string;
-    nativeHandoff?: string;
-    submissionHandoff?: string;
+    macRuntime?: string;
+    signingFails?: boolean;
+    uploadFails?: boolean;
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "edo-preflight-release-test-"));
   const mobile = join(root, "mobile");
   const bin = join(root, "bin");
   const trace = join(root, "trace");
-  const state = join(root, "submitted");
   const output = join(root, "output");
+  const summary = join(root, "summary");
   const expoBundle = join(root, "ota");
-  const nativeFile = join(root, "native-archive.json");
-  const trustedFile = join(root, "trusted.json");
-  const observedAt = Date.now();
   const fixture = {
     appStoreAppId: appStoreApp,
     group: preflightGroup,
     groupId: preflightGroupId,
     isInternalGroup: true,
-    observedAt,
+    observedAt: Date.now(),
   };
   const unavailable = { ...fixture, memberBuildIds: [], knownBuilds: [], builds: [] };
   const available = {
@@ -94,94 +134,47 @@ function run(
   try {
     mkdirSync(join(mobile, "scripts"), { recursive: true });
     mkdirSync(bin);
-    writeFileSync(trace, "");
-    writeFileSync(output, "");
-    writeFileSync(trustedFile, "[]");
+    for (const file of [trace, output, summary]) writeFileSync(file, "");
+    if (options.moved) writeFileSync(join(root, "main-moved"), "");
     if (stage === "ota") {
       mkdirSync(expoBundle);
       writeFileSync(join(expoBundle, "metadata.json"), "{}");
     }
     copyFileSync(new URL("../eas.json", import.meta.url), join(mobile, "eas.json"));
-    for (const name of [
-      "publish-preflight.sh",
-      "preflight-plan.mts",
-      "preflight-delivery.mts",
-      "check-preflight-env.cjs",
-    ]) {
+    for (const name of ["publish-preflight.sh", "preflight-plan.mts", "check-preflight-env.cjs"]) {
       copyFileSync(new URL(`../scripts/${name}`, import.meta.url), join(mobile, "scripts", name));
     }
     writeFileSync(
       join(mobile, "scripts", "preflight-apple.mts"),
-      [
-        'import { existsSync } from "node:fs";',
-        "console.log(existsSync(process.env.MOCK_STATE) ? process.env.MOCK_AVAILABLE : process.env.MOCK_UNAVAILABLE);",
-      ].join("\n"),
+      `import { appendFileSync, readFileSync } from "node:fs";
+if (!process.env.ASC_API_KEY_P8 || process.env.EXPO_TOKEN) process.exit(6);
+appendFileSync(process.env.MOCK_LOOKS, "x");
+const looks = readFileSync(process.env.MOCK_LOOKS, "utf8").length;
+const there = process.env.MOCK_DELIVERED === "true" || (process.env.MOCK_DELIVERED === "later" && looks > 1);
+console.log(there ? process.env.MOCK_AVAILABLE : process.env.MOCK_UNAVAILABLE);`,
     );
-    writeFileSync(
-      join(bin, "git"),
-      [
-        "#!/usr/bin/env node",
-        'const { existsSync } = require("node:fs");',
-        'if (process.argv[2] === "rev-parse") console.log(process.env.TARGET);',
-        'if (process.argv[2] === "ls-remote") {',
-        "  const moved = existsSync(process.env.MOCK_MOVED);",
-        '  console.log((moved ? "d".repeat(40) : process.env.TARGET) + "\\trefs/heads/main");',
-        "}",
-      ].join("\n"),
-      { mode: 0o700 },
+    const tool = (name: string, text: string) =>
+      writeFileSync(join(bin, name), text, { mode: 0o700 });
+    tool(
+      "git",
+      `#!/usr/bin/env node
+const { existsSync } = require("node:fs");
+if (process.argv[2] === "rev-parse") console.log(process.env.TARGET);
+if (process.argv[2] === "ls-remote")
+  console.log((existsSync(process.env.MOCK_MOVED) ? "d".repeat(40) : process.env.TARGET) + "\\trefs/heads/main");`,
     );
-    writeFileSync(join(bin, "sleep"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o700 });
-    writeFileSync(
-      join(bin, "pnpm"),
-      [
-        "#!/usr/bin/env node",
-        'const fs = require("node:fs");',
-        "const args = process.argv.slice(2);",
-        'if (args.shift() !== "exec") process.exit(4);',
-        "const cli = args.shift();",
-        'if (cli === "expo-updates") {',
-        "  if (process.env.ASC_API_KEY_P8 || process.env.EXPO_TOKEN) process.exit(11);",
-        "  console.log(JSON.stringify({runtimeVersion: process.env.MOCK_RUNTIME})); process.exit(0);",
-        "}",
-        'if (cli === "expo") {',
-        '  if (process.env.ASC_API_KEY_P8 || process.env.EXPO_TOKEN || args[0] !== "export") process.exit(12);',
-        '  const dir = args[args.indexOf("--output-dir") + 1];',
-        '  fs.mkdirSync(dir); fs.writeFileSync(dir + "/metadata.json", "{}"); process.exit(0);',
-        "}",
-        'if (cli !== "eas") process.exit(4);',
-        "const command = args[0];",
-        'fs.appendFileSync(process.env.MOCK_TRACE, JSON.stringify(args) + "\\n");',
-        'if (process.env.MOCK_STAGE !== "submit" && process.env.ASC_API_KEY_P8) process.exit(5);',
-        "switch (command) {",
-        '  case "env:pull":',
-        '    if (!["expo", "ota"].includes(process.env.MOCK_STAGE)) process.exit(6);',
-        '    fs.writeFileSync(args[args.indexOf("--path") + 1], process.env.MOCK_PREVIEW);',
-        "    break;",
-        '  case "build:list": console.log(process.env.MOCK_DELIVERED === "yes" ? "[" + process.env.MOCK_BUILD + "]" : "[]"); break;',
-        '  case "build:view": console.log(process.env.MOCK_BUILD); break;',
-        '  case "build":',
-        '    if (args.some(arg => arg.startsWith("--auto-submit"))) process.exit(7);',
-        '    console.log("[" + process.env.MOCK_BUILD + "]"); break;',
-        '  case "channel:list":',
-        '    if (process.env.MOCK_STALE === "yes") fs.writeFileSync(process.env.MOCK_MOVED, "moved");',
-        "    console.log(process.env.MOCK_CHANNELS); break;",
-        '  case "submit:list":',
-        '    console.log(process.env.MOCK_DELIVERED === "yes" || fs.existsSync(process.env.MOCK_STATE) ? "[" + process.env.MOCK_SUBMISSION + "]" : "[]"); break;',
-        '  case "submit": {',
-        "    const key = process.env.ASC_API_KEY_PATH;",
-        '    if (process.env.MOCK_STAGE !== "submit" || !key || key.startsWith(process.cwd() + "/") ||',
-        '      !fs.readFileSync(key,"utf8").includes("synthetic") || !args.includes("--no-auto-testflight-setup")) process.exit(8);',
-        "    fs.writeFileSync(process.env.MOCK_STATE, key); break;",
-        "  }",
-        '  case "update":',
-        '    if (!args.includes("--skip-bundler") || args[args.indexOf("--branch") + 1] !== "preflight" ||',
-        '      !fs.existsSync(process.env.PREFLIGHT_OTA_DIR + "/metadata.json")) process.exit(9);',
-        "    break;",
-        "  default: process.exit(10);",
-        "}",
-      ].join("\n"),
-      { mode: 0o700 },
+    tool("sleep", "#!/usr/bin/env bash\nexit 0\n");
+    tool("pnpm", PNPM);
+    // Stands in for GitHub's build records.
+    tool(
+      "gh",
+      `#!/usr/bin/env node
+if (process.env.GH_TOKEN !== "github-token") process.exit(1);
+if (process.argv[3] !== "repos/lightwork-studio/edo/deployments?environment=edo-preflight&task=ios-build&per_page=1") process.exit(3);
+const newest = JSON.parse(process.env.MOCK_NEWEST);
+console.log(JSON.stringify(newest ? [{ payload: newest }] : []));`,
     );
+    const publishing = stage === "publish" || stage === "deliver";
     const result = spawnSync("bash", ["scripts/publish-preflight.sh", stage], {
       cwd: mobile,
       encoding: "utf8",
@@ -192,63 +185,53 @@ function run(
         GITHUB_ACTIONS: "true",
         GITHUB_REPOSITORY: "lightwork-studio/edo",
         GITHUB_RUN_ID: "11",
-        GITHUB_STEP_SUMMARY: join(root, "summary"),
+        GITHUB_STEP_SUMMARY: summary,
         GITHUB_OUTPUT: output,
         RUNNER_TEMP: root,
         TARGET: revision,
-        FORCE_BUILD: "false",
-        EXPO_TOKEN: "synthetic Expo value",
-        ASC_API_KEY_P8: stage === "submit" ? "synthetic Apple value" : "",
+        FORCE_BUILD: options.forceBuild ? "true" : "false",
+        EXPO_TOKEN: stage === "deliver" ? "" : "expo-token",
+        GH_TOKEN: publishing ? "" : "github-token",
+        ASC_API_KEY_P8: publishing ? "synthetic\\nkey" : "",
+        ASC_API_KEY_ID: publishing ? "key-id" : "",
+        ASC_API_ISSUER_ID: publishing ? "issuer" : "",
         TESTFLIGHT_EVIDENCE: JSON.stringify(options.delivered ? available : unavailable),
-        PREFLIGHT_NATIVE:
-          options.nativeHandoff ?? JSON.stringify({ id: buildId, revision, runtime }),
-        PREFLIGHT_NATIVE_FILE: nativeFile,
-        PREFLIGHT_TRUSTED_FILE: trustedFile,
+        EDO_UNSIGNED_APP: "unsigned.tar",
+        PREFLIGHT_DECIDED: options.decided ? "true" : "false",
         PREFLIGHT_OTA_DIR: expoBundle,
-        PREFLIGHT_OTA_RUNTIME: runtime,
-        PREFLIGHT_BUILD:
-          options.submissionHandoff ??
-          JSON.stringify({
-            id: buildId,
-            revision,
-            runtime,
-            marketingVersion: signedBuild.appVersion,
-            buildNumber: options.handedOffBuildNumber ?? signedBuild.appBuildVersion,
-          }),
-        MOCK_STAGE: stage,
-        MOCK_RUNTIME: runtime,
-        MOCK_BUILD: JSON.stringify({
-          ...signedBuild,
-          gitCommitHash: options.buildCommit ?? revision,
-        }),
-        MOCK_SUBMISSION: JSON.stringify(submission),
+        PREFLIGHT_RUNTIME: runtime,
+        PREFLIGHT_VERSION: "0.1.0",
+        PREFLIGHT_BUILD: "3",
+        MOCK_RUNTIME: options.macRuntime ?? runtime,
+        MOCK_NEWEST: JSON.stringify(options.newest === undefined ? newest : options.newest),
         MOCK_CHANNELS: JSON.stringify({
           currentPage: options.shared ? [channel, { ...channel, name: "public" }] : [channel],
         }),
         MOCK_TRACE: trace,
-        MOCK_STATE: state,
+        MOCK_LOOKS: join(root, "looks"),
         MOCK_MOVED: join(root, "main-moved"),
         MOCK_STALE: options.stale ? "yes" : "",
         MOCK_PREVIEW: options.preview ?? "# No overriding variables",
-        MOCK_DELIVERED: options.delivered ? "yes" : "",
+        MOCK_SIGNING_FAILS: options.signingFails ? "yes" : "",
+        MOCK_UPLOAD_FAILS: options.uploadFails ? "yes" : "",
+        MOCK_DELIVERED: String(options.delivered ?? false),
         MOCK_AVAILABLE: JSON.stringify(available),
         MOCK_UNAVAILABLE: JSON.stringify(unavailable),
       },
     });
     if (result.error) throw result.error;
-    const commands = readFileSync(trace, "utf8")
-      .trim()
+    const calls = readFileSync(trace, "utf8")
       .split("\n")
       .filter(Boolean)
-      .map((entry) => JSON.parse(entry) as string[]);
+      .map((entry) => JSON.parse(entry) as Call);
     return {
       status: result.status,
+      stdout: result.stdout,
       diagnostic: result.stderr,
-      commands,
+      calls,
+      commands: calls.map(({ args }) => args[0]),
       output: readFileSync(output, "utf8"),
-      recorded: readFileSync(output, "utf8").includes("new_archive=true")
-        ? JSON.parse(readFileSync(nativeFile, "utf8"))
-        : null,
+      summary: readFileSync(summary, "utf8"),
     };
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -256,73 +239,128 @@ function run(
 }
 
 test("exports without publishing and then checks a new eligible snapshot and the revision again", () => {
-  const exported = run("expo", { delivered: true });
+  const exported = run("decide", { delivered: true });
   expect(exported.status, exported.diagnostic).toBe(0);
-  expect(exported.output).toContain("action=ota");
-  expect(exported.commands.some(([command]) => command === "update")).toBe(false);
+  expect(exported.output).toBe(`action=ota\nruntime=${runtime}\n`);
+  expect(exported.commands).not.toContain("update");
   const shipped = run("ota", { delivered: true });
   expect(shipped.status, shipped.diagnostic).toBe(0);
-  expect(shipped.commands.at(-1)).toContain("update");
-  const superseded = run("ota", { delivered: true, stale: true });
-  expect(superseded.status, superseded.diagnostic).toBe(0);
-  expect(superseded.commands.some(([command]) => command === "update")).toBe(false);
-  const withdrawn = run("ota");
-  expect(withdrawn.status).not.toBe(0);
-  expect(withdrawn.commands.some(([command]) => command === "update")).toBe(false);
+  expect(shipped.commands.at(-1)).toBe("update");
+  for (const superseded of [
+    run("ota", { delivered: true, stale: true }),
+    run("ota", { delivered: true, moved: true }),
+  ]) {
+    expect(superseded.status, superseded.diagnostic).toBe(0);
+    expect(superseded.commands).not.toContain("update");
+  }
+  // A newer build with another runtime, or one that testers lost.
+  for (const options of [{}, { delivered: true, newest: { ...newest, runtime: "c".repeat(40) } }]) {
+    const withdrawn = run("ota", options);
+    expect(withdrawn.status).not.toBe(0);
+    expect(withdrawn.commands).not.toContain("update");
+  }
+});
+
+test("asks for a build when the newest one can't take the update", () => {
+  for (const options of [
+    { newest: null },
+    { newest: { ...newest, runtime: "c".repeat(40) }, delivered: true },
+    { forceBuild: true, delivered: true },
+  ]) {
+    const asked = run("decide", options);
+    expect(asked.status, asked.diagnostic).toBe(0);
+    expect(asked.output).toBe(`action=build\nruntime=${runtime}\n`);
+    expect(asked.commands).toEqual(["env:pull", "channel:list"]);
+  }
+  // It is uploaded, but nobody has it: neither an update nor another build would reach testers.
+  const waiting = run("decide");
+  expect(waiting.status).toBe(1);
+  expect(waiting.diagnostic).toContain("Testers don't have build 3 yet");
+  expect(waiting.output).toBe("");
 });
 
 test("refuses to publish to an Expo branch shared by another channel", () => {
   const result = run("ota", { delivered: true, shared: true });
   expect(result.status).not.toBe(0);
-  expect(result.commands.some(([command]) => command === "update")).toBe(false);
+  expect(result.commands).not.toContain("update");
 });
 
 test("rejects a preview secret whose value the Expo CLI could not verify", () => {
-  const result = run("expo", { preview: "# RUNTIME_TOKEN=***** (secret)" });
+  const result = run("decide", { preview: "# RUNTIME_TOKEN=***** (secret)" });
   expect(result.status).not.toBe(0);
   expect(result.diagnostic).toContain("secret visibility");
-  expect(result.commands.map(([command]) => command)).toEqual(["env:pull"]);
+  expect(result.commands).toEqual(["env:pull"]);
 });
 
 test("rejects unexpected Expo preview variables without loading their values", () => {
-  const result = run("expo", {
+  const result = run("decide", {
     delivered: true,
     preview: "NODE_OPTIONS=--require=./must-not-load.js",
   });
   expect(result.status).not.toBe(0);
   expect(result.diagnostic).toContain("NODE_OPTIONS");
   expect(result.diagnostic).not.toContain("must-not-load.js");
-  expect(result.commands.map(([command]) => command)).toEqual(["env:pull"]);
+  expect(result.commands).toEqual(["env:pull"]);
 });
 
-test("queues the native archive without Apple credentials and submits its exact ID in a fresh stage", () => {
-  const prepared = run("expo");
-  expect(prepared.status, prepared.diagnostic).toBe(0);
-  expect(prepared.output).toContain("action=native");
-  expect(prepared.recorded).toEqual({ id: buildId, revision, runtime });
-  expect(prepared.commands.some(([command]) => command === "build:view")).toBe(false);
-  expect(prepared.commands.some(([command]) => command === "submit")).toBe(false);
-  const ready = run("await", { nativeHandoff: JSON.stringify(prepared.recorded) });
-  expect(ready.status, ready.diagnostic).toBe(0);
-  expect(ready.output).toContain("action=submit");
-  expect(ready.output).toContain(buildId);
-  const submissionHandoff = ready.output
-    .split("\n")
-    .find((line) => line.startsWith("build="))
-    ?.slice(6);
-  if (!submissionHandoff) throw new Error("Missing signed build handoff");
-  const submitted = run("submit", { submissionHandoff });
-  expect(submitted.status, submitted.diagnostic).toBe(0);
-  expect(submitted.commands.filter(([command]) => command === "submit")).toEqual([
-    expect.arrayContaining(["--id", buildId, "--wait"]),
-  ]);
-  expect(submitted.commands.some(([command]) => command === "env:pull")).toBe(false);
+test("signs the app another job built, uploads it, then reports it", () => {
+  const published = run("publish");
+  expect(published.status, published.stdout + published.diagnostic).toBe(0);
+  expect(published.commands).toEqual(["env:pull", "build", "submit"]);
+  const [, build, submit] = published.calls;
+  expect(build?.args).toEqual(expect.arrayContaining(["--local", "--freeze-credentials"]));
+  // In place of a build, eas-cli starts the signer.
+  expect(build?.signer).toEqual({
+    plugin: expect.stringMatching(/\/scripts\/eas-local-build\.cjs$/),
+    runtime,
+    app: "unsigned.tar",
+  });
+  // iPhones refuse an app whose files only their owner may read.
+  if (process.platform !== "win32") expect(build?.mode).toBe("644");
+  // Nothing holds the key but the upload, which reads it from a file.
+  expect(build?.holds).toEqual([]);
+  expect(submit).toMatchObject({
+    holds: ["ASC_API_KEY_PATH"],
+    key: "synthetic\nkey\n",
+    keyId: "key-id",
+    issuer: "issuer",
+    sent: "the signed app",
+  });
+  expect(published.output).toBe(`built=${runtime}\nversion=0.1.0\nbuild_number=3\n`);
+
+  // Nothing the app makes them print is taken for a command to the runner.
+  const [, token, printed] =
+    published.stdout.match(/::stop-commands::([0-9a-f-]{36})\n([\s\S]*)\n::\1::\n/) ?? [];
+  expect(token).toBeDefined();
+  for (const command of ["build", "submit"]) expect(printed).toContain(`forged-in-${command}`);
+  expect(published.stdout.replace(printed ?? "", "") + published.diagnostic).not.toContain(
+    "::set-output",
+  );
 });
 
-test("refuses a different source revision or build number in the Apple submission handoff", () => {
-  for (const options of [{ buildCommit: "d".repeat(40) }, { handedOffBuildNumber: "99" }]) {
-    const result = run("submit", options);
-    expect(result.status).not.toBe(0);
-    expect(result.commands.some(([command]) => command === "submit")).toBe(false);
-  }
+test("reports nothing when the signer or App Store Connect refuses the app", () => {
+  const unsigned = run("publish", { signingFails: true });
+  expect(unsigned.status).toBe(5);
+  expect(unsigned.commands).toEqual(["env:pull"]);
+  const refused = run("publish", { uploadFails: true });
+  expect(refused.status).toBe(1);
+  // The app would ask for updates of another runtime than the one decided on.
+  const other = run("publish", { macRuntime: "c".repeat(40) });
+  expect(other.status).not.toBe(0);
+  expect(other.commands).not.toContain("build");
+  for (const { output } of [unsigned, refused, other]) expect(output).toBe("");
+});
+
+test("ships a finished build although main moved, but only if later runs waited for it", () => {
+  expect(run("publish", { moved: true, decided: true }).commands).toContain("submit");
+  const rerun = run("publish", { moved: true });
+  expect(rerun.status, rerun.diagnostic).toBe(0);
+  expect(rerun.commands).toEqual([]);
+  expect(rerun.output).toBe("");
+});
+
+test("waits until the testers have the uploaded build", () => {
+  const delivered = run("deliver", { delivered: "later", forceBuild: true });
+  expect(delivered.status, delivered.diagnostic).toBe(0);
+  expect(delivered.summary).toContain("build 3 is available in internal TestFlight");
 });
