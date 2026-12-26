@@ -100,6 +100,8 @@ function run(
     /** Apple refused the build. */
     rejected?: boolean;
     forceBuild?: boolean;
+    /** TestFlight was read too long ago, as when only a failed job is re-run. */
+    staleEvidence?: boolean;
     shared?: boolean;
     /** Main moves on while the script runs. */
     stale?: boolean;
@@ -124,7 +126,7 @@ function run(
     group: preflightGroup,
     groupId: preflightGroupId,
     isInternalGroup: true,
-    observedAt: Date.now(),
+    observedAt: Date.now() - (options.staleEvidence ? 3_600_000 : 0),
   };
   const unavailable = {
     ...fixture,
@@ -285,6 +287,11 @@ test("asks for a build when the newest one can't take the update", () => {
   expect(waiting.status).toBe(1);
   expect(waiting.diagnostic).toContain("Testers don't have build 3 yet");
   expect(waiting.output).toBe("");
+
+  const stale = run("decide", { delivered: true, staleEvidence: true });
+  expect(stale.status).toBe(1);
+  expect(stale.diagnostic).toContain("Re-run all jobs, not only the failed ones");
+  expect(stale.output).toBe("");
 });
 
 test("refuses to publish to an Expo branch shared by another channel", () => {
