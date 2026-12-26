@@ -3,42 +3,60 @@
 The current `main` revision becomes eligible after its own successful CI push run. The
 `edo-preflight` GitHub environment permits deployments from `main` and controls publishing with
 `EDO_PREFLIGHT_ENABLED`. **Edo Preflight** also supports manual dispatch against the current
-checked revision. Use **force_build** to request a new native archive.
+checked revision. Use **force_build** to request a new build.
 
-- A runtime qualifies for OTA when Expo reports a completed iOS store build and its exact
-  successful submission, and fresh App Store Connect data reports the same version and build
-  active in the internal **Archive Restore** group. A separate job refreshes that evidence
+Runs wait for each other and ship in order. Each one compares the revision's runtime version with
+that of the newest recorded build:
+
+- **Same runtime:** the revision ships as an OTA update, once fresh App Store Connect data reports
+  that build active in the internal **Archive Restore** group. A separate job refreshes that evidence
   after export. The publish job requires a snapshot no more than five minutes old and sends the
   bundle directly to the dedicated `preflight` branch.
-- A runtime without a delivered binary uses the signed Expo build path. The runner can follow
-  an existing build of that exact revision once its originating GitHub run recorded the archive.
-  A fresh runner checks and submits the finished build by ID to the internal TestFlight group.
-  It waits for Apple to make the binary available.
-- The Expo preparation runner holds the Expo token. The read-only TestFlight runner holds the
-  App Store Connect key. The submission runner uses the key with the standalone EAS submission
-  command and the committed app configuration.
+- **Another runtime:** testers need a new build, made in these jobs on GitHub's runners:
+  - **build** runs `scripts/build-app.sh`, which generates `ios/`, installs the pods and compiles the
+    app without signing it. The pods and what they download come from outside the lockfile, so the
+    job gets no GitHub environment, no secret and only a token that can read this repository.
+  - **publish** holds the credentials. It runs `eas build --local`, which gets the next build number,
+    the signing certificate and the profile from Expo, but `scripts/eas-local-build.cjs` takes the
+    place of the build and signs the finished app (`scripts/sign-app.cjs`). It then uploads the app.
+    A build ships even if `main` moved while it was made.
+  - **record** records the build as a GitHub deployment (environment `edo-preflight`, task
+    `ios-build`), where later runs look for it.
+  - **deliver** waits until the internal group has the build.
 
-The native worker pins Node 24.22.3 and pnpm 10.21.0. Declare Edo's public app variables in the
-Preflight build profile so the native and OTA bundles share the same configuration. The Expo
-runner parses preview variables as data and requires that every value can be checked against the
-profile. Keep the internal TestFlight group and its scope stable. Expo manages the iOS signing certificate and
-profile. TestFlight version 0.1.0 build 1 predates Expo Update. Install the first automated
-Preflight binary to receive subsequent updates.
+The signer runs nothing from the app. It refuses one with another bundle ID, version, update channel
+or runtime version, with links in it, or with another program such as an extension. What the app may
+do comes from the app config, as far as its provisioning profile allows it. A hijacked pod could
+still put its own code into the app, but not take a key. When you add an entitlement, its
+provisioning profile on Expo must allow it before the change is merged, or signing fails and nothing
+ships. An extension needs support in the signer first.
+
+Declare Edo's public app variables in the Preflight build profile so the native and OTA bundles share
+the same configuration. The publishing jobs parse Expo's preview variables as data and require that
+every value can be checked against the profile. Keep the internal TestFlight group and its scope
+stable. Expo manages the iOS signing certificate and profile. Builds up to 19 were made on Expo's
+servers and aren't recorded.
 
 Check the installed beta on both platforms before external release.
 [Device smoke and recovery checklist](beta-smoke.md)
 
 ## Retry and rollback
 
-For a failed build, start a new run on the current checked revision. If the archive exists and
-submission failed, the workflow reuses that exact archive and checks existing submission status
-and Apple processing before retrying. Inspect the originating workflow if Expo has an archive
-without a recorded handoff. An Apple processing rejection needs investigation before a new
-`force_build` run. If Apple has the binary and either group access or the EAS receipt is missing,
-inspect the exact version and archive in both services.
+If GitHub finds no macOS runner in time, or **build** or **publish** fails, nothing is recorded.
+Re-run the failed jobs, or start a new run on the current checked revision. A re-run ships only while
+its revision is still the newest on `main`. If only **record** fails, App Store Connect already has
+the build: re-run that job before the next build is recorded, since the newest record counts as the
+newest build. After that, dispatch **force_build** instead.
+
+While a recorded build isn't active in the internal group, revisions with its runtime don't ship.
+If **deliver** gives up, check the build in App Store Connect. Once the group has it, the next checked
+revision ships again. If later runs stopped because testers didn't have the build yet, re-run all jobs
+of the newest of them, since re-running only the failed ones doesn't read TestFlight again. Don't
+re-run all jobs of the run that made the build: with **force_build** it would make another.
+An Apple processing rejection needs investigation before a new **force_build** run.
 
 To roll back an OTA, set `EDO_PREFLIGHT_ENABLED` to `false`. Wait for active publishing runs to
-finish or cancel them, and check whether EAS still has a build or submission in progress.
+finish or cancel them, and check whether EAS still has a submission in progress.
 Republish the previous compatible update only after pending publishing work has stopped. Enable
 the workflow again when a checked revision is ready.
 

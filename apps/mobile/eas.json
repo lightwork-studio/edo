@@ -11,8 +11,6 @@
       "environment": "preview",
       "credentialsSource": "remote",
       "autoIncrement": true,
-      "node": "24.22.3",
-      "pnpm": "10.21.0",
       "env": {
         "EDO_APP_VARIANT": "preflight",
         "EXPO_PUBLIC_EDO_CATALOG_ORIGIN": "https://edo.timweb.app",
