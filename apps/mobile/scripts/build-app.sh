@@ -10,9 +10,9 @@
 # signs the result with scripts/sign-app.cjs and never builds anything itself.
 #
 # The archive holds the app and its crash symbols: <Name>.app and Symbols/. The Sentry folder, if
-# given, gets the JavaScript bundle and its source map, which the publish job uploads to Sentry:
-# nothing here holds Sentry's token, so the build uploads nothing itself. They are a convenience:
-# without them the build still succeeds, and the run's summary says crash reports show bundled code.
+# given, gets the JavaScript bundle, its source map and the app's dSYMs, which the workflow's sentry
+# job uploads: nothing here holds Sentry's token, so the build uploads nothing itself. They are a
+# convenience: without them the build still succeeds, and the run's summary says what is missing.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -77,7 +77,10 @@ COPYFILE_DISABLE=1 tar -cf "$output" -C "$work/out" .
 echo "Wrote the unsigned app to $output"
 
 if [ -n "$sentry_out" ]; then
-  mkdir -p "$sentry_out"
+  mkdir -p "$sentry_out/dSYMs"
+  # Native crash reports name their functions with these.
+  cp -R "$work/app.xcarchive/dSYMs/." "$sentry_out/dSYMs/" ||
+    echo "::warning::The build left no dSYMs for Sentry: native crash reports show addresses."
   map="$work/maps/main.jsbundle.map"
   bundle="$(echo "$work/out/"*.app/main.jsbundle)"
   has_debug_id="$(node -p 'require.resolve("@sentry/react-native/scripts/has-sourcemap-debugid.js")')"
@@ -85,8 +88,8 @@ if [ -n "$sentry_out" ]; then
     cp "$bundle" "$map" "$sentry_out/"
     echo "Wrote the bundle and its source map for Sentry to $sentry_out"
   else
-    warning="The build left no source map with a debug ID, so nothing goes to Sentry: crash reports"
-    warning+=" from this build show bundled code."
+    warning="The build left no source map with a debug ID, so Sentry gets none: crash reports from"
+    warning+=" this build show bundled code."
     echo "::warning::$warning"
     if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then echo "$warning" >>"$GITHUB_STEP_SUMMARY"; fi
   fi

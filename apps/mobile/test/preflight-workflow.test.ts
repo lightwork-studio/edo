@@ -108,7 +108,7 @@ test("passes on every secret it names, and holds the queue from the decision to 
   );
 });
 
-test("gives Sentry's token only to the steps that upload to Sentry, never to the build", () => {
+test("gives Sentry's token only to the sentry job, which holds nothing else", () => {
   expect(all.build).toContain('scripts/build-app.sh "$RUNNER_TEMP/app.tar" "$RUNNER_TEMP/sentry"');
   const steps = Object.entries(all).flatMap(([job, text]) =>
     text.split(/\n(?= {6}- )/).map((step) => ({ job, step })),
@@ -116,14 +116,19 @@ test("gives Sentry's token only to the steps that upload to Sentry, never to the
   const holders = steps
     .filter(({ step }) => step.includes("secrets.SENTRY_AUTH_TOKEN"))
     .map(({ job, step }) => `${job}: ${step.match(/run: (.+)/)?.[1]}`);
-  expect(holders.sort()).toEqual([
-    "ota: bash scripts/publish-preflight.sh ota",
-    "publish: bash scripts/publish-preflight.sh publish",
+  expect(holders).toEqual([
+    'sentry: bash scripts/upload-sentry.sh "$KIND" "$RUNNER_TEMP/sentry" "$BUILD_ROOT"',
   ]);
-  // Only the job that signs gets the build's Sentry files, which it uploads after the build is up.
+  const sentry = all.sentry ?? "";
+  expect(sentry).toMatch(/^ {4}environment: sentry$/m);
+  expect(sentry.match(/secrets\.\w+/g)).toEqual(["secrets.SENTRY_AUTH_TOKEN"]);
+  expect(permissions(sentry)).toBe("      contents: read\n");
+  expect(sentry).toContain("persist-credentials: false");
+  // It runs once the update or the build is out, and only it gets the build's Sentry files.
+  expect(sentry).toMatch(/^ {4}needs: \[decide, ota, build, publish\]$/m);
   for (const [name, job] of Object.entries(all)) {
     if (name === "build") continue;
-    expect(job.includes("name: edo-preflight-sentry"), name).toBe(name === "publish");
+    expect(job.includes("name: edo-preflight-sentry"), name).toBe(name === "sentry");
   }
 });
 
@@ -132,36 +137,35 @@ test("uploads to the Sentry project that the app's plugin names", () => {
   const [, plugin] = app.expo.plugins.find(
     (entry: unknown) => Array.isArray(entry) && entry[0] === "@sentry/react-native/expo",
   );
-  const script = readFileSync(new URL("../scripts/publish-preflight.sh", import.meta.url), "utf8");
+  const script = readFileSync(new URL("../scripts/upload-sentry.sh", import.meta.url), "utf8");
   expect(script).toContain(
     `SENTRY_ORG=${plugin.organization} SENTRY_PROJECT=${plugin.project} SENTRY_URL=${plugin.url}`,
   );
 });
 
-test("ships a build whatever happens to its Sentry files", () => {
-  const sentrySteps = Object.values(all)
-    .flatMap((job) => job.split(/\n(?= {6}- )/))
-    .filter((step) => step.includes("name: edo-preflight-sentry"));
-  expect(sentrySteps).toHaveLength(2);
-  const upload = sentrySteps.find((step) => step.includes("upload-artifact"));
-  const download = sentrySteps.find((step) => step.includes("download-artifact"));
+test("ships a release whatever happens to its Sentry files", () => {
+  const sentry = all.sentry ?? "";
+  expect(sentry).toMatch(/^ {4}continue-on-error: true$/m);
+  expect(sentry).toMatch(/!cancelled\(\)/);
+  const upload = (all.build ?? "")
+    .split(/\n(?= {6}- )/)
+    .find((step) => step.includes("name: edo-preflight-sentry"));
   expect(upload).toContain("if-no-files-found: warn");
+  const download = sentry
+    .split(/\n(?= {6}- )/)
+    .find((step) => step.includes("name: edo-preflight-sentry"));
   expect(download).toContain("continue-on-error: true");
   const build = readFileSync(new URL("../scripts/build-app.sh", import.meta.url), "utf8");
   // React Native deletes the packager's map, which holds the debug ID, unless our script composes.
   expect(build).toContain('COMPOSE_SOURCEMAP_PATH="$PWD/scripts/compose-source-maps.cjs"');
+  expect(build).toContain('cp -R "$work/app.xcarchive/dSYMs/." "$sentry_out/dSYMs/"');
   expect(build).toContain("::warning::");
 });
 
-test("drops App Store Connect's key before anything goes to Sentry", () => {
-  const script = readFileSync(
-    new URL("../scripts/publish-preflight.sh", import.meta.url),
-    "utf8",
-  ).replaceAll("\r\n", "\n");
-  const publish = script.slice(script.indexOf("\n  publish)\n"));
-  const dropped = publish.indexOf("unset ASC_API_KEY_PATH");
-  expect(publish.indexOf('rm -f -- "$ASC_API_KEY_PATH"')).toBeGreaterThan(-1);
-  expect(dropped).toBeGreaterThan(publish.indexOf("eas submit"));
-  expect(dropped).toBeLessThan(publish.indexOf("sentry_upload"));
-  expect(publish).toContain("sourcemaps upload --debug-id-reference");
+test("keeps the release credentials away from everything Sentry gets", () => {
+  for (const name of ["ota", "publish"]) {
+    expect(all[name], name).not.toMatch(/SENTRY|edo-preflight-sentry/);
+  }
+  const script = readFileSync(new URL("../scripts/publish-preflight.sh", import.meta.url), "utf8");
+  expect(script).not.toMatch(/sentry/i);
 });

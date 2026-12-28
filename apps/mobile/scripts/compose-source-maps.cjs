@@ -16,7 +16,7 @@ if (!packagerMap || !args.includes("-o") || !output) {
   throw new Error("Expected <packager map> <Hermes map> -o <composed map>.");
 }
 
-// Both packages' exports leave out their scripts, so they are found next to package.json.
+// React Native's exports leave out its scripts, so both are found next to their package.json.
 const run = (pkg, script, scriptArgs) =>
   execFileSync(
     process.execPath,

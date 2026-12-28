@@ -62,39 +62,10 @@ asc_key="${ASC_API_KEY_P8:-}"
 asc_key_id="${ASC_API_KEY_ID:-}"
 asc_issuer_id="${ASC_API_ISSUER_ID:-}"
 gh_token="${GH_TOKEN:-}"
-sentry_token="${SENTRY_AUTH_TOKEN:-}"
-unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID GH_TOKEN SENTRY_AUTH_TOKEN
+unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID GH_TOKEN
 
 # The lockfile pins eas-cli and everything it loads, since it runs with the release credentials.
 eas() { pnpm exec eas "$@"; }
-
-# Sends Sentry what turns crash reports back into source lines. Only the given command gets the
-# token, with the organization, project and region of Sentry's plugin in app.json, so nothing
-# evaluates the app's config to find them. A release that is already out never fails over it: the
-# summary says what is missing.
-sentry_upload() {
-  if [[ -z "$sentry_token" ]]; then
-    echo "SENTRY_AUTH_TOKEN isn't set, so nothing went to Sentry." >> "$GITHUB_STEP_SUMMARY"
-    return 0
-  fi
-  if ! (
-    unset EXPO_TOKEN
-    export SENTRY_AUTH_TOKEN="$sentry_token"
-    export SENTRY_ORG=lightwork-studio SENTRY_PROJECT=edo SENTRY_URL=https://de.sentry.io/
-    "$@"
-  ); then
-    echo "The upload to Sentry failed: crash reports from this release show bundled code." \
-      >> "$GITHUB_STEP_SUMMARY"
-  fi
-}
-
-# The CLI that @sentry/react-native brings.
-sentry_cli() {
-  local cli
-  cli="$(node -p 'require.resolve("@sentry/cli/bin/sentry-cli",
-    {paths: [require.resolve("@sentry/react-native/package.json")]})')"
-  "$cli" "$@"
-}
 
 require_current_main() {
   local remote
@@ -198,7 +169,6 @@ case "$stage" in
     eas update --branch preflight --platform ios --environment preview \
       --skip-bundler --input-dir "$PREFLIGHT_OTA_DIR" --message "$message" --non-interactive
     printf '%s\n' "$message published an iOS OTA update for $runtime." >> "$GITHUB_STEP_SUMMARY"
-    sentry_upload pnpm exec sentry-expo-upload-sourcemaps "$PREFLIGHT_OTA_DIR"
     ;;
   publish)
     : "${asc_key:?A build needs ASC_API_KEY_P8.}"
@@ -232,19 +202,6 @@ case "$stage" in
       --no-auto-testflight-setup --non-interactive 2>&1
     # Reported only once App Store Connect has it, so a refused build is never recorded.
     printf 'built=%s\n%s\n' "$PREFLIGHT_RUNTIME" "$signed" >> "$GITHUB_OUTPUT"
-    # Nothing after the upload needs App Store Connect's key.
-    rm -f -- "$ASC_API_KEY_PATH"
-    unset ASC_API_KEY_PATH
-    # The build job wrote these without credentials; they come from the same untrusted build. The
-    # bundle is Hermes bytecode, so Sentry takes its debug ID from the map.
-    sentry_files="${EDO_SENTRY_FILES:-}"
-    if [[ -n "$sentry_files" && -s "$sentry_files/main.jsbundle" &&
-      -s "$sentry_files/main.jsbundle.map" ]]; then
-      sentry_upload sentry_cli sourcemaps upload --debug-id-reference \
-        "$sentry_files/main.jsbundle" "$sentry_files/main.jsbundle.map"
-    else
-      echo "The build left no source map for Sentry." >> "$GITHUB_STEP_SUMMARY"
-    fi
     ;;
   *)
     echo "Expected a supported Preflight stage." >&2
