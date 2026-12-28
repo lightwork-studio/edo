@@ -87,9 +87,12 @@ import { QuickKcalScreen } from "./src/quick-kcal-screen";
 import { recentDiaryFoods, recentShortcutDay, recentShortcutFoods } from "./src/recent-foods";
 import { RecipeEditor } from "./src/recipe-editor";
 import { RecipeList } from "./src/recipe-list";
+import { ReportProblemScreen } from "./src/report-problem-screen";
 import { SavedMealEditor, SavedMealList } from "./src/saved-meals";
+import { pickScreenshot } from "./src/screenshot-picker";
 import { SearchScreen } from "./src/search";
 import { searchEnergyCaption } from "./src/search-energy";
+import { reportingEnabled, sendProblemReport } from "./src/sentry";
 import { appLocale, type Language, type LanguagePreference, strings } from "./src/strings";
 import { SyncBlockerNotice, SyncBlockerScreen } from "./src/sync-blocker-screen";
 import { syncBlockerNotice } from "./src/sync-blockers";
@@ -132,6 +135,7 @@ type Route =
   | SyncReviewParent
   | { kind: "sync-blockers"; returnTo: SyncReviewParent }
   | { kind: "weigh-in" }
+  | { kind: "report-problem" }
   | { kind: "targets"; returnTo: SettingsParent }
   | { kind: "save-meal-template"; day: string; templateId: string; options: MealTemplateOption[] }
   | ({ kind: "repeat-meal" } & EntryTime)
@@ -556,6 +560,8 @@ function DiaryApp({
       setRoute({ kind: route.returnTo });
     } else if (route.kind === "weigh-in") {
       setRoute({ kind: "progress" });
+    } else if (route.kind === "report-problem") {
+      setRoute({ kind: "profile" });
     } else {
       setRoute({ kind: "diary" });
     }
@@ -807,7 +813,18 @@ function DiaryApp({
             : undefined
         }
         onDiaryFiles={() => setRoute({ kind: "archive", returnTo: "profile" })}
+        onReportProblem={reportingEnabled ? () => setRoute({ kind: "report-problem" }) : undefined}
       />,
+    );
+  }
+  if (route.kind === "report-problem") {
+    return (
+      <ReportProblemScreen
+        t={t}
+        onBack={goBack}
+        onSend={sendProblemReport}
+        onPickScreenshot={pickScreenshot}
+      />
     );
   }
   if (route.kind === "archive") {
