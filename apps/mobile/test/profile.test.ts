@@ -66,3 +66,22 @@ test("offers direct FDDB import only when the file picker is available", () => {
   expect(findAction(supported, strings.en.fddbImport)).toBe(importFddb);
   expect(findAction(supported, strings.en.profileExport)).toBe(exportData);
 });
+
+test("offers a problem report only when the build can send one", () => {
+  const props = {
+    t: strings.en,
+    locale: "en-GB",
+    target: null,
+    fiberGoal: null,
+    syncNotice: null,
+    languagePreference: "system" as const,
+    onLanguageChange: vi.fn(() => true),
+    onTargets: vi.fn(),
+    onDiaryFiles: vi.fn(),
+  };
+  expect(findAction(ProfileScreen(props), strings.en.reportProblem)).toBeUndefined();
+  const report = vi.fn();
+  expect(
+    findAction(ProfileScreen({ ...props, onReportProblem: report }), strings.en.reportProblem),
+  ).toBe(report);
+});

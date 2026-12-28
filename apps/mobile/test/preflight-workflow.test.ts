@@ -96,7 +96,7 @@ test("records a build where the release script looks for it, with all it needs",
 test("passes on every secret it names, and holds the queue from the decision to the delivery", () => {
   // A secret the caller doesn't pass is empty in there, even one of the environment.
   const names = [...new Set(workflow.match(/(?<=secrets\.)\w+/g))].sort();
-  expect(names).toHaveLength(4);
+  expect(names).toHaveLength(5);
   const passed = [...caller.matchAll(/^ {6}(\w+): \$\{\{ secrets\.\1 \}\}$/gm)];
   expect(passed.map(([, name]) => name).sort()).toEqual(names);
   expect(caller).toMatch(/^ {6}group: edo-preflight-ios\n {6}queue: max$/m);
@@ -105,5 +105,35 @@ test("passes on every secret it names, and holds the queue from the decision to 
   expect(all.decide).toContain("attempt: ${{ github.run_attempt }}");
   expect(all.publish).toContain(
     "PREFLIGHT_DECIDED: ${{ needs.decide.outputs.attempt == github.run_attempt }}",
+  );
+});
+
+test("gives Sentry's token only to the steps that upload to Sentry, never to the build", () => {
+  expect(all.build).toContain('scripts/build-app.sh "$RUNNER_TEMP/app.tar" "$RUNNER_TEMP/sentry"');
+  const steps = Object.entries(all).flatMap(([job, text]) =>
+    text.split(/\n(?= {6}- )/).map((step) => ({ job, step })),
+  );
+  const holders = steps
+    .filter(({ step }) => step.includes("secrets.SENTRY_AUTH_TOKEN"))
+    .map(({ job, step }) => `${job}: ${step.match(/run: (.+)/)?.[1]}`);
+  expect(holders.sort()).toEqual([
+    "ota: bash scripts/publish-preflight.sh ota",
+    "publish: bash scripts/publish-preflight.sh publish",
+  ]);
+  // Only the job that signs gets the build's Sentry files, which it uploads after the build is up.
+  for (const [name, job] of Object.entries(all)) {
+    if (name === "build") continue;
+    expect(job.includes("name: edo-preflight-sentry"), name).toBe(name === "publish");
+  }
+});
+
+test("uploads to the Sentry project that the app's plugin names", () => {
+  const app = JSON.parse(readFileSync(new URL("../app.json", import.meta.url), "utf8"));
+  const [, plugin] = app.expo.plugins.find(
+    (entry: unknown) => Array.isArray(entry) && entry[0] === "@sentry/react-native/expo",
+  );
+  const script = readFileSync(new URL("../scripts/publish-preflight.sh", import.meta.url), "utf8");
+  expect(script).toContain(
+    `SENTRY_ORG=${plugin.organization} SENTRY_PROJECT=${plugin.project} SENTRY_URL=${plugin.url}`,
   );
 });

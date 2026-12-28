@@ -44,6 +44,14 @@
         }
       ],
       ["expo-asset", { "assets": ["./assets/fonts/inter_license.json"] }],
+      [
+        "expo-image-picker",
+        { "photosPermission": false, "cameraPermission": false, "microphonePermission": false }
+      ],
+      [
+        "@sentry/react-native/expo",
+        { "url": "https://de.sentry.io/", "organization": "lightwork-studio", "project": "edo" }
+      ],
       "./plugins/pinned-pods.js"
     ],
     "locales": {

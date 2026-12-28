@@ -75,6 +75,7 @@ export function ProfileScreen({
   onTargets,
   onFddbImport,
   onDiaryFiles,
+  onReportProblem,
 }: {
   t: Strings;
   locale: string;
@@ -86,6 +87,8 @@ export function ProfileScreen({
   onTargets: () => void;
   onFddbImport?: () => void;
   onDiaryFiles: () => void;
+  /** Missing when the build can't send reports. */
+  onReportProblem?: () => void;
 }) {
   const [languageOpen, setLanguageOpen] = useState(false);
   const [languageFailed, setLanguageFailed] = useState(false);
@@ -250,6 +253,20 @@ export function ProfileScreen({
               </Text>
             )}
           </View>
+        )}
+        {onReportProblem && (
+          <>
+            <Text accessibilityRole="header" style={local.section}>
+              {t.profileHelp}
+            </Text>
+            <ProfileRow
+              label={t.reportProblem}
+              icon={<Text style={local.languageIcon}>!</Text>}
+              onPress={onReportProblem}
+            >
+              <Text style={styles.body}>{t.reportProblem}</Text>
+            </ProfileRow>
+          </>
         )}
       </ScrollView>
     </>

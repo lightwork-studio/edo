@@ -14,6 +14,7 @@
       "env": {
         "EDO_APP_VARIANT": "preflight",
         "EXPO_PUBLIC_EDO_CATALOG_ORIGIN": "https://edo.timweb.app",
+        "EXPO_PUBLIC_EDO_SENTRY_DSN": "",
         "EXPO_NO_DOTENV": "1"
       }
     }
