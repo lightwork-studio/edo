@@ -58,9 +58,13 @@ jobs:
   publish:
     needs: verify
     if: needs.verify.outputs.sha != ''
+    # What its jobs may ask for. Only the one that records a build may write deployments.
     permissions:
       actions: read
       contents: read
+      deployments: write
+    # A native build runs in here, and other workflows restore main's caches.
+    cache-mode: none
     concurrency:
       group: edo-preflight-ios
       queue: max

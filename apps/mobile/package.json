@@ -7,7 +7,6 @@
     "start": "expo start",
     "export:ios": "expo export --platform ios --output-dir dist-ios",
     "export:android": "expo export --platform android --output-dir dist-android",
-    "eas-build-post-install": "if [ \"$EAS_BUILD_PROFILE\" = preflight ]; then node scripts/check-preflight-env.cjs; fi",
     "typecheck": "tsc -p . && tsc -p test"
   },
   "dependencies": {

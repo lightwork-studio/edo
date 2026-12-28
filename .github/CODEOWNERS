@@ -7,9 +7,12 @@
 /pnpm-lock.yaml @webertim
 /pnpm-workspace.yaml @webertim
 /tsconfig.base.json @webertim
+/apps/mobile/app.config.* @webertim
 /apps/mobile/app.json @webertim
+/apps/mobile/eas.json @webertim
 /apps/mobile/metro.config.* @webertim
 /apps/mobile/patches/ @webertim
+/apps/mobile/scripts/ @webertim
 /docs/data-compatibility.md @webertim
 /docs/review-and-merge.md @webertim
 /LICENSE.md @webertim

@@ -1,5 +1,5 @@
 import { createPrivateKey, sign } from "node:crypto";
-import { appStoreApp, preflightGroup, preflightGroupId } from "./preflight-delivery.mts";
+import { appStoreApp, preflightGroup, preflightGroupId } from "./preflight-plan.mts";
 
 const appleOrigin = "https://api.appstoreconnect.apple.com";
 type AppleReference = { readonly id: string; readonly type: string };

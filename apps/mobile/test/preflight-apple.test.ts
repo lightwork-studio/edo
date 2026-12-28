@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from "node:crypto";
 import { afterEach, expect, test, vi } from "vitest";
 import { readPreflightTestFlight } from "../scripts/preflight-apple.mts";
-import { appStoreApp, preflightGroup, preflightGroupId } from "../scripts/preflight-delivery.mts";
+import { appStoreApp, preflightGroup, preflightGroupId } from "../scripts/preflight-plan.mts";
 
 const group = {
   id: preflightGroupId,
