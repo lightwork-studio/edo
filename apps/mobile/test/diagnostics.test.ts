@@ -1,6 +1,6 @@
-import type { Breadcrumb, ErrorEvent } from "@sentry/react-native";
+import type { Breadcrumb, ErrorEvent, Event } from "@sentry/react-native";
 import { expect, test } from "vitest";
-import { filterBreadcrumb, scrubEvent, scrubText } from "../src/diagnostics";
+import { anonymizeEvent, filterBreadcrumb, scrubEvent, scrubText } from "../src/diagnostics";
 
 const syncToken = "e5c1f0a2b3d4c5e6f7a8b9c0d1e2f3a4b5c6d7e8";
 
@@ -82,4 +82,79 @@ test("removes who sent an event and what the app held, and cleans what is left",
   });
   expect(scrubbed.breadcrumbs?.map(({ category }) => category)).toEqual(["app.lifecycle"]);
   expect(JSON.stringify(scrubbed)).not.toMatch(/eggs|anna|203\.0\.113|sync\.example/);
+});
+
+test("keeps the type of an error from the sync server, but not its message", () => {
+  const event = scrubEvent({
+    exception: {
+      values: [
+        { type: "SyncWireError", value: "Invalid sync entry: 2 eggs and toast" },
+        { type: "TypeError", value: "Cannot read property 'kcal' of undefined" },
+      ],
+    },
+  } as unknown as ErrorEvent);
+  expect(event.exception?.values).toEqual([
+    { type: "SyncWireError" },
+    { type: "TypeError", value: "Cannot read property 'kcal' of undefined" },
+  ]);
+});
+
+test("cleans the reason an update fell back to the built-in bundle", () => {
+  const event = scrubEvent({
+    contexts: {
+      ota_updates: {
+        emergency_launch_reason: `Failed to load https://u.expo.dev/x?token=${syncToken}`,
+      },
+    },
+  } as unknown as ErrorEvent);
+  expect(event.contexts?.ota_updates?.emergency_launch_reason).toBe("Failed to load [url]");
+});
+
+test("keeps nothing in a problem report but what the user wrote, the release and the device", () => {
+  const report = anonymizeEvent({
+    event_id: "1",
+    type: "feedback",
+    release: "studio.lightwork.edo@0.1.0+2",
+    environment: "preflight",
+    user: { id: "installation" },
+    tags: { native: "tag" },
+    extra: { native: "extra" },
+    breadcrumbs: [{ category: "navigation" }],
+    contexts: {
+      feedback: { message: "It froze", contact_email: "anna@example.org" },
+      device: {
+        id: "installation",
+        name: "Anna's Pixel",
+        model: "Pixel 9",
+        manufacturer: "Google",
+      },
+      os: { name: "Android", version: "16" },
+      app: { device_app_hash: "hash" },
+    },
+  } as Event);
+  expect(report).toEqual({
+    event_id: "1",
+    type: "feedback",
+    release: "studio.lightwork.edo@0.1.0+2",
+    environment: "preflight",
+    contexts: {
+      feedback: { message: "It froze", contact_email: "anna@example.org" },
+      device: { model: "Pixel 9", manufacturer: "Google" },
+      os: { name: "Android", version: "16" },
+    },
+  });
+});
+
+test("takes the installation's IDs and the phone's name out of every other event", () => {
+  const event = anonymizeEvent({
+    user: { id: "installation" },
+    contexts: {
+      app: { app_name: "Edo", device_app_hash: "hash" },
+      device: { id: "installation", name: "Anna's Pixel", model: "Pixel 9", timezone: "x" },
+      culture: { locale: "de-DE" },
+    },
+  } as Event);
+  expect(event).toEqual({
+    contexts: { app: { app_name: "Edo" }, device: { model: "Pixel 9" } },
+  });
 });

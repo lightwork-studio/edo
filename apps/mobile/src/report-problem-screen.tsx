@@ -49,9 +49,7 @@ export function ReportProblemScreen({
       onSend({
         message,
         email,
-        ...(screenshot
-          ? { screenshot: { base64: screenshot.base64, mimeType: screenshot.mimeType } }
-          : {}),
+        ...(screenshot ? { screenshot: { base64: screenshot.base64 } } : {}),
       });
       Keyboard.dismiss();
       setStatus("sent");

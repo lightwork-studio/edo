@@ -10,8 +10,9 @@
 # signs the result with scripts/sign-app.cjs and never builds anything itself.
 #
 # The archive holds the app and its crash symbols: <Name>.app and Symbols/. The Sentry folder, if
-# given, gets the JavaScript bundle's source map and the app's dSYMs, which the publish job uploads
-# to Sentry: nothing here holds Sentry's token, so the build uploads nothing itself.
+# given, gets the JavaScript bundle and its source map, which the publish job uploads to Sentry:
+# nothing here holds Sentry's token, so the build uploads nothing itself. They are a convenience:
+# without them the build still succeeds, and the run's summary says crash reports show bundled code.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -55,14 +56,14 @@ trap 'rm -rf "$work"' EXIT
 bash scripts/check-pods.sh ios
 workspace="$(echo ios/*.xcworkspace)"
 # Sentry's build phases bundle the JavaScript and skip their uploads. The bundle phase writes the
-# Hermes source map where SOURCEMAP_FILE says, and the packager's map, which holds the debug ID,
-# into the build products.
+# Hermes source map where SOURCEMAP_FILE says, composed by our script, which keeps the debug ID.
 mkdir "$work/maps"
 SENTRY_DISABLE_AUTO_UPLOAD=true SOURCEMAP_FILE="$work/maps/main.jsbundle.map" \
+  COMPOSE_SOURCEMAP_PATH="$PWD/scripts/compose-source-maps.cjs" \
   EXPO_UPDATES_FINGERPRINT_OVERRIDE="$runtime" EXPO_UPDATES_WORKFLOW_OVERRIDE=managed \
   xcodebuild -workspace "$workspace" -scheme "$(basename "$workspace" .xcworkspace)" \
   -configuration Release -destination 'generic/platform=iOS' -archivePath "$work/app.xcarchive" \
-  -derivedDataPath "$work/derived" -quiet CODE_SIGNING_ALLOWED=NO archive
+  -quiet CODE_SIGNING_ALLOWED=NO archive
 
 mkdir "$work/out" "$work/out/Symbols"
 cp -R "$work/app.xcarchive/Products/Applications/"*.app "$work/out/"
@@ -76,13 +77,17 @@ COPYFILE_DISABLE=1 tar -cf "$output" -C "$work/out" .
 echo "Wrote the unsigned app to $output"
 
 if [ -n "$sentry_out" ]; then
-  mkdir -p "$sentry_out/dSYMs"
-  packager_map="$(find "$work/derived" -path '*Release-iphoneos/main.jsbundle.map' -print -quit)"
-  test -s "$work/maps/main.jsbundle.map" && test -s "$packager_map"
-  # Hermes's composed map loses the debug ID that ties it to crash reports; Sentry's script copies it.
-  node "$(node -p 'require.resolve("@sentry/react-native/scripts/copy-debugid.js")')" \
-    "$packager_map" "$work/maps/main.jsbundle.map"
-  cp "$work/maps/main.jsbundle.map" "$sentry_out/"
-  cp -R "$work/app.xcarchive/dSYMs/." "$sentry_out/dSYMs/"
-  echo "Wrote the source map and dSYMs for Sentry to $sentry_out"
+  mkdir -p "$sentry_out"
+  map="$work/maps/main.jsbundle.map"
+  bundle="$(echo "$work/out/"*.app/main.jsbundle)"
+  has_debug_id="$(node -p 'require.resolve("@sentry/react-native/scripts/has-sourcemap-debugid.js")')"
+  if [ -s "$bundle" ] && [ -s "$map" ] && node "$has_debug_id" "$map"; then
+    cp "$bundle" "$map" "$sentry_out/"
+    echo "Wrote the bundle and its source map for Sentry to $sentry_out"
+  else
+    warning="The build left no source map with a debug ID, so nothing goes to Sentry: crash reports"
+    warning+=" from this build show bundled code."
+    echo "::warning::$warning"
+    if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then echo "$warning" >>"$GITHUB_STEP_SUMMARY"; fi
+  fi
 fi

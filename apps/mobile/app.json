@@ -46,18 +46,27 @@
       ["expo-asset", { "assets": ["./assets/fonts/inter_license.json"] }],
       [
         "expo-image-picker",
-        { "photosPermission": false, "cameraPermission": false, "microphonePermission": false }
+        {
+          "photosPermission": "Edo opens your photos only to attach a screenshot to a problem report.",
+          "microphonePermission": false
+        }
       ],
       [
         "@sentry/react-native/expo",
-        { "url": "https://de.sentry.io/", "organization": "lightwork-studio", "project": "edo" }
+        {
+          "url": "https://de.sentry.io/",
+          "organization": "lightwork-studio",
+          "project": "edo",
+          "disableAutoUpload": true
+        }
       ],
       "./plugins/pinned-pods.js"
     ],
     "locales": {
       "de": {
         "ios": {
-          "NSCameraUsageDescription": "Edo verwendet die Kamera, um Barcodes auf Lebensmitteln zu scannen."
+          "NSCameraUsageDescription": "Edo verwendet die Kamera, um Barcodes auf Lebensmitteln zu scannen.",
+          "NSPhotoLibraryUsageDescription": "Edo öffnet deine Fotos nur, um einem Problembericht einen Screenshot anzuhängen."
         }
       }
     },

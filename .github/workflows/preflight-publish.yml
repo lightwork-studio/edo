@@ -22,7 +22,7 @@ on:
         required: true
       ASC_API_ISSUER_ID:
         required: true
-      # Uploads source maps and dSYMs to Sentry. Optional: without it a release ships and says so.
+      # Uploads source maps to Sentry. Optional: without it a release ships and says so.
       SENTRY_AUTH_TOKEN:
         required: false
 
@@ -181,13 +181,13 @@ jobs:
           # A re-run of this job replaces its own.
           overwrite: true
           retention-days: 3
-      # The source map and dSYMs, which the publish job sends to Sentry with the token this job
-      # never gets.
+      # The bundle and its source map, which the publish job sends to Sentry with the token this
+      # job never gets. A build without them still ships: the build step's summary says why.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: edo-preflight-sentry
           path: ${{ runner.temp }}/sentry
-          if-no-files-found: error
+          if-no-files-found: warn
           overwrite: true
           retention-days: 3
 
@@ -223,8 +223,10 @@ jobs:
         with:
           name: edo-preflight-unsigned
           path: ${{ runner.temp }}/unsigned
+      # Missing when the build left no source map; the publish step then says so.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: vars.EDO_PREFLIGHT_ENABLED == 'true'
+        continue-on-error: true
         with:
           name: edo-preflight-sentry
           path: ${{ runner.temp }}/sentry

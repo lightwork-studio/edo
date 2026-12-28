@@ -1,4 +1,4 @@
-import type { Breadcrumb, ErrorEvent } from "@sentry/react-native";
+import type { Breadcrumb, ErrorEvent, Event } from "@sentry/react-native";
 
 /**
  * What leaves the phone in a crash report. Edo holds meals, photos, recordings, transcripts and
@@ -71,11 +71,18 @@ export function scrubEvent(event: ErrorEvent): ErrorEvent {
       : undefined;
   }
   for (const exception of event.exception?.values ?? []) {
-    if (exception.value) exception.value = scrubText(exception.value);
+    // The sync server writes these messages, and they can quote what it was sent. The type says
+    // enough.
+    if (exception.type === "SyncWireError") delete exception.value;
+    else if (exception.value) exception.value = scrubText(exception.value);
     for (const frame of exception.stacktrace?.frames ?? []) delete frame.vars;
   }
   for (const thread of event.threads?.values ?? []) {
     for (const frame of thread.stacktrace?.frames ?? []) delete frame.vars;
+  }
+  const ota = event.contexts?.ota_updates;
+  if (typeof ota?.emergency_launch_reason === "string") {
+    ota.emergency_launch_reason = scrubText(ota.emergency_launch_reason);
   }
   if (event.breadcrumbs) {
     event.breadcrumbs = event.breadcrumbs.flatMap((breadcrumb) => {
@@ -84,4 +91,59 @@ export function scrubEvent(event: ErrorEvent): ErrorEvent {
     });
   }
   return event;
+}
+
+/**
+ * Runs on every event as the last step before it is sent, after the SDK's integrations, which add
+ * the phone's own scope: a per-installation user ID, native breadcrumbs, tags and extra data.
+ * beforeSend sees only errors, so this also covers problem reports.
+ *
+ * No event keeps an ID that stays the same on one phone: the user, iOS's device_app_hash and
+ * Android's device ID go, and so do the phone's name, boot time, time zone and locale. A problem report keeps only what the user wrote, the release and the
+ * device's model and system.
+ */
+export function anonymizeEvent<T extends Event>(event: T): T {
+  delete event.user;
+  if (event.type === "feedback") return reportOnly(event);
+  const { app, device } = event.contexts ?? {};
+  if (app) delete app.device_app_hash;
+  if (device) {
+    delete device.id;
+    delete device.name;
+    delete device.boot_time;
+    delete device.timezone;
+    delete device.locale;
+  }
+  delete event.contexts?.culture;
+  return event;
+}
+
+function reportOnly<T extends Event>(event: T): T {
+  const { feedback, device, os } = event.contexts ?? {};
+  const kept: Event = {
+    event_id: event.event_id,
+    type: event.type,
+    timestamp: event.timestamp,
+    platform: event.platform,
+    level: event.level,
+    release: event.release,
+    dist: event.dist,
+    environment: event.environment,
+    sdk: event.sdk,
+    contexts: {
+      ...(feedback ? { feedback } : {}),
+      ...(device ? { device: pick(device, ["model", "manufacturer", "family", "brand"]) } : {}),
+      ...(os ? { os: pick(os, ["name", "version", "build"]) } : {}),
+    },
+  };
+  for (const key of Object.keys(kept) as (keyof Event)[]) {
+    if (kept[key] === undefined) delete kept[key];
+  }
+  return kept as T;
+}
+
+function pick<T extends object>(from: T, keys: string[]): Partial<T> {
+  return Object.fromEntries(
+    Object.entries(from).filter(([key]) => keys.includes(key)),
+  ) as Partial<T>;
 }

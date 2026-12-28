@@ -137,3 +137,31 @@ test("uploads to the Sentry project that the app's plugin names", () => {
     `SENTRY_ORG=${plugin.organization} SENTRY_PROJECT=${plugin.project} SENTRY_URL=${plugin.url}`,
   );
 });
+
+test("ships a build whatever happens to its Sentry files", () => {
+  const sentrySteps = Object.values(all)
+    .flatMap((job) => job.split(/\n(?= {6}- )/))
+    .filter((step) => step.includes("name: edo-preflight-sentry"));
+  expect(sentrySteps).toHaveLength(2);
+  const upload = sentrySteps.find((step) => step.includes("upload-artifact"));
+  const download = sentrySteps.find((step) => step.includes("download-artifact"));
+  expect(upload).toContain("if-no-files-found: warn");
+  expect(download).toContain("continue-on-error: true");
+  const build = readFileSync(new URL("../scripts/build-app.sh", import.meta.url), "utf8");
+  // React Native deletes the packager's map, which holds the debug ID, unless our script composes.
+  expect(build).toContain('COMPOSE_SOURCEMAP_PATH="$PWD/scripts/compose-source-maps.cjs"');
+  expect(build).toContain("::warning::");
+});
+
+test("drops App Store Connect's key before anything goes to Sentry", () => {
+  const script = readFileSync(
+    new URL("../scripts/publish-preflight.sh", import.meta.url),
+    "utf8",
+  ).replaceAll("\r\n", "\n");
+  const publish = script.slice(script.indexOf("\n  publish)\n"));
+  const dropped = publish.indexOf("unset ASC_API_KEY_PATH");
+  expect(publish.indexOf('rm -f -- "$ASC_API_KEY_PATH"')).toBeGreaterThan(-1);
+  expect(dropped).toBeGreaterThan(publish.indexOf("eas submit"));
+  expect(dropped).toBeLessThan(publish.indexOf("sentry_upload"));
+  expect(publish).toContain("sourcemaps upload --debug-id-reference");
+});
