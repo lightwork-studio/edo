@@ -22,6 +22,10 @@ on:
         required: true
       ASC_API_ISSUER_ID:
         required: true
+      # Only the sentry environment holds this, for the sentry job. Optional: without it a release
+      # ships and says so.
+      SENTRY_AUTH_TOKEN:
+        required: false
 
 permissions:
   contents: read

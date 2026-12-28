@@ -94,15 +94,15 @@ test("records a build where the release script looks for it, with all it needs",
 });
 
 test("passes on every secret it names, and holds the queue from the decision to the delivery", () => {
-  // A secret the caller doesn't pass is empty in there, even one of the environment. Sentry's token
-  // is the exception: the sentry environment holds it, and a job with an environment uses that
-  // environment's secret, never one from the caller, so there is nothing to pass.
-  const names = [...new Set(workflow.match(/(?<=secrets\.)\w+/g))]
-    .filter((name) => name !== "SENTRY_AUTH_TOKEN")
-    .sort();
-  expect(names).toHaveLength(4);
-  expect(caller).not.toContain("SENTRY_AUTH_TOKEN");
-  expect(workflow.slice(0, workflow.indexOf("\njobs:\n"))).not.toContain("SENTRY_AUTH_TOKEN");
+  // A secret the caller doesn't pass is empty in there, even one of the environment: the caller
+  // passes it by name, and a job with that environment then gets the environment's value.
+  const names = [...new Set(workflow.match(/(?<=secrets\.)\w+/g))].sort();
+  expect(names).toHaveLength(5);
+  // Sentry's token lives only in the sentry environment, and an empty one skips the upload quietly.
+  expect(caller).toMatch(/^ {6}SENTRY_AUTH_TOKEN: \$\{\{ secrets\.SENTRY_AUTH_TOKEN \}\}$/m);
+  expect(workflow.slice(0, workflow.indexOf("\njobs:\n"))).toMatch(
+    /^ {6}SENTRY_AUTH_TOKEN:\n {8}required: false$/m,
+  );
   const passed = [...caller.matchAll(/^ {6}(\w+): \$\{\{ secrets\.\1 \}\}$/gm)];
   expect(passed.map(([, name]) => name).sort()).toEqual(names);
   expect(caller).toMatch(/^ {6}group: edo-preflight-ios\n {6}queue: max$/m);
