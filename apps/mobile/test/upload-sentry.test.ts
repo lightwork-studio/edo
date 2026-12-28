@@ -156,7 +156,7 @@ it.skipIf(process.platform === "win32")("uploads an update's bundle with its map
   writeFileSync(`${bundle}.map`, JSON.stringify({ version: 3, debugId: "8a7d9c3e" }));
   const result = upload(["ota", root]);
   expect(result.calls).toBe(`sourcemaps upload --debug-id-reference ${bundle} ${bundle}.map\n`);
-  // sentry-cli 3 reads debug_id, which Expo's export leaves out.
+  // Expo's export writes only debugId: write both, like Sentry's copy-debugid.js.
   expect(JSON.parse(readFileSync(`${bundle}.map`, "utf8"))).toMatchObject({
     debugId: "8a7d9c3e",
     debug_id: "8a7d9c3e",
@@ -181,5 +181,10 @@ it.skipIf(process.platform === "win32")(
     const untokened = upload(["build", root], { SENTRY_AUTH_TOKEN: "" });
     expect(untokened.status).toBe(0);
     expect(untokened.calls).toBe("");
+    // A warning on the run's page as well as the summary, before the runner stops taking commands.
+    expect(untokened.stdout).toBe(
+      "::warning::SENTRY_AUTH_TOKEN isn't set, so nothing went to Sentry.\n",
+    );
+    expect(untokened.summary).toContain("SENTRY_AUTH_TOKEN isn't set, so nothing went to Sentry.");
   },
 );

@@ -20,6 +20,7 @@ summary="${GITHUB_STEP_SUMMARY:-/dev/stderr}"
 note() { echo "$1" >>"$summary"; }
 
 if [[ -z "${SENTRY_AUTH_TOKEN:-}" ]]; then
+  echo "::warning::SENTRY_AUTH_TOKEN isn't set, so nothing went to Sentry."
   note "SENTRY_AUTH_TOKEN isn't set, so nothing went to Sentry."
   exit 0
 fi
@@ -71,7 +72,7 @@ case "$kind" in
     # The check leaves exactly one bundle, with its map beside it. The map's paths are already
     # relative to the project.
     bundles=("$folder"/_expo/static/js/ios/*.hbc)
-    # Expo's export names the map's debug ID debugId; sentry-cli 3 reads debug_id.
+    # Expo's export names the map's debug ID only debugId: write both, like Sentry's copy-debugid.js.
     node -e '
       const fs = require("node:fs");
       const map = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
