@@ -34,8 +34,9 @@ resume="$(node -p 'crypto.randomUUID()')"
 trap 'printf "\n::%s::\n" "$resume"' EXIT
 echo "::stop-commands::$resume"
 
-if ! node scripts/check-sentry-files.cjs "$kind" "$folder"; then
-  note "Sentry's files failed the check, so nothing went to Sentry."
+# The check names the part it refused in fixed words, never a file's name.
+if ! refused="$(node scripts/check-sentry-files.cjs "$kind" "$folder" 2>&1)"; then
+  note "Nothing went to Sentry: the check refused $refused"
   exit 0
 fi
 
@@ -44,7 +45,7 @@ export SENTRY_ORG=lightwork-studio SENTRY_PROJECT=edo SENTRY_URL=https://de.sent
 cli="$(node -p 'require.resolve("@sentry/cli/bin/sentry-cli",
   {paths: [require.resolve("@sentry/react-native/package.json")]})')"
 sentry() {
-  if ! timeout 600 node "$cli" "$@"; then
+  if ! timeout 300 node "$cli" "$@"; then
     note "An upload to Sentry failed: some crash reports from this release show bundled code."
   fi
 }
@@ -70,6 +71,13 @@ case "$kind" in
     # The check leaves exactly one bundle, with its map beside it. The map's paths are already
     # relative to the project.
     bundles=("$folder"/_expo/static/js/ios/*.hbc)
+    # Expo's export names the map's debug ID debugId; sentry-cli 3 reads debug_id.
+    node -e '
+      const fs = require("node:fs");
+      const map = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+      if (typeof map.debugId === "string" && !map.debug_id) {
+        fs.writeFileSync(process.argv[1], JSON.stringify({ ...map, debug_id: map.debugId }));
+      }' "${bundles[0]}.map" || note "The update's map couldn't be read for its debug ID."
     sentry sourcemaps upload --debug-id-reference "${bundles[0]}" "${bundles[0]}.map"
     ;;
 esac

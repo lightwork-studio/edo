@@ -94,9 +94,15 @@ test("records a build where the release script looks for it, with all it needs",
 });
 
 test("passes on every secret it names, and holds the queue from the decision to the delivery", () => {
-  // A secret the caller doesn't pass is empty in there, even one of the environment.
-  const names = [...new Set(workflow.match(/(?<=secrets\.)\w+/g))].sort();
-  expect(names).toHaveLength(5);
+  // A secret the caller doesn't pass is empty in there, even one of the environment. Sentry's token
+  // is the exception: the sentry environment holds it, and a job with an environment uses that
+  // environment's secret, never one from the caller, so there is nothing to pass.
+  const names = [...new Set(workflow.match(/(?<=secrets\.)\w+/g))]
+    .filter((name) => name !== "SENTRY_AUTH_TOKEN")
+    .sort();
+  expect(names).toHaveLength(4);
+  expect(caller).not.toContain("SENTRY_AUTH_TOKEN");
+  expect(workflow.slice(0, workflow.indexOf("\njobs:\n"))).not.toContain("SENTRY_AUTH_TOKEN");
   const passed = [...caller.matchAll(/^ {6}(\w+): \$\{\{ secrets\.\1 \}\}$/gm)];
   expect(passed.map(([, name]) => name).sort()).toEqual(names);
   expect(caller).toMatch(/^ {6}group: edo-preflight-ios\n {6}queue: max$/m);
@@ -121,6 +127,9 @@ test("gives Sentry's token only to the sentry job, which holds nothing else", ()
   ]);
   const sentry = all.sentry ?? "";
   expect(sentry).toMatch(/^ {4}environment: sentry$/m);
+  // Variables come from the job's environment, and EDO_PREFLIGHT_ENABLED lives only in
+  // edo-preflight: a vars term in here would always be empty and skip the job.
+  expect(sentry).not.toMatch(/vars\./);
   expect(sentry.match(/secrets\.\w+/g)).toEqual(["secrets.SENTRY_AUTH_TOKEN"]);
   expect(permissions(sentry)).toBe("      contents: read\n");
   expect(sentry).toContain("persist-credentials: false");

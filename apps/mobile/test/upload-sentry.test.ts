@@ -6,6 +6,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -64,6 +65,7 @@ test("takes what the build and the update export write", () => {
 test("refuses other names, half a pair and a second bundle, without quoting them", () => {
   for (const [kind, paths] of [
     ["build", [...build, "notes.txt"]],
+    ["build", [...build, "main.jsbundle.extra"]],
     ["build", [...build, "dSYMs/Edo.app.dSYM/Contents/Resources/run.sh"]],
     ["build", ["main.jsbundle"]],
     ["ota", [...ota, "_expo/static/js/ios/index-00000000000000000000000000000000.hbc"]],
@@ -72,9 +74,26 @@ test("refuses other names, half a pair and a second bundle, without quoting them
   ] as const) {
     const result = check(kind, files([...paths]));
     expect(result.status, paths.join()).toBe(1);
-    expect(result.stderr).not.toMatch(/notes|run\.sh|index-0/);
+    expect(result.stderr).not.toMatch(/notes|run\.sh|extra|index-0/);
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+it.skipIf(process.platform === "win32")("refuses more files or data than a release has", () => {
+  const assets = Array.from(
+    { length: 5001 },
+    (_, index) => `assets/${index.toString(16).padStart(32, "0")}`,
+  );
+  const many = check("ota", files([...ota, ...assets]));
+  expect(many.status).toBe(1);
+  expect(many.stderr).toContain("the update's assets: more files than a release has.");
+  rmSync(folder, { recursive: true, force: true });
+  // A sparse file: over the limit without writing it.
+  const root = files(build);
+  truncateSync(join(root, "main.jsbundle"), 2 * 1024 ** 3 + 1);
+  const big = check("build", root);
+  expect(big.status).toBe(1);
+  expect(big.stderr).toContain("the bundle and its map: more data than a release has.");
 });
 
 it.skipIf(process.platform === "win32")("refuses a link, even to an allowed name", () => {
@@ -133,9 +152,15 @@ it.skipIf(process.platform === "win32")(
 
 it.skipIf(process.platform === "win32")("uploads an update's bundle with its map", () => {
   const root = files(ota);
-  const result = upload(["ota", root]);
   const bundle = `${root}/_expo/static/js/ios/index-${hash}.hbc`;
+  writeFileSync(`${bundle}.map`, JSON.stringify({ version: 3, debugId: "8a7d9c3e" }));
+  const result = upload(["ota", root]);
   expect(result.calls).toBe(`sourcemaps upload --debug-id-reference ${bundle} ${bundle}.map\n`);
+  // sentry-cli 3 reads debug_id, which Expo's export leaves out.
+  expect(JSON.parse(readFileSync(`${bundle}.map`, "utf8"))).toMatchObject({
+    debugId: "8a7d9c3e",
+    debug_id: "8a7d9c3e",
+  });
 });
 
 it.skipIf(process.platform === "win32")(
@@ -145,7 +170,9 @@ it.skipIf(process.platform === "win32")(
     const refused = upload(["build", root, "/Users/runner/work/edo/edo"]);
     expect(refused.status).toBe(0);
     expect(refused.calls).toBe("");
-    expect(refused.summary).toContain("failed the check");
+    expect(refused.summary).toContain(
+      "Nothing went to Sentry: the check refused the build's files: a file has a name the job doesn't write.",
+    );
 
     const missing = upload(["build", join(folder, "nothing")]);
     expect(missing.status).toBe(0);

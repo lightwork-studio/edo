@@ -22,10 +22,6 @@ on:
         required: true
       ASC_API_ISSUER_ID:
         required: true
-      # The sentry environment holds this, for the sentry job only. Optional: without it a release
-      # ships and says so.
-      SENTRY_AUTH_TOKEN:
-        required: false
 
 permissions:
   contents: read
@@ -252,9 +248,9 @@ jobs:
   # jobs that ran untrusted code, before anything reads them.
   sentry:
     needs: [decide, ota, build, publish]
-    if: >-
-      ${{ !cancelled() && vars.EDO_PREFLIGHT_ENABLED == 'true' &&
-      (needs.ota.result == 'success' || needs.publish.outputs.built != '') }}
+    # No vars here: EDO_PREFLIGHT_ENABLED lives in the edo-preflight environment, which this job
+    # doesn't have. The release jobs only succeed or build with the switch on.
+    if: ${{ !cancelled() && (needs.ota.result == 'success' || needs.publish.outputs.built != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: sentry
