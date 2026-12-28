@@ -22,12 +22,6 @@ export function startCrashReporting() {
     // The native SDKs mark every session with an ID kept for the installation, whatever user is
     // set, and no hook of ours sees sessions before they are sent. So there are none.
     enableAutoSessionTracking: false,
-    // Crashes in native code are reported by the native SDKs, which add the installation's ID
-    // (Android's device ID, iOS's device_app_hash) where no JavaScript can take it out again.
-    // JavaScript errors, fatal ones included, still reach Sentry through the hooks below.
-    enableNativeCrashHandling: false,
-    enableAppHangTracking: false,
-    enableWatchdogTerminationTracking: false,
     // No tracing, profiling or replay rates are set, so those integrations don't load at all.
     enableAutoPerformanceTracing: false,
     enableUserInteractionTracing: false,
@@ -51,8 +45,11 @@ export function startCrashReporting() {
     beforeBreadcrumb: filterBreadcrumb,
     beforeSend: scrubEvent,
   });
-  // Without a user, Android's SDK names the installation's ID as the user of every event it
-  // touches. The same placeholder for everyone keeps that ID out.
+  // Without a user, both native SDKs name the installation's ID as the user of the events they
+  // send, native crashes included. The same placeholder for everyone, synced to the native scope
+  // and written into each crash report, keeps that ID out. Native crashes still carry the device's
+  // IDs, which no JavaScript can reach: Sentry's server-side rules for this project remove them
+  // before an event is stored.
   Sentry.setUser({ id: "anonymous" });
   // The global scope's processors run after the integrations' and for every kind of event.
   Sentry.getGlobalScope().addEventProcessor(anonymizeEvent);

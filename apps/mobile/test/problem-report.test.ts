@@ -49,7 +49,7 @@ test("sends nothing and offers no report without a DSN", async () => {
   expect(await sentEvents()).toEqual([]);
 });
 
-test("starts without personal data, sessions, native crash handlers, rates or native trails", async () => {
+test("starts with native crash reports, and without personal data, sessions, rates or native trails", async () => {
   const module = await load(dsn);
   module.startCrashReporting();
   const [options] = init.mock.calls[0] as [Record<string, unknown>];
@@ -58,9 +58,6 @@ test("starts without personal data, sessions, native crash handlers, rates or na
     environment: "preflight",
     sendDefaultPii: false,
     enableAutoSessionTracking: false,
-    enableNativeCrashHandling: false,
-    enableAppHangTracking: false,
-    enableWatchdogTerminationTracking: false,
     attachScreenshot: false,
     attachViewHierarchy: false,
     enableNetworkBreadcrumbs: false,
@@ -70,6 +67,14 @@ test("starts without personal data, sessions, native crash handlers, rates or na
     enableAppLifecycleBreadcrumbs: false,
     enableSystemEventBreadcrumbs: false,
   });
+  // Crash reports are the point: the native handlers stay on.
+  for (const handler of [
+    "enableNativeCrashHandling",
+    "enableAppHangTracking",
+    "enableWatchdogTerminationTracking",
+  ]) {
+    expect(options[handler], handler).not.toBe(false);
+  }
   // Unset, so the tracing, profiling and replay integrations don't load.
   for (const rate of [
     "tracesSampleRate",

@@ -45,10 +45,9 @@
       ],
       ["expo-asset", { "assets": ["./assets/fonts/inter_license.json"] }],
       [
-        "expo-image-picker",
+        "./plugins/image-picker.js",
         {
-          "photosPermission": "Edo opens your photos only to attach a screenshot to a problem report.",
-          "microphonePermission": false
+          "photosPermission": "Edo opens your photos only to attach a screenshot to a problem report."
         }
       ],
       [
