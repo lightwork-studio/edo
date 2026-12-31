@@ -6,10 +6,17 @@ import { blsSeedAsset } from "./catalog-seed";
 
 const previewOrigin = httpsOrigin(process.env.EXPO_PUBLIC_EDO_BLS_PREVIEW_ORIGIN);
 const previewDigest = process.env.EXPO_PUBLIC_EDO_BLS_PREVIEW_SHA256;
+const previewManifestDigest = process.env.EXPO_PUBLIC_EDO_BLS_PREVIEW_MANIFEST_SHA256;
 const previewConfig =
-  previewOrigin && previewDigest?.length === 64 && /^[a-f0-9]+$/.test(previewDigest)
-    ? { origin: previewOrigin, digest: previewDigest }
+  previewOrigin &&
+  isSha256(previewDigest) &&
+  (previewManifestDigest === undefined || isSha256(previewManifestDigest))
+    ? { origin: previewOrigin, digest: previewDigest, manifestDigest: previewManifestDigest }
     : null;
+
+function isSha256(value: string | undefined): value is string {
+  return value?.length === 64 && /^[a-f0-9]+$/.test(value);
+}
 
 export async function openLocalCatalog() {
   const preview = previewConfig ? await import("./bls-preview-update").catch(() => null) : null;

@@ -23,6 +23,11 @@ const stagedName = "pending.sqlite";
 interface PreviewConfig {
   origin: string;
   digest: string;
+  manifestDigest?: string;
+}
+
+function cacheFileName({ digest, manifestDigest }: PreviewConfig) {
+  return manifestDigest ? `${manifestDigest}-${digest}.sqlite` : `${digest}.sqlite`;
 }
 
 function eligibleManifest(value: unknown, digest: string) {
@@ -113,12 +118,15 @@ async function readApprovedBytes(
   } finally {
     handle.close();
   }
-  const checksum = new Uint8Array(await digestBytes(CryptoDigestAlgorithm.SHA256, bytes));
-  const hex = Array.from(checksum, (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return hex === expected ? bytes : null;
+  return (await sha256(bytes)) === expected ? bytes : null;
 }
 
-async function openCheckedCatalog(file: File, digest: string) {
+async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  const checksum = new Uint8Array(await digestBytes(CryptoDigestAlgorithm.SHA256, bytes));
+  return Array.from(checksum, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function openCheckedCatalog(file: File, digest: string, expectedChanges?: string) {
   const bytes = await readApprovedBytes(file, digest);
   if (!bytes) throw new Error("BLS preview checksum mismatch");
   const db = await deserializeDatabaseAsync(bytes);
@@ -132,8 +140,9 @@ async function openCheckedCatalog(file: File, digest: string) {
       source_url: string;
       attribution: string;
       license_url: string;
+      changes: string;
       count: number;
-    }>(`SELECT provider, release, source_url, attribution, license_url,
+    }>(`SELECT provider, release, source_url, attribution, license_url, changes,
               (SELECT count(*) FROM food) AS count FROM catalog_metadata WHERE singleton = 1`);
     if (
       version?.user_version !== schema ||
@@ -143,6 +152,7 @@ async function openCheckedCatalog(file: File, digest: string) {
       metadata.source_url !== sourceUrl ||
       metadata.attribution !== attribution ||
       metadata.license_url !== licenseUrl ||
+      (expectedChanges !== undefined && metadata.changes !== expectedChanges) ||
       metadata.count !== foodCount ||
       (await searchBls(db, "Banane", "de")).length === 0
     ) {
@@ -155,36 +165,40 @@ async function openCheckedCatalog(file: File, digest: string) {
   }
 }
 
-export async function openBlsPreview({ digest }: PreviewConfig) {
-  if (digest === bundleSha256) return null;
+export async function openBlsPreview(config: PreviewConfig) {
+  const { digest, manifestDigest } = config;
+  if (digest === bundleSha256 && !manifestDigest) return null;
   try {
-    const file = new File(Paths.cache, cacheDirectoryName, `${digest}.sqlite`);
+    const file = new File(Paths.cache, cacheDirectoryName, cacheFileName(config));
     return file.exists ? await openCheckedCatalog(file, digest) : null;
   } catch {
     return null;
   }
 }
 
-async function installPreview({ origin, digest }: PreviewConfig) {
-  if (digest === bundleSha256) return;
+async function installPreview(config: PreviewConfig) {
+  const { origin, digest, manifestDigest } = config;
+  if (digest === bundleSha256 && !manifestDigest) return;
   const directory = new Directory(Paths.cache, cacheDirectoryName);
-  const installedName = `${digest}.sqlite`;
+  const installedName = cacheFileName(config);
   const installed = new File(directory, installedName);
   const staged = new File(directory, stagedName);
   if (staged.exists) staged.delete();
   if (installed.exists && (await readApprovedBytes(installed, digest))) return;
 
   const endpoint = `${origin}/catalog-preview/bls`;
+  const manifestPath = manifestDigest ? `releases/${manifestDigest}.json` : "active.json";
   const manifestBytes = await readBounded(
-    `${endpoint}/active.json`,
+    `${endpoint}/${manifestPath}`,
     "application/json",
     maxManifestBytes,
   );
+  if (manifestDigest && (await sha256(manifestBytes)) !== manifestDigest) return;
   const manifest = eligibleManifest(JSON.parse(new TextDecoder().decode(manifestBytes)), digest);
   if (!manifest) return;
 
   const artifact = await readBounded(
-    `${endpoint}/artifacts/${installedName}`,
+    `${endpoint}/artifacts/${digest}.sqlite`,
     "application/vnd.sqlite3",
     manifest.artifact.bytes,
     true,
@@ -193,14 +207,18 @@ async function installPreview({ origin, digest }: PreviewConfig) {
   try {
     staged.create({ overwrite: false });
     await staged.write(artifact);
-    const checked = await openCheckedCatalog(staged, digest);
+    const checked = await openCheckedCatalog(
+      staged,
+      digest,
+      manifestDigest ? manifest.attribution.changes : undefined,
+    );
     await checked.close();
     if (installed.exists) installed.delete();
     await staged.move(installed, { overwrite: false });
     for (const entry of directory.list()) {
       if (
         entry instanceof File &&
-        /^[a-f0-9]{64}\.sqlite$/.test(entry.name) &&
+        /^(?:[a-f0-9]{64}-)?[a-f0-9]{64}\.sqlite$/.test(entry.name) &&
         entry.name !== installedName
       ) {
         entry.delete();
